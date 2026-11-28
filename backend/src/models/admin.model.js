@@ -243,8 +243,9 @@ module.exports = (db) => ({
     );
   },
 
+  // `tx` is optional: read-only flows (e.g. admin viewing a license document) have no transaction and pass null.
   async logAudit(tx, { actorUserId, action, targetType, targetId, detail }) {
-    await tx.query(
+    await (tx || db).query(
       `INSERT INTO dbo.AuditLog (ActorUserId, Action, TargetType, TargetId, Detail)
        VALUES (@actorUserId, @action, @targetType, @targetId, @detail)`,
       {

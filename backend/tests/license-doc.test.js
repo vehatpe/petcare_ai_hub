@@ -8,7 +8,13 @@ const path = require('node:path');
 const { createApp } = require('../src/app');
 const { loadConfig } = require('../src/config');
 const { createStorageService } = require('../src/services/storage.service');
-const { createFakeModels, makeToken } = require('./helpers/fake-models');
+const jwt = require('jsonwebtoken');
+const { createFakeModels } = require('./helpers/fake-models');
+
+/** Same claims the auth middleware expects elsewhere in the suite: { sub, role, tv }. */
+function makeToken(user, config) {
+  return jwt.sign({ sub: user.id, role: user.role, tv: user.tokenVersion || 0 }, config.jwtSecret, { expiresIn: '1h' });
+}
 
 const PDF_SAMPLE = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n', 'ascii');
 const PNG_SAMPLE = Buffer.from(
@@ -35,7 +41,14 @@ function setupEnv(t) {
     PRIVATE_UPLOAD_DIR: privateDir
   });
 
-  const { models, state } = createFakeModels();
+  const { models, testHelpers } = createFakeModels();
+  const { state } = testHelpers;
+  state.providers.push({ id: 'prov-main', name: 'Main Clinic', area: 'Q1', type: 'clinic', active: true, isSample: false });
+  state.users.push(
+    { id: 'u-prov-1', role: 'provider', status: 'active', providerId: 'prov-main', email: 'p1@test.local', fullName: 'P1', tokenVersion: 0 },
+    { id: 'u-admin', role: 'admin', status: 'active', providerId: null, email: 'admin@test.local', fullName: 'Admin', tokenVersion: 0 },
+    { id: 'u-cust', role: 'customer', status: 'active', providerId: null, email: 'c@test.local', fullName: 'Cust', tokenVersion: 0 }
+  );
   const storage = createStorageService({ config });
   const app = createApp({
     models,
@@ -171,6 +184,9 @@ test('license-doc: RBAC, inactive/sample guards, Admin audit, headers, privacy &
   const provUser = state.users.find((u) => u.role === 'provider' && u.status === 'active' && u.providerId);
   const prov = state.providers.find((p) => p.id === provUser.providerId);
   prov.isSample = false;
+  // The fake transaction restores state from clones when a request fails, so a captured object goes stale
+  // after any rejected request: always re-read the live provider from state.
+  const liveProv = () => state.providers.find((x) => x.id === prov.id);
 
   // Second provider
   const prov2 = { id: 'prov-other', name: 'Other Clinic', area: 'Q1', type: 'clinic', active: true, isSample: false };
@@ -213,7 +229,7 @@ test('license-doc: RBAC, inactive/sample guards, Admin audit, headers, privacy &
     body: makeForm('document', PDF_SAMPLE, 'orig-name.pdf', 'application/pdf')
   });
   assert.equal(res.status, 200);
-  const firstKey = prov.licenseDocKey;
+  const firstKey = liveProv().licenseDocKey;
   assert.ok(firstKey);
   assert.equal(fs.existsSync(path.join(privateDir, firstKey)), true);
 
@@ -292,13 +308,13 @@ test('license-doc: RBAC, inactive/sample guards, Admin audit, headers, privacy &
     body: makeForm('document', PNG_SAMPLE, 'new.png', 'image/png')
   });
   assert.equal(res.status, 200);
-  const secondKey = prov.licenseDocKey;
+  const secondKey = liveProv().licenseDocKey;
   assert.notEqual(secondKey, firstKey);
   assert.equal(fs.existsSync(path.join(privateDir, firstKey)), false);
   assert.equal(fs.existsSync(path.join(privateDir, secondKey)), true);
 
   // Inactive provider facility -> PUT/DELETE 403, GET still 200
-  prov.active = false;
+  liveProv().active = false;
   res = await fetch(`${origin}/api/v1/provider/profile/license-document`, {
     method: 'PUT',
     headers: { Authorization: `Bearer ${provToken}` },
@@ -314,17 +330,17 @@ test('license-doc: RBAC, inactive/sample guards, Admin audit, headers, privacy &
     headers: { Authorization: `Bearer ${provToken}` }
   });
   assert.equal(res.status, 200);
-  prov.active = true;
+  liveProv().active = true;
 
   // Sample facility -> PUT 403
-  prov.isSample = true;
+  liveProv().isSample = true;
   res = await fetch(`${origin}/api/v1/provider/profile/license-document`, {
     method: 'PUT',
     headers: { Authorization: `Bearer ${provToken}` },
     body: makeForm('document', PDF_SAMPLE, 'x.pdf', 'application/pdf')
   });
   assert.equal(res.status, 403);
-  prov.isSample = false;
+  liveProv().isSample = false;
 
   // DB error mid-transaction -> new file cleaned up, old file preserved
   const origSet = models.providerMember.setLicenseDoc;
@@ -359,4 +375,18 @@ test('license-doc: RBAC, inactive/sample guards, Admin audit, headers, privacy &
   });
   assert.equal(res.status, 200);
   assert.equal(state.auditLogs.filter((a) => a.action === 'license_doc_clear').length, clearAudits);
+});
+
+test('admin.model.logAudit without a transaction falls back to the db runner (admin license view passes tx = null)', async () => {
+  const calls = [];
+  const db = { query: async (text, params) => { calls.push({ text, params }); return []; } };
+  const adminModel = require('../src/models/admin.model')(db);
+  await adminModel.logAudit(null, { actorUserId: 'a1', action: 'license_doc_viewed', targetType: 'provider', targetId: 'prov-1', detail: null });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].text, /INSERT INTO dbo\.AuditLog/);
+
+  const tx = { query: async (text) => { calls.push({ text, viaTx: true }); return []; } };
+  await adminModel.logAudit(tx, { actorUserId: 'a1', action: 'x', targetType: 'provider', targetId: 'prov-1' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].viaTx, true, 'a provided tx must still be used');
 });
