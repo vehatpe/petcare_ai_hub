@@ -53,6 +53,7 @@ function createDom(bodyAuth = 'provider') {
       this.value = '';
       this.files = [];
       this.dataset = {};
+      this.style = { setProperty() {}, removeProperty() {} };
       this.attributes = new Map();
       this._listeners = new Map();
       this.children = [];
@@ -143,6 +144,14 @@ function loadPageIntoVm({ htmlPath, bodyAuth, url, sessionJson, fetchImpl, openI
   const sessionStorage = makeStorage(sessionJson ? { petcare_session: sessionJson } : {});
   const localStorage = makeStorage();
 
+  const sessionUser = (() => { try { return sessionJson ? JSON.parse(sessionJson).user : null; } catch (_) { return null; } })();
+  const wrappedFetch = async (u, opts) => {
+    if (String(u).split('?')[0].endsWith('/auth/me')) {
+      return { ok: true, status: 200, json: async () => ({ success: true, data: { user: sessionUser } }) };
+    }
+    return fetchImpl(u, opts);
+  };
+
   const ctx = {
     console,
     setTimeout,
@@ -154,7 +163,7 @@ function loadPageIntoVm({ htmlPath, bodyAuth, url, sessionJson, fetchImpl, openI
     document,
     sessionStorage,
     localStorage,
-    fetch: fetchImpl,
+    fetch: wrappedFetch,
     open: openImpl || (() => ({ closed: false, location: { href: '' }, close() { this.closed = true; } })),
     location: { protocol: 'http:', hostname: 'localhost', port: '3000', pathname: '/pages/' + path.basename(htmlPath), search: new URL(url).search, href: url, replace(u) { this.href = u; }, reload() {} },
     history: { replaceState() {} },
@@ -184,7 +193,8 @@ function makePdfBuffer() {
   return Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from('test-pdf-content')]);
 }
 
-async function seedUsersAndProvider(models) {
+async function seedUsersAndProvider(app) {
+  const { models, testHelpers } = app;
   const hash = await bcrypt.hash('ValidPass@123', 4);
   const providerUser = await models.users.create({
     id: crypto.randomUUID(),
@@ -198,13 +208,19 @@ async function seedUsersAndProvider(models) {
     orgName: 'Phòng khám Thú Y S25',
     orgArea: 'Quận 1'
   });
-  await models.providers.create({
+  testHelpers.state.providers.push({
     id: 'prov-s25-1',
     name: 'Phòng khám Thú Y S25',
     area: 'Quận 1',
     type: 'clinic',
-    isActive: true,
-    isSample: false
+    active: true,
+    isSample: false,
+    address: null,
+    phone: null,
+    description: null,
+    licenseNo: null,
+    taxCode: null,
+    updatedAt: null
   });
   await models.users.create({
     id: crypto.randomUUID(),
@@ -235,11 +251,11 @@ test('S25 Api.download: Blob on 200, ApiError on 404 JSON, network error, and 40
   try {
     const app = await startTestApp({ env: { PRIVATE_UPLOAD_DIR: tmpDir } });
     try {
-      const { providerUser } = await seedUsersAndProvider(app.models);
+      const { providerUser } = await seedUsersAndProvider(app);
       const loginRes = await fetch(`${app.baseUrl}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: providerUser.email, password: 'ValidPass@123' })
+        body: JSON.stringify({ identifier: providerUser.email, password: 'ValidPass@123' })
       });
       const loginBody = await loginRes.json();
       const sessionJson = JSON.stringify({ token: loginBody.data.token, user: loginBody.data.user });
@@ -286,11 +302,11 @@ test('S25 provider-profile: upload, view, delete license document, client valida
   try {
     const app = await startTestApp({ env: { PRIVATE_UPLOAD_DIR: tmpDir } });
     try {
-      const { providerUser } = await seedUsersAndProvider(app.models);
+      const { providerUser } = await seedUsersAndProvider(app);
       const loginRes = await fetch(`${app.baseUrl}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: providerUser.email, password: 'ValidPass@123' })
+        body: JSON.stringify({ identifier: providerUser.email, password: 'ValidPass@123' })
       });
       const loginBody = await loginRes.json();
       const sessionJson = JSON.stringify({ token: loginBody.data.token, user: loginBody.data.user });
@@ -344,14 +360,25 @@ test('S25 provider-profile: upload, view, delete license document, client valida
         }
       });
 
-      ctx.Toast = {
+      Object.assign(ctx.Toast, {
         show: (o) => toasts.push(o),
         success: (m) => toasts.push({ type: 'success', message: m }),
         error: (m) => toasts.push({ type: 'error', message: m }),
         info: (m) => toasts.push({ type: 'info', message: m }),
         warning: (m) => toasts.push({ type: 'warning', message: m })
-      };
-      ctx.Dialog = { confirm: async () => true };
+      });
+      if (ctx.Dialog) Object.assign(ctx.Dialog, { confirm: async () => true });
+      else ctx.Dialog = { confirm: async () => true };
+
+      // Real DOM replaces the buttons when innerHTML is re-rendered (old listeners vanish); mimic that.
+      const statusEl = getOrCreate('licenseDocStatus');
+      Object.defineProperty(statusEl, 'innerHTML', {
+        get() { return this._html; },
+        set(v) {
+          this._html = String(v ?? '');
+          ['uploadLicenseBtn', 'viewLicenseBtn', 'replaceLicenseBtn', 'deleteLicenseBtn'].forEach((id) => getOrCreate(id)._listeners.clear());
+        }
+      });
 
       await document.dispatchEvent('DOMContentLoaded');
       await new Promise((r) => setTimeout(r, 20));
@@ -380,7 +407,7 @@ test('S25 provider-profile: upload, view, delete license document, client valida
       const putCall = calls.find((c) => c.method === 'PUT' && c.url.endsWith('/provider/profile/license-document'));
       assert.ok(putCall);
       assert.equal(putCall.body.fields[0].name, 'document');
-      assert.match(getOrCreate('licenseDocStatus').innerHTML, /Đã tải lên ngày/);
+      assert.match(getOrCreate('licenseDocStatus').innerHTML, /Đã tải lên ngày \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
       assert.match(getOrCreate('licenseDocStatus').innerHTML, /Xem/);
       assert.match(getOrCreate('licenseDocStatus').innerHTML, /Thay tệp/);
       assert.match(getOrCreate('licenseDocStatus').innerHTML, /Xóa/);
@@ -408,11 +435,11 @@ test('S25 admin-users: renders View License button for approved provider with do
   try {
     const app = await startTestApp({ env: { PRIVATE_UPLOAD_DIR: tmpDir } });
     try {
-      const { adminUser } = await seedUsersAndProvider(app.models);
+      const { adminUser } = await seedUsersAndProvider(app);
       const loginRes = await fetch(`${app.baseUrl}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: adminUser.email, password: 'ValidPass@123' })
+        body: JSON.stringify({ identifier: adminUser.email, password: 'ValidPass@123' })
       });
       const loginBody = await loginRes.json();
       const sessionJson = JSON.stringify({ token: loginBody.data.token, user: loginBody.data.user });
@@ -421,9 +448,9 @@ test('S25 admin-users: renders View License button for approved provider with do
       const openedTabs = [];
       const usersPayload = {
         users: [
-          { id: 'u1', fullName: 'Provider Có Tệp', email: 'p1@e.com', phone: '0901', role: 'provider', status: 'active', providerId: 'prov-1', orgName: 'Cơ sở 1', orgArea: 'Q1', hasLicenseDocument: true, licenseDocumentUpdatedAt: '2026-11-28T10:00:00.000Z', createdAt: '2026-11-01T00:00:00.000Z' },
-          { id: 'u2', fullName: 'Provider Chưa Tệp', email: 'p2@e.com', phone: '0902', role: 'provider', status: 'active', providerId: 'prov-2', orgName: 'Cơ sở 2', orgArea: 'Q2', hasLicenseDocument: false, licenseDocumentUpdatedAt: null, createdAt: '2026-11-01T00:00:00.000Z' },
-          { id: 'u3', fullName: 'Provider Pending', email: 'p3@e.com', phone: '0903', role: 'provider', status: 'pending', providerId: null, orgName: 'Cơ sở 3', orgArea: 'Q3', hasLicenseDocument: false, licenseDocumentUpdatedAt: null, createdAt: '2026-11-01T00:00:00.000Z' }
+          { id: 'u1', fullName: 'Provider Có Tệp', email: 'p1@e.com', phone: '0901', role: 'provider', status: 'active', providerId: 'prov-1', orgName: 'Cơ sở 1', orgArea: 'Q1', hasLicenseDocument: true, licenseDocumentUpdatedAt: '2026-11-28T05:00:00.000Z', createdAt: '2026-11-28T05:00:00.000Z' },
+          { id: 'u2', fullName: 'Provider Chưa Tệp', email: 'p2@e.com', phone: '0902', role: 'provider', status: 'active', providerId: 'prov-2', orgName: 'Cơ sở 2', orgArea: 'Q2', hasLicenseDocument: false, licenseDocumentUpdatedAt: null, createdAt: '2026-11-28T05:00:00.000Z' },
+          { id: 'u3', fullName: 'Provider Pending', email: 'p3@e.com', phone: '0903', role: 'provider', status: 'pending', providerId: null, orgName: 'Cơ sở 3', orgArea: 'Q3', hasLicenseDocument: false, licenseDocumentUpdatedAt: null, createdAt: '2026-11-28T05:00:00.000Z' }
         ]
       };
 
@@ -450,14 +477,28 @@ test('S25 admin-users: renders View License button for approved provider with do
         }
       });
 
-      ctx.Pager = { render: () => '' };
+      ctx.Pager = { render: () => '', bind: () => {} };
       await document.dispatchEvent('DOMContentLoaded');
       await new Promise((r) => setTimeout(r, 20));
 
       const listHtml = getOrCreate('userListContainer').innerHTML;
       assert.match(listHtml, /data-action="view-license" data-provider-id="prov-1"/);
       assert.match(listHtml, /Xem giấy phép/);
+      assert.match(listHtml, /Cập nhật 28\/11\/2026/);
+      assert.match(listHtml, /Tạo ngày:<\/strong> 28\/11\/2026/);
+      assert.doesNotMatch(listHtml, /tải lên \)/);
+      assert.doesNotMatch(listHtml, /Tạo ngày:<\/strong> —/);
+      assert.match(listHtml, /title="Xem giấy phép \(cập nhật 28\/11\/2026 \d{2}:\d{2}\)"/);
       assert.match(listHtml, /Chưa có tệp giấy phép/);
+
+      // Fmt.dateOnly & Fmt.dateTime unit checks
+      assert.equal(ctx.Fmt.dateOnly('2026-11-28T05:00:00.000Z'), '28/11/2026');
+      assert.equal(ctx.Fmt.dateOnly('2026-11-28'), '28/11/2026');
+      assert.equal(ctx.Fmt.dateOnly(null), '');
+      assert.equal(ctx.Fmt.dateOnly('not-a-date'), '');
+      assert.match(ctx.Fmt.dateTime('2026-11-28T05:00:00.000Z'), /^28\/11\/2026 \d{2}:\d{2}$/);
+      assert.equal(ctx.Fmt.dateTime(null), '');
+      assert.equal(ctx.Fmt.dateTime('not-a-date'), '');
 
       // Click view-license button via event delegation
       const fakeBtn = new El('', 'BUTTON');
