@@ -64,6 +64,14 @@ function loadConfig(env = process.env) {
   }
 
   const uploadDir = env.UPLOAD_DIR ? path.resolve(env.UPLOAD_DIR) : path.resolve(__dirname, '../../uploads');
+  const privateDir = env.PRIVATE_UPLOAD_DIR ? path.resolve(env.PRIVATE_UPLOAD_DIR) : path.resolve(__dirname, '../../private-uploads');
+  const isInsideOrEqual = (a, b) => {
+    const rel = path.relative(b, a);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  if (isInsideOrEqual(privateDir, uploadDir) || isInsideOrEqual(uploadDir, privateDir)) {
+    throw new Error('PRIVATE_UPLOAD_DIR không được trùng hoặc nằm trong UPLOAD_DIR (và ngược lại).');
+  }
   const publicBaseUrl = String(env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
 
   return {
@@ -88,6 +96,7 @@ function loadConfig(env = process.env) {
     storage: {
       driver: storageDriver,
       uploadDir,
+      privateDir,
       uploadMaxBytes,
       publicBaseUrl,
       cloudinary: {

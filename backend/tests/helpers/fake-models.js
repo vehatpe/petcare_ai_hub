@@ -173,10 +173,14 @@ function createFakeModels() {
             if (u.role === 'provider') {
               let licenseNo = null;
               let taxCode = null;
+              let hasLicenseDocument = false;
+              let licenseDocumentUpdatedAt = null;
               if (u.providerId) {
                 const prov = s.providers.find((p) => p.id === u.providerId);
                 licenseNo = prov && prov.licenseNo ? prov.licenseNo : null;
                 taxCode = prov && prov.taxCode ? prov.taxCode : null;
+                hasLicenseDocument = Boolean(prov && prov.licenseDocKey);
+                licenseDocumentUpdatedAt = prov && prov.licenseDocUpdatedAt ? prov.licenseDocUpdatedAt : null;
               } else {
                 licenseNo = u.orgLicenseNo || null;
                 taxCode = u.orgTaxCode || null;
@@ -184,6 +188,8 @@ function createFakeModels() {
               out.licenseNo = licenseNo;
               out.taxCode = taxCode;
               out.hasLegalInfo = Boolean(licenseNo || taxCode);
+              out.hasLicenseDocument = hasLicenseDocument;
+              out.licenseDocumentUpdatedAt = licenseDocumentUpdatedAt;
             }
             return out;
           }),
@@ -235,6 +241,15 @@ function createFakeModels() {
 
       async providerExists(tx, providerId) {
         return s.providers.some((p) => p.id === providerId);
+      },
+      async getProviderLicenseRef(providerId) {
+        const p = s.providers.find((x) => x.id === providerId);
+        if (!p) return null;
+        return {
+          key: p.licenseDocKey || null,
+          mime: p.licenseDocMime || null,
+          updatedAt: p.licenseDocUpdatedAt || null
+        };
       },
 
       async isProviderActive(tx, providerId) {
@@ -391,6 +406,8 @@ function createFakeModels() {
           description: p.description || null,
           licenseNo: p.licenseNo || null,
           taxCode: p.taxCode || null,
+          hasLicenseDocument: Boolean(p.licenseDocKey),
+          licenseDocumentUpdatedAt: p.licenseDocUpdatedAt || null,
           isActive: p.active !== false,
           isSample: Boolean(p.isSample),
           updatedAt: p.updatedAt || null
@@ -409,10 +426,39 @@ function createFakeModels() {
           description: p.description || null,
           licenseNo: p.licenseNo || null,
           taxCode: p.taxCode || null,
+          hasLicenseDocument: Boolean(p.licenseDocKey),
+          licenseDocumentUpdatedAt: p.licenseDocUpdatedAt || null,
           isActive: p.active !== false,
           isSample: Boolean(p.isSample),
           updatedAt: p.updatedAt || null
         };
+      },
+      async getLicenseDocRef(providerId) {
+        const p = s.providers.find((x) => x.id === providerId);
+        if (!p || !p.licenseDocKey) return null;
+        return {
+          key: p.licenseDocKey,
+          mime: p.licenseDocMime || null,
+          updatedAt: p.licenseDocUpdatedAt || null
+        };
+      },
+      async setLicenseDoc(tx, providerId, { key, mime, at }) {
+        const p = s.providers.find((x) => x.id === providerId);
+        if (p) {
+          p.licenseDocKey = key;
+          p.licenseDocMime = mime;
+          p.licenseDocUpdatedAt = at;
+          p.updatedAt = at;
+        }
+      },
+      async clearLicenseDoc(tx, providerId, updatedAt) {
+        const p = s.providers.find((x) => x.id === providerId);
+        if (p) {
+          p.licenseDocKey = null;
+          p.licenseDocMime = null;
+          p.licenseDocUpdatedAt = null;
+          p.updatedAt = updatedAt;
+        }
       },
       async updateProviderProfile(tx, providerId, fields, updatedAt) {
         const p = s.providers.find((x) => x.id === providerId);
