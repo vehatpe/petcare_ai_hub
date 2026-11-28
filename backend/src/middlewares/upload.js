@@ -9,7 +9,7 @@ const { AppError, validation } = require('../utils/errors');
  * @param {string} fieldName
  * @param {object} config
  */
-function uploadSingle(fieldName, config) {
+function uploadSingle(fieldName, config, { label = 'Ảnh' } = {}) {
   const maxBytes = config?.storage?.uploadMaxBytes || 5242880;
   const upload = multer({
     storage: multer.memoryStorage(),
@@ -25,11 +25,11 @@ function uploadSingle(fieldName, config) {
         if (err instanceof multer.MulterError) {
           if (err.code === 'LIMIT_FILE_SIZE') {
             const maxMb = Math.round(maxBytes / (1024 * 1024));
-            return next(new AppError(413, 'file_too_large', `Ảnh tối đa ${maxMb} MB.`));
+            return next(new AppError(413, 'file_too_large', `${label} tối đa ${maxMb} MB.`));
           }
           return next(
             validation('Tệp tải lên không hợp lệ.', {
-              [fieldName]: 'Chỉ được gửi đúng một tệp ảnh hợp lệ.'
+              [fieldName]: `Chỉ được gửi đúng một ${label.toLowerCase()} hợp lệ.`
             })
           );
         }
@@ -37,9 +37,10 @@ function uploadSingle(fieldName, config) {
       }
 
       if (!req.file) {
+        const missingMsg = `Chưa chọn ${label.toLowerCase()}.`;
         return next(
-          validation('Chưa chọn ảnh.', {
-            [fieldName]: 'Chưa chọn ảnh.'
+          validation(missingMsg, {
+            [fieldName]: missingMsg
           })
         );
       }

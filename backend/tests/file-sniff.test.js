@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sniffFile, assertImage } = require('../src/utils/file-sniff');
+const { sniffFile, assertImage, sniffDocument, assertAllowed } = require('../src/utils/file-sniff');
 const { AppError } = require('../src/utils/errors');
 
 test('file-sniff: accepts PNG, JPEG, WEBP magic bytes', () => {
@@ -39,5 +39,34 @@ test('file-sniff: rejects GIF, SVG, text, empty/short buffers, and fake WEBP', (
   assert.throws(
     () => assertImage(Buffer.from('GIF89a', 'ascii')),
     (err) => err instanceof AppError && err.status === 422 && Boolean(err.errors?.file)
+  );
+});
+
+test('file-sniff: sniffDocument & assertAllowed accept PDF/PNG/JPEG and reject WEBP/GIF/text; assertImage still rejects PDF', () => {
+  const pdf = Buffer.from('%PDF-1.4\n%test', 'ascii');
+  assert.deepEqual(sniffDocument(pdf), { mime: 'application/pdf', ext: 'pdf' });
+  assert.deepEqual(assertAllowed(pdf, ['application/pdf', 'image/png', 'image/jpeg']), { mime: 'application/pdf', ext: 'pdf' });
+
+  // assertImage vẫn phải từ chối PDF
+  assert.throws(
+    () => assertImage(pdf),
+    (err) => err instanceof AppError && err.status === 422
+  );
+
+  // .txt giả PDF bị từ chối
+  assert.throws(
+    () => assertAllowed(Buffer.from('not a pdf file', 'utf8'), ['application/pdf', 'image/png', 'image/jpeg']),
+    (err) => err instanceof AppError && err.status === 422 && Boolean(err.errors?.document)
+  );
+
+  // WEBP & GIF bị từ chối ở assertAllowed(['application/pdf','image/png','image/jpeg'])
+  const webp = Buffer.concat([Buffer.from('RIFF', 'ascii'), Buffer.from([0, 0, 0, 0]), Buffer.from('WEBP', 'ascii')]);
+  assert.throws(
+    () => assertAllowed(webp, ['application/pdf', 'image/png', 'image/jpeg']),
+    (err) => err instanceof AppError && err.status === 422
+  );
+  assert.throws(
+    () => assertAllowed(Buffer.from('GIF89a\x01\x00', 'ascii'), ['application/pdf', 'image/png', 'image/jpeg']),
+    (err) => err instanceof AppError && err.status === 422
   );
 });

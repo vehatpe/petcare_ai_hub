@@ -3,6 +3,14 @@ const express = require('express');
 const { createRateLimiters } = require('../middlewares/rate-limiters');
 const { uploadSingle } = require('../middlewares/upload');
 const { uuidParam } = require('../utils/http');
+const { notFound } = require('../utils/errors');
+
+const providerIdParam = (req, res, next) => {
+  if (!/^[a-z0-9][a-z0-9-]{0,49}$/.test(String(req.params.id || ''))) {
+    return next(notFound('Không tìm thấy giấy phép của cơ sở.'));
+  }
+  return next();
+};
 
 const mk = (name, deps) => require(`../controllers/${name}.controller`)(deps);
 
@@ -85,9 +93,13 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/reject', admin, uuidParam('id'), c.admin.reject);
   r.post('/admin/users/:id/disable', admin, uuidParam('id'), c.admin.disable);
   r.post('/admin/users/:id/enable', admin, uuidParam('id'), c.admin.enable);
+  r.get('/admin/providers/:id/license-document', admin, providerIdParam, c.admin.getProviderLicenseDocument);
 
   r.get('/provider/profile', provider, c.provider.getProfile);
   r.put('/provider/profile', provider, c.provider.updateProfile);
+  r.put('/provider/profile/license-document', provider, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy phép' }), c.provider.setLicenseDocument);
+  r.delete('/provider/profile/license-document', provider, c.provider.clearLicenseDocument);
+  r.get('/provider/profile/license-document', provider, c.provider.getLicenseDocument);
 
   r.get('/provider/services', provider, c.provider.listServices);
   r.post('/provider/services', provider, c.provider.createService);

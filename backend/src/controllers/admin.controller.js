@@ -25,5 +25,17 @@ module.exports = ({ adminService }) => ({
   enable: wrap(async (req, res) => {
     const data = await adminService.enable(req.user.id, req.params.id);
     ok(res, data, 'Mở khóa tài khoản thành công.');
+  }),
+
+  getProviderLicenseDocument: wrap(async (req, res) => {
+    const { buffer, mime, ext } = await adminService.getProviderLicenseDocument(req.user, req.params.id);
+    res.status(200);
+    res.set({
+      'Content-Type': mime,
+      'Content-Disposition': `inline; filename="giay-phep.${ext}"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    res.send(buffer);
   })
 });
