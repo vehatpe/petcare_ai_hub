@@ -25,6 +25,7 @@ Xem `.env.example`. Mặc định: `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_EMBE
 ### Lưu trữ ảnh (`STORAGE_DRIVER`)
 - `STORAGE_DRIVER`: `local` (mặc định dev/CI) hoặc `cloudinary` (production).
 - `UPLOAD_DIR`: thư mục lưu ảnh khi dùng `local` (mặc định `backend/uploads`). **Nhớ sao lưu `UPLOAD_DIR`** định kỳ khi dùng `local`.
+- `PRIVATE_UPLOAD_DIR`: thư mục lưu tệp riêng tư (giấy phép cơ sở) khi dùng `local` (mặc định `backend/private-uploads`; **không được** nằm trong hoặc trùng `UPLOAD_DIR`). **Nhớ sao lưu `PRIVATE_UPLOAD_DIR` cùng với DB** khi dùng `local`; production dùng Cloudinary (`resource_type: 'raw'`, `type: 'authenticated'`).
 - `UPLOAD_MAX_BYTES`: giới hạn dung lượng tệp tải lên (mặc định `5242880` = 5 MB).
 - `PUBLIC_BASE_URL`: origin công khai để ghép URL ảnh `/uploads/...` khi dùng `local` (tùy chọn).
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: bắt buộc khi `STORAGE_DRIVER=cloudinary`.

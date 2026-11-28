@@ -33,6 +33,28 @@
       return `${dd}/${mm}/${d.getFullYear()}`;
     },
 
+    /** ISO timestamp or YYYY-MM-DD -> "dd/mm/yyyy" (local time); invalid -> "". */
+    dateOnly(value) {
+      if (!value) return '';
+      const d = Fmt.parseDate(value) || new Date(value);
+      if (Number.isNaN(d.getTime())) return '';
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      return `${dd}/${mm}/${d.getFullYear()}`;
+    },
+
+    /** ISO timestamp (e.g. "2026-11-28T10:00:00.000Z") -> "28/11/2026 17:00" (local time). */
+    dateTime(value) {
+      if (!value) return '';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return '';
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mi = String(d.getMinutes()).padStart(2, '0');
+      return `${dd}/${mm}/${d.getFullYear()} ${hh}:${mi}`;
+    },
+
     /** Parse YYYY-MM-DD as a local date (avoids UTC off-by-one). */
     parseDate(isoDate) {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || '');

@@ -124,13 +124,28 @@ document.addEventListener('DOMContentLoaded', () => {
     const roleText = ROLE_LABEL[u.role] || u.role;
     const statusText = STATUS_LABEL[u.status] || u.status;
     const badgeClass = STATUS_BADGE[u.status] || 'badge-warning';
-    const createdAtText = u.createdAt ? Fmt.dateShort(u.createdAt) : '—';
+    const createdAtText = Fmt.dateOnly(u.createdAt) || '—';
 
     let facilityInfo = '';
     if (u.role === 'provider' && u.orgName) {
       facilityInfo = `<p class="pet-summary"><strong>Cơ sở:</strong> ${esc(u.orgName)} (${esc(u.orgArea || 'Chưa có khu vực')})</p>`;
     } else if (u.role === 'vet' && u.providerId) {
       facilityInfo = `<p class="pet-summary"><strong>Mã cơ sở:</strong> ${esc(u.providerId)}</p>`;
+    }
+
+    let licenseInfo = '';
+    if (u.role === 'provider' && u.providerId) {
+      if (u.hasLicenseDocument) {
+        const updatedDate = Fmt.dateOnly(u.licenseDocumentUpdatedAt);
+        const updatedText = updatedDate ? ` Cập nhật ${esc(updatedDate)}` : '';
+        const updatedTitle = Fmt.dateTime(u.licenseDocumentUpdatedAt);
+        const titleAttr = updatedTitle
+          ? ` title="Xem giấy phép (cập nhật ${esc(updatedTitle)})" aria-label="Xem giấy phép (cập nhật ${esc(updatedTitle)})"`
+          : ' title="Xem giấy phép" aria-label="Xem giấy phép"';
+        licenseInfo = `<p class="pet-summary"><strong>Giấy phép:</strong> <button type="button" class="btn btn-outline btn-sm" data-action="view-license" data-provider-id="${esc(u.providerId)}"${titleAttr}>Xem giấy phép</button>${updatedText}</p>`;
+      } else {
+        licenseInfo = `<p class="pet-summary"><strong>Giấy phép:</strong> Chưa có tệp giấy phép</p>`;
+      }
     }
 
     let actionButtons = '';
@@ -165,6 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <strong>Tạo ngày:</strong> ${esc(createdAtText)}
           </p>
           ${facilityInfo}
+          ${licenseInfo}
         </div>
         <div class="pet-actions" style="align-items: center;">
           ${actionButtons}
@@ -241,6 +257,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!btn || btn.disabled) return;
 
     const action = btn.getAttribute('data-action');
+    if (action === 'view-license') {
+      const providerId = btn.getAttribute('data-provider-id');
+      if (!providerId) return;
+      const tab = typeof window.open === 'function' ? window.open('', '_blank') : null;
+      btn.disabled = true;
+      try {
+        const blob = await Api.download('/admin/providers/' + encodeURIComponent(providerId) + '/license-document');
+        Api.openBlob(blob, { tab });
+      } catch (err) {
+        if (tab && !tab.closed) tab.close();
+        Toast.error(err.message || 'Không tải được tệp giấy phép.');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
     const targetUserId = btn.getAttribute('data-user-id');
     const targetUserRole = btn.getAttribute('data-user-role');
     const targetUser = users.find((u) => u.id === targetUserId);

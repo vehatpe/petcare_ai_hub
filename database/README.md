@@ -119,4 +119,10 @@ node scripts/create-admin.js --email <email-admin> --name "<Họ và tên>" --ph
 - `Users`: thêm `AvatarUrl NVARCHAR(500) NULL`, `AvatarPublicId NVARCHAR(200) NULL`.
 - **Cột `Pets.Photo` (Base64 cũ):** đã lỗi thời, được **giữ lại có chủ đích** trong DB (không xóa cột ở Giai đoạn D) để chạy chuyển đổi an toàn qua `backend/scripts/migrate-photos.js` và tránh mất dữ liệu với các định dạng cũ không hợp lệ (ví dụ GIF). Sau khi chuyển đổi xong, API chỉ dùng `PhotoUrl`.
 
+## Migration 009: Giấy phép cơ sở riêng tư (`LicenseDocKey`, `LicenseDocMime`, `LicenseDocUpdatedAt`)
+
+`migrations/009_Providers_LicenseDoc.sql` (chạy lại được):
+- `Providers`: thêm `LicenseDocKey VARCHAR(200) NULL`, `LicenseDocMime VARCHAR(40) NULL`, `LicenseDocUpdatedAt DATETIME2(3) NULL`.
+- Ràng buộc `CK_Providers_LicenseDoc_Trio`: ba cột phải cùng `NULL` hoặc cùng `NOT NULL`.
+
 

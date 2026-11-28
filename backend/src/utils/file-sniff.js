@@ -58,4 +58,42 @@ function assertImage(buffer) {
   return detected;
 }
 
-module.exports = { sniffFile, assertImage };
+/**
+ * Nhận diện định dạng tài liệu (PDF, PNG, JPEG) dựa trên magic bytes.
+ * @param {Buffer} buffer
+ * @returns {{ mime: string, ext: string } | null}
+ */
+function sniffDocument(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 3) return null;
+
+  // PDF: "%PDF-" (25 50 44 46 2D)
+  if (buffer.length >= 5 && buffer.toString('ascii', 0, 5) === '%PDF-') {
+    return { mime: 'application/pdf', ext: 'pdf' };
+  }
+
+  const img = sniffFile(buffer);
+  if (img && (img.mime === 'image/png' || img.mime === 'image/jpeg')) {
+    return img;
+  }
+
+  return null;
+}
+
+/**
+ * Kiểm tra buffer có thuộc danh sách MIME cho phép hay không.
+ * @param {Buffer} buffer
+ * @param {string[]} allowedMimes
+ * @returns {{ mime: string, ext: string }}
+ */
+function assertAllowed(buffer, allowedMimes) {
+  const allowed = new Set(allowedMimes || []);
+  const detected = allowed.has('application/pdf') ? sniffDocument(buffer) : sniffFile(buffer);
+  if (!detected || !allowed.has(detected.mime)) {
+    throw validation('Chỉ nhận tệp PDF, PNG hoặc JPEG.', {
+      document: 'Chỉ nhận tệp PDF, PNG hoặc JPEG.'
+    });
+  }
+  return detected;
+}
+
+module.exports = { sniffFile, assertImage, sniffDocument, assertAllowed };

@@ -99,7 +99,7 @@
   });
 
   /* ---------- Requests ---------- */
-  async function request(method, path, { body, formData, query, auth = true, withMeta = false } = {}) {
+  function buildUrl(path, query) {
     let url = BASE + path;
     if (query) {
       const qs = new URLSearchParams();
@@ -107,7 +107,42 @@
       const text = qs.toString();
       if (text) url += '?' + text;
     }
+    return url;
+  }
 
+  function handleErrorResponse(status, err, current) {
+    // An expired or revoked token: drop the session so every page falls back to the signed-out state.
+    if (status === 401 && (err.code === 'unauthenticated' || err.code === 'token_revoked') && current) session.clear();
+
+    // Mandatory change password gate: redirect to change-password.html when not already on that page.
+    if (status === 403 && err.code === 'must_change_password') {
+      if (current && current.user && !current.user.mustChangePassword) {
+        session.updateUser({ ...current.user, mustChangePassword: true });
+      }
+      const pathname = (window.location && window.location.pathname) || '';
+      const isChangePasswordPage = /(?:^|\/)change-password\.html(?:$|\?)/.test(pathname);
+      if (!isChangePasswordPage) {
+        const inPagesDir = /\/pages\/[^/]*$/.test(pathname);
+        const target = inPagesDir ? 'change-password.html' : 'pages/change-password.html';
+        if (window.location && typeof window.location.replace === 'function') {
+          window.location.replace(target);
+        } else if (window.location) {
+          window.location.href = target;
+        }
+      }
+    }
+  }
+
+  async function doFetch(url, options) {
+    try {
+      return await fetch(url, options);
+    } catch (_) {
+      throw new ApiError(0, 'network', 'Không kết nối được tới máy chủ. Hãy kiểm tra mạng rồi thử lại.');
+    }
+  }
+
+  async function request(method, path, { body, formData, query, auth = true, withMeta = false } = {}) {
+    const url = buildUrl(path, query);
     const headers = { Accept: 'application/json' };
     const current = session.get();
     if (auth && current) headers.Authorization = 'Bearer ' + current.token;
@@ -117,12 +152,7 @@
       ? formData
       : (body === undefined ? undefined : JSON.stringify(body));
 
-    let res;
-    try {
-      res = await fetch(url, { method, headers, body: fetchBody });
-    } catch (_) {
-      throw new ApiError(0, 'network', 'Không kết nối được tới máy chủ. Hãy kiểm tra mạng rồi thử lại.');
-    }
+    const res = await doFetch(url, { method, headers, body: fetchBody });
 
     let payload = null;
     try { payload = await res.json(); } catch (_) { /* handled below */ }
@@ -134,30 +164,59 @@
         (payload && payload.message) || 'Máy chủ phản hồi không hợp lệ. Vui lòng thử lại sau.',
         payload && payload.errors
       );
-      // An expired or revoked token: drop the session so every page falls back to the signed-out state.
-      if (res.status === 401 && (err.code === 'unauthenticated' || err.code === 'token_revoked') && current) session.clear();
-
-      // Mandatory change password gate: redirect to change-password.html when not already on that page.
-      if (res.status === 403 && err.code === 'must_change_password') {
-        if (current && current.user && !current.user.mustChangePassword) {
-          session.updateUser({ ...current.user, mustChangePassword: true });
-        }
-        const pathname = (window.location && window.location.pathname) || '';
-        const isChangePasswordPage = /(?:^|\/)change-password\.html(?:$|\?)/.test(pathname);
-        if (!isChangePasswordPage) {
-          const inPagesDir = /\/pages\/[^/]*$/.test(pathname);
-          const target = inPagesDir ? 'change-password.html' : 'pages/change-password.html';
-          if (window.location && typeof window.location.replace === 'function') {
-            window.location.replace(target);
-          } else if (window.location) {
-            window.location.href = target;
-          }
-        }
-      }
-
+      handleErrorResponse(res.status, err, current);
       throw err;
     }
     return withMeta ? { data: payload.data, meta: payload.meta } : payload.data;
+  }
+
+  async function download(path, { query, auth = true } = {}) {
+    const url = buildUrl(path, query);
+    const headers = {};
+    const current = session.get();
+    if (auth && current) headers.Authorization = 'Bearer ' + current.token;
+
+    const res = await doFetch(url, { method: 'GET', headers });
+    if (!res.ok) {
+      let payload = null;
+      try { payload = await res.json(); } catch (_) { /* handled below */ }
+      const err = new ApiError(
+        res.status,
+        payload && payload.code,
+        (payload && payload.message) || 'Không tải được tệp. Vui lòng thử lại.',
+        payload && payload.errors
+      );
+      handleErrorResponse(res.status, err, current);
+      throw err;
+    }
+    return await res.blob();
+  }
+
+  function extFromMime(type) {
+    const t = String(type || '').toLowerCase().split(';')[0].trim();
+    if (t === 'application/pdf') return 'pdf';
+    if (t === 'image/png') return 'png';
+    if (t === 'image/jpeg' || t === 'image/jpg') return 'jpg';
+    return 'bin';
+  }
+
+  function openBlob(blob, { tab, filename } = {}) {
+    const ext = extFromMime(blob && blob.type);
+    const safeName = filename || ('giay-phep.' + ext);
+    const url = URL.createObjectURL(blob);
+    const targetTab = tab !== undefined ? tab : (typeof window.open === 'function' ? window.open('', '_blank') : null);
+    if (targetTab && !targetTab.closed) {
+      targetTab.location.href = url;
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   window.ApiError = ApiError;
@@ -171,6 +230,8 @@
     patch: (path, body, opts) => request('PATCH', path, { ...opts, body: body === undefined ? {} : body }),
     del: (path, opts) => request('DELETE', path, opts),
     remove: (path, opts) => request('DELETE', path, opts),
-    upload: (path, formData, opts = {}) => request(opts.method || 'POST', path, { ...opts, formData })
+    upload: (path, formData, opts = {}) => request(opts.method || 'POST', path, { ...opts, formData }),
+    download,
+    openBlob
   };
 })();

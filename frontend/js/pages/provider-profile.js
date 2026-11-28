@@ -49,6 +49,131 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function renderLicenseDocStatus(profile) {
+    if (!profile.hasLicenseDocument) {
+      return `
+        <p class="license-doc-empty">Chưa tải tệp giấy phép. Việc này không bắt buộc.</p>
+        ${isLocked ? '' : '<div class="license-doc-actions"><button type="button" class="btn btn-outline btn-sm" id="uploadLicenseBtn">Tải tệp giấy phép</button></div>'}
+      `;
+    }
+    const updatedText = profile.licenseDocumentUpdatedAt
+      ? Fmt.dateTime(profile.licenseDocumentUpdatedAt)
+      : 'gần đây';
+    return `
+      <p class="license-doc-present">Đã tải lên ngày ${esc(updatedText)}</p>
+      <div class="license-doc-actions">
+        <button type="button" class="btn btn-outline btn-sm" id="viewLicenseBtn">Xem</button>
+        ${isLocked ? '' : '<button type="button" class="btn btn-outline btn-sm" id="replaceLicenseBtn">Thay tệp</button>'}
+        ${isLocked ? '' : '<button type="button" class="btn btn-danger btn-sm" id="deleteLicenseBtn">Xóa</button>'}
+      </div>
+    `;
+  }
+
+  function refreshLicenseDocSection() {
+    const statusEl = document.getElementById('licenseDocStatus');
+    if (!statusEl || !currentProfile) return;
+    statusEl.innerHTML = renderLicenseDocStatus(currentProfile);
+    attachLicenseDocEvents();
+  }
+
+  function setLicenseDocBusy(busy) {
+    ['uploadLicenseBtn', 'viewLicenseBtn', 'replaceLicenseBtn', 'deleteLicenseBtn'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = busy;
+    });
+  }
+
+  function attachLicenseDocEvents() {
+    const input = document.getElementById('licenseDocInput');
+    const uploadBtn = document.getElementById('uploadLicenseBtn');
+    const replaceBtn = document.getElementById('replaceLicenseBtn');
+    const viewBtn = document.getElementById('viewLicenseBtn');
+    const deleteBtn = document.getElementById('deleteLicenseBtn');
+
+    const openPicker = () => {
+      if (!input || isLocked) return;
+      input.value = '';
+      input.click();
+    };
+    if (uploadBtn) uploadBtn.addEventListener('click', openPicker);
+    if (replaceBtn) replaceBtn.addEventListener('click', openPicker);
+
+    if (input && !input.dataset.bound) {
+      input.dataset.bound = '1';
+      input.addEventListener('change', async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        const allowed = ['application/pdf', 'image/png', 'image/jpeg'];
+        if (!allowed.includes(file.type)) {
+          Toast.error('Chỉ chấp nhận tệp PDF, PNG hoặc JPEG.');
+          input.value = '';
+          return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+          Toast.error('Tệp vượt quá giới hạn 5 MB.');
+          input.value = '';
+          return;
+        }
+
+        const form = new FormData();
+        form.append('document', file);
+        setLicenseDocBusy(true);
+        try {
+          const res = await Api.upload('/provider/profile/license-document', form, { method: 'PUT' });
+          currentProfile.hasLicenseDocument = Boolean(res && res.hasLicenseDocument);
+          currentProfile.licenseDocumentUpdatedAt = res ? res.licenseDocumentUpdatedAt : null;
+          Toast.success('Đã tải tệp giấy phép.');
+          refreshLicenseDocSection();
+        } catch (err) {
+          Toast.error(err.message || 'Không tải được tệp giấy phép.');
+        } finally {
+          setLicenseDocBusy(false);
+          input.value = '';
+        }
+      });
+    }
+
+    if (viewBtn) {
+      viewBtn.addEventListener('click', async () => {
+        const tab = typeof window.open === 'function' ? window.open('', '_blank') : null;
+        setLicenseDocBusy(true);
+        try {
+          const blob = await Api.download('/provider/profile/license-document');
+          Api.openBlob(blob, { tab });
+        } catch (err) {
+          if (tab && !tab.closed) tab.close();
+          Toast.error(err.message || 'Không tải được tệp giấy phép.');
+        } finally {
+          setLicenseDocBusy(false);
+        }
+      });
+    }
+
+    if (deleteBtn) {
+      deleteBtn.addEventListener('click', async () => {
+        const ok = await Dialog.confirm({
+          title: 'Xóa tệp giấy phép',
+          text: 'Bạn có chắc muốn xóa tệp giấy phép đã tải lên không?',
+          confirmLabel: 'Xóa tệp',
+          danger: true
+        });
+        if (!ok) return;
+        setLicenseDocBusy(true);
+        try {
+          const res = await Api.del('/provider/profile/license-document');
+          currentProfile.hasLicenseDocument = Boolean(res && res.hasLicenseDocument);
+          currentProfile.licenseDocumentUpdatedAt = res ? res.licenseDocumentUpdatedAt : null;
+          Toast.success('Đã xóa tệp giấy phép.');
+          refreshLicenseDocSection();
+        } catch (err) {
+          Toast.error(err.message || 'Không xóa được tệp giấy phép.');
+        } finally {
+          setLicenseDocBusy(false);
+        }
+      });
+    }
+  }
+
   function renderProfile(profile) {
     currentProfile = profile;
     isLocked = profile.isActive === false;
@@ -145,6 +270,17 @@ document.addEventListener('DOMContentLoaded', () => {
                   <p class="field-error" id="taxCode-error" hidden></p>
                 </div>
               </div>
+
+              <div class="license-doc-box" id="licenseDocBox">
+                <div class="license-doc-head">
+                  <strong class="license-doc-title">Giấy phép (tệp đính kèm, tùy chọn)</strong>
+                  <p class="license-doc-note">Chỉ bạn và quản trị viên xem được tệp này. Định dạng PDF, PNG hoặc JPEG, tối đa 5 MB.</p>
+                </div>
+                <div id="licenseDocStatus" class="license-doc-status">
+                  ${renderLicenseDocStatus(profile)}
+                </div>
+                <input type="file" id="licenseDocInput" accept="application/pdf,image/png,image/jpeg" hidden>
+              </div>
             </div>
 
             <div style="margin-top: 28px; display: flex; justify-content: flex-end; gap: 12px;">
@@ -156,6 +292,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </section>
       </div>`;
 
+    attachLicenseDocEvents();
     attachFormEvents();
   }
 

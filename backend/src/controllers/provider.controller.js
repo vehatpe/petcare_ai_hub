@@ -14,6 +14,30 @@ module.exports = ({ providerService }) => ({
     ok(res, data, 'Cập nhật hồ sơ cơ sở thành công.');
   }),
 
+  setLicenseDocument: wrap(async (req, res) => {
+    const data = await providerService.setLicenseDocument(req.user, req.file);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Tải lên giấy phép cơ sở thành công.');
+  }),
+
+  clearLicenseDocument: wrap(async (req, res) => {
+    const data = await providerService.clearLicenseDocument(req.user);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Đã xóa giấy phép cơ sở.');
+  }),
+
+  getLicenseDocument: wrap(async (req, res) => {
+    const { buffer, mime, ext } = await providerService.getLicenseDocument(req.user);
+    res.status(200);
+    res.set({
+      'Content-Type': mime,
+      'Content-Disposition': `inline; filename="giay-phep.${ext}"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    res.send(buffer);
+  }),
+
   createVet: wrap(async (req, res) => {
     const data = await providerService.createVet(req.user, req.body);
     res.setHeader('Cache-Control', 'no-store');
