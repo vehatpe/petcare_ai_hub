@@ -53,6 +53,34 @@ test('storage.service (local): upload, remove idempotency, path traversal guard,
   await assert.rejects(() => storage.remove('../package.json'), /không hợp lệ/);
   await assert.rejects(() => storage.remove('/etc/passwd'), /không hợp lệ/);
 
+  // Private storage (local): putPrivate, readPrivate, removePrivate, not inside uploadDir
+  const privDir = fs.mkdtempSync(path.join(os.tmpdir(), 'petcare-private-test-'));
+  t.after(() => fs.rmSync(privDir, { recursive: true, force: true }));
+  const privConfig = loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'test-secret-test-secret-test-secret-123',
+    STORAGE_DRIVER: 'local',
+    UPLOAD_DIR: tmpDir,
+    PRIVATE_UPLOAD_DIR: privDir
+  });
+  const privStorage = createStorageService({ config: privConfig });
+  const pdfSample = Buffer.from('%PDF-1.4\n%private', 'ascii');
+  const { key: privKey } = await privStorage.putPrivate(pdfSample, { folder: 'licenses', ext: 'pdf' });
+  assert.match(privKey, /^licenses\/[0-9a-f-]+\.pdf$/);
+  assert.equal(fs.existsSync(path.join(privDir, privKey)), true);
+  assert.equal(fs.existsSync(path.join(tmpDir, privKey)), false);
+  assert.deepEqual(await privStorage.readPrivate(privKey), pdfSample);
+
+  await assert.rejects(() => privStorage.readPrivate('../x.pdf'), /không hợp lệ/);
+  await assert.rejects(() => privStorage.readPrivate('/etc/passwd'), /không hợp lệ/);
+  await assert.rejects(() => privStorage.readPrivate('licenses/khong$hop$le.pdf'), /không hợp lệ/);
+  await assert.rejects(() => privStorage.putPrivate(pdfSample, { folder: 'pets', ext: 'pdf' }), /không hợp lệ/);
+  await assert.rejects(() => privStorage.putPrivate(pdfSample, { folder: 'licenses', ext: 'webp' }), /không hợp lệ/);
+
+  await privStorage.removePrivate(privKey);
+  await privStorage.removePrivate(privKey); // idempotent
+  await assert.rejects(() => privStorage.readPrivate(privKey), (err) => err.status === 404);
+
   // Serve via Express /uploads with Cross-Origin-Resource-Policy: cross-origin
   const { models } = createFakeModels();
   const app = createApp({
@@ -79,6 +107,22 @@ test('storage.service (local): upload, remove idempotency, path traversal guard,
   await storage.remove(uploaded.publicId);
   assert.equal(fs.existsSync(savedPath), false);
   await storage.remove(uploaded.publicId);
+});
+
+test('config: rejects PRIVATE_UPLOAD_DIR inside or equal to UPLOAD_DIR', () => {
+  const base = path.join(os.tmpdir(), 'petcare-cfg-overlap');
+  assert.throws(
+    () => loadConfig({ NODE_ENV: 'test', UPLOAD_DIR: base, PRIVATE_UPLOAD_DIR: base }),
+    /PRIVATE_UPLOAD_DIR/
+  );
+  assert.throws(
+    () => loadConfig({ NODE_ENV: 'test', UPLOAD_DIR: base, PRIVATE_UPLOAD_DIR: path.join(base, 'private') }),
+    /PRIVATE_UPLOAD_DIR/
+  );
+  assert.throws(
+    () => loadConfig({ NODE_ENV: 'test', UPLOAD_DIR: path.join(base, 'public'), PRIVATE_UPLOAD_DIR: base }),
+    /PRIVATE_UPLOAD_DIR/
+  );
 });
 
 test('storage.service (cloudinary mock): passes expected options and wraps errors as 502', async () => {

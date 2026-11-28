@@ -5,7 +5,8 @@ const { buildMeta } = require('../utils/pagination');
 
 const USER_COLS = `u.UserId, u.Role, u.Status, u.FullName, u.Email, u.Phone, u.OrgName, u.OrgType, u.CreatedAt,
                    u.ProviderId, u.OrgArea, u.ApprovedBy, u.ApprovedAt, u.MustChangePassword, u.RejectReason,
-                   u.OrgLicenseNo, u.OrgTaxCode, p.LicenseNo AS ProvLicenseNo, p.TaxCode AS ProvTaxCode`;
+                   u.OrgLicenseNo, u.OrgTaxCode, p.LicenseNo AS ProvLicenseNo, p.TaxCode AS ProvTaxCode,
+                   p.LicenseDocKey AS ProvLicenseDocKey, p.LicenseDocUpdatedAt AS ProvLicenseDocUpdatedAt`;
 
 const mapUser = (r) => {
   if (!r) return null;
@@ -45,6 +46,8 @@ const mapUser = (r) => {
     out.licenseNo = licenseNo;
     out.taxCode = taxCode;
     out.hasLegalInfo = Boolean(licenseNo || taxCode);
+    out.hasLicenseDocument = Boolean(r.ProviderId && r.ProvLicenseDocKey);
+    out.licenseDocumentUpdatedAt = r.ProviderId ? (iso(r.ProvLicenseDocUpdatedAt) || null) : null;
   }
 
   return out;
@@ -132,6 +135,22 @@ module.exports = (db) => ({
       { id: [T.vstr(50), providerId] }
     );
     return rows.length > 0;
+  },
+
+  async getProviderLicenseRef(providerId, runner = db) {
+    const rows = await runner.query(
+      `SELECT LicenseDocKey, LicenseDocMime, LicenseDocUpdatedAt
+       FROM dbo.Providers
+       WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId] }
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      key: r.LicenseDocKey || null,
+      mime: r.LicenseDocMime || null,
+      updatedAt: iso(r.LicenseDocUpdatedAt) || null
+    };
   },
 
   async isProviderActive(tx, providerId) {
@@ -224,8 +243,9 @@ module.exports = (db) => ({
     );
   },
 
+  // `tx` is optional: read-only flows (e.g. admin viewing a license document) have no transaction and pass null.
   async logAudit(tx, { actorUserId, action, targetType, targetId, detail }) {
-    await tx.query(
+    await (tx || db).query(
       `INSERT INTO dbo.AuditLog (ActorUserId, Action, TargetType, TargetId, Detail)
        VALUES (@actorUserId, @action, @targetType, @targetId, @detail)`,
       {

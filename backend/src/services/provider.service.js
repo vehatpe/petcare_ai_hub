@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const { notFound, conflict, validation, forbidden, AppError, DuplicateError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
+const { assertAllowed } = require('../utils/file-sniff');
 const {
   validateVetInput,
   normalizePhone,
@@ -87,7 +88,14 @@ function generateTempPassword() {
   return chars.join('');
 }
 
-function createProviderService({ models, config, clock = () => new Date() }) {
+const LICENSE_MIMES = ['application/pdf', 'image/png', 'image/jpeg'];
+const MIME_TO_EXT = {
+  'application/pdf': 'pdf',
+  'image/png': 'png',
+  'image/jpeg': 'jpg'
+};
+
+function createProviderService({ models, config, storageService, clock = () => new Date() }) {
   const memberModel = models.providerMember;
   const adminModel = models.admin; // để dùng isProviderActive, logAudit, providerExists
   const userModel = models.users;
@@ -259,6 +267,8 @@ function createProviderService({ models, config, clock = () => new Date() }) {
             description: provider.description,
             licenseNo: provider.licenseNo,
             taxCode: provider.taxCode,
+            hasLicenseDocument: provider.hasLicenseDocument,
+            licenseDocumentUpdatedAt: provider.licenseDocumentUpdatedAt,
             isActive: provider.isActive,
             isSample: provider.isSample,
             updatedAt: provider.updatedAt
@@ -287,11 +297,156 @@ function createProviderService({ models, config, clock = () => new Date() }) {
           description: merged.description,
           licenseNo: merged.licenseNo,
           taxCode: merged.taxCode,
+          hasLicenseDocument: provider.hasLicenseDocument,
+          licenseDocumentUpdatedAt: provider.licenseDocumentUpdatedAt,
           isActive: provider.isActive,
           isSample: provider.isSample,
           updatedAt
         };
       });
+    },
+
+    async setLicenseDocument(actorUser, file) {
+      if (actorUser.role !== 'provider') {
+        throw forbidden('Chỉ đối tác (provider) mới có quyền cập nhật giấy phép cơ sở.');
+      }
+      if (!actorUser.providerId) {
+        throw notFound('Tài khoản đối tác chưa được liên kết với cơ sở nào.');
+      }
+      if (actorUser.status !== 'active') {
+        throw forbidden('Chỉ đối tác đang hoạt động (active) mới có quyền cập nhật hồ sơ cơ sở.');
+      }
+
+      const existing = await memberModel.getProviderProfile(actorUser.providerId);
+      if (!existing) {
+        throw notFound('Không tìm thấy cơ sở đối tác.');
+      }
+      if (!existing.isActive) {
+        throw forbidden('Cơ sở đối tác đã bị khóa hoặc ngừng hoạt động.');
+      }
+      if (existing.isSample) {
+        throw forbidden('Không thể chỉnh sửa cơ sở dữ liệu mẫu.');
+      }
+
+      const detected = assertAllowed(file?.buffer, LICENSE_MIMES);
+      const { key: newKey } = await storageService.putPrivate(file.buffer, { folder: 'licenses', ext: detected.ext });
+
+      const at = clock().toISOString();
+      let prevKey = null;
+      try {
+        await memberModel.transaction(async (tx) => {
+          const provider = await memberModel.getProviderForUpdate(tx, actorUser.providerId);
+          if (!provider) {
+            throw notFound('Không tìm thấy cơ sở đối tác.');
+          }
+          if (!provider.isActive) {
+            throw forbidden('Cơ sở đối tác đã bị khóa hoặc ngừng hoạt động.');
+          }
+          if (provider.isSample) {
+            throw forbidden('Không thể chỉnh sửa cơ sở dữ liệu mẫu.');
+          }
+
+          const prevRef = await memberModel.getLicenseDocRef(actorUser.providerId, tx);
+          prevKey = prevRef?.key || null;
+
+          await memberModel.setLicenseDoc(tx, actorUser.providerId, {
+            key: newKey,
+            mime: detected.mime,
+            at
+          });
+
+          await adminModel.logAudit(tx, {
+            actorUserId: actorUser.id,
+            action: 'license_doc_set',
+            targetType: 'provider',
+            targetId: actorUser.providerId,
+            detail: JSON.stringify({ ext: detected.ext })
+          });
+        });
+      } catch (err) {
+        await storageService.removePrivate(newKey).catch(() => {});
+        throw err;
+      }
+
+      if (prevKey && prevKey !== newKey) {
+        await storageService.removePrivate(prevKey).catch(() => {});
+      }
+
+      return {
+        hasLicenseDocument: true,
+        licenseDocumentUpdatedAt: at
+      };
+    },
+
+    async clearLicenseDocument(actorUser) {
+      if (actorUser.role !== 'provider') {
+        throw forbidden('Chỉ đối tác (provider) mới có quyền xóa giấy phép cơ sở.');
+      }
+      if (!actorUser.providerId) {
+        throw notFound('Tài khoản đối tác chưa được liên kết với cơ sở nào.');
+      }
+      if (actorUser.status !== 'active') {
+        throw forbidden('Chỉ đối tác đang hoạt động (active) mới có quyền cập nhật hồ sơ cơ sở.');
+      }
+
+      const at = clock().toISOString();
+      let prevKey = null;
+
+      await memberModel.transaction(async (tx) => {
+        const provider = await memberModel.getProviderForUpdate(tx, actorUser.providerId);
+        if (!provider) {
+          throw notFound('Không tìm thấy cơ sở đối tác.');
+        }
+        if (!provider.isActive) {
+          throw forbidden('Cơ sở đối tác đã bị khóa hoặc ngừng hoạt động.');
+        }
+        if (provider.isSample) {
+          throw forbidden('Không thể chỉnh sửa cơ sở dữ liệu mẫu.');
+        }
+
+        const prevRef = await memberModel.getLicenseDocRef(actorUser.providerId, tx);
+        if (!prevRef) {
+          return;
+        }
+        prevKey = prevRef.key;
+
+        await memberModel.clearLicenseDoc(tx, actorUser.providerId, at);
+        await adminModel.logAudit(tx, {
+          actorUserId: actorUser.id,
+          action: 'license_doc_clear',
+          targetType: 'provider',
+          targetId: actorUser.providerId,
+          detail: null
+        });
+      });
+
+      if (prevKey) {
+        await storageService.removePrivate(prevKey).catch(() => {});
+      }
+
+      return {
+        hasLicenseDocument: false,
+        licenseDocumentUpdatedAt: null
+      };
+    },
+
+    async getLicenseDocument(actorUser) {
+      if (actorUser.role !== 'provider') {
+        throw forbidden('Chỉ đối tác (provider) mới có quyền xem giấy phép cơ sở.');
+      }
+      if (!actorUser.providerId) {
+        throw notFound('Tài khoản đối tác chưa được liên kết với cơ sở nào.');
+      }
+      const ref = await memberModel.getLicenseDocRef(actorUser.providerId);
+      if (!ref || !ref.key) {
+        throw notFound('Cơ sở chưa tải giấy phép.');
+      }
+      const buffer = await storageService.readPrivate(ref.key);
+      return {
+        buffer,
+        mime: ref.mime,
+        ext: MIME_TO_EXT[ref.mime] || 'bin'
+      };
     },
 
     async createVet(actorUser, input = {}) {

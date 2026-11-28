@@ -37,10 +37,36 @@ function makeCandidateId(baseSlug, suffixNum, maxLen = 50) {
   return `${trimmedBase}${suffix}`;
 }
 
-function createAdminService({ models, config, clock = () => new Date() }) {
+const MIME_TO_EXT = {
+  'application/pdf': 'pdf',
+  'image/png': 'png',
+  'image/jpeg': 'jpg'
+};
+
+function createAdminService({ models, config, storageService, clock = () => new Date() }) {
   const adminModel = models.admin;
 
   return {
+    async getProviderLicenseDocument(adminUser, providerId) {
+      const ref = await adminModel.getProviderLicenseRef(providerId);
+      if (!ref || !ref.key) {
+        throw notFound('Không tìm thấy giấy phép của cơ sở.');
+      }
+      const buffer = await storageService.readPrivate(ref.key);
+      await adminModel.logAudit(null, {
+        actorUserId: adminUser.id,
+        action: 'license_doc_viewed',
+        targetType: 'provider',
+        targetId: providerId,
+        detail: null
+      });
+      return {
+        buffer,
+        mime: ref.mime,
+        ext: MIME_TO_EXT[ref.mime] || 'bin'
+      };
+    },
+
     async listUsers(query = {}) {
       const { page, limit } = parsePagination(query);
       return adminModel.listUsers({

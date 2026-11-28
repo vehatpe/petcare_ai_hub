@@ -18,6 +18,26 @@ const mapVet = (r) => r && ({
   tokenVersion: r.TokenVersion !== undefined && r.TokenVersion !== null ? Number(r.TokenVersion) : 0
 });
 
+const PROVIDER_COLS = `ProviderId, Name, Area, Type, Address, Phone, Description, LicenseNo, TaxCode,
+                       LicenseDocKey, LicenseDocMime, LicenseDocUpdatedAt, IsActive, IsSample, UpdatedAt`;
+
+const mapProviderProfile = (r) => r && ({
+  id: r.ProviderId,
+  name: r.Name,
+  area: r.Area,
+  type: r.Type,
+  address: r.Address || null,
+  phone: r.Phone || null,
+  description: r.Description || null,
+  licenseNo: r.LicenseNo || null,
+  taxCode: r.TaxCode || null,
+  hasLicenseDocument: Boolean(r.LicenseDocKey),
+  licenseDocumentUpdatedAt: iso(r.LicenseDocUpdatedAt) || null,
+  isActive: Boolean(r.IsActive),
+  isSample: Boolean(r.IsSample),
+  updatedAt: iso(r.UpdatedAt)
+});
+
 module.exports = (db) => ({
   async listVets({ providerId, page = 1, limit = 20 }) {
     const p = Math.max(1, Number(page) || 1);
@@ -89,52 +109,64 @@ module.exports = (db) => ({
 
   async getProviderProfile(providerId, runner = db) {
     const rows = await runner.query(
-      `SELECT ProviderId, Name, Area, Type, Address, Phone, Description, LicenseNo, TaxCode, IsActive, IsSample, UpdatedAt
+      `SELECT ${PROVIDER_COLS}
+       FROM dbo.Providers
+       WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId] }
+    );
+    return mapProviderProfile(rows[0]) || null;
+  },
+
+  async getProviderForUpdate(tx, providerId) {
+    const rows = await tx.query(
+      `SELECT ${PROVIDER_COLS}
+       FROM dbo.Providers WITH (UPDLOCK, HOLDLOCK)
+       WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId] }
+    );
+    return mapProviderProfile(rows[0]) || null;
+  },
+
+  async getLicenseDocRef(providerId, runner = db) {
+    const rows = await runner.query(
+      `SELECT LicenseDocKey, LicenseDocMime, LicenseDocUpdatedAt
        FROM dbo.Providers
        WHERE ProviderId = @id`,
       { id: [T.vstr(50), providerId] }
     );
     const r = rows[0];
-    if (!r) return null;
+    if (!r || !r.LicenseDocKey) return null;
     return {
-      id: r.ProviderId,
-      name: r.Name,
-      area: r.Area,
-      type: r.Type,
-      address: r.Address || null,
-      phone: r.Phone || null,
-      description: r.Description || null,
-      licenseNo: r.LicenseNo || null,
-      taxCode: r.TaxCode || null,
-      isActive: Boolean(r.IsActive),
-      isSample: Boolean(r.IsSample),
-      updatedAt: iso(r.UpdatedAt)
+      key: r.LicenseDocKey,
+      mime: r.LicenseDocMime,
+      updatedAt: iso(r.LicenseDocUpdatedAt) || null
     };
   },
 
-  async getProviderForUpdate(tx, providerId) {
-    const rows = await tx.query(
-      `SELECT ProviderId, Name, Area, Type, Address, Phone, Description, LicenseNo, TaxCode, IsActive, IsSample, UpdatedAt
-       FROM dbo.Providers WITH (UPDLOCK, HOLDLOCK)
+  async setLicenseDoc(tx, providerId, { key, mime, at }) {
+    await tx.query(
+      `UPDATE dbo.Providers
+       SET LicenseDocKey = @key, LicenseDocMime = @mime, LicenseDocUpdatedAt = @at, UpdatedAt = @at
        WHERE ProviderId = @id`,
-      { id: [T.vstr(50), providerId] }
+      {
+        id: [T.vstr(50), providerId],
+        key: [T.vstr(200), key],
+        mime: [T.vstr(40), mime],
+        at: [T.dt, at]
+      }
     );
-    const r = rows[0];
-    if (!r) return null;
-    return {
-      id: r.ProviderId,
-      name: r.Name,
-      area: r.Area,
-      type: r.Type,
-      address: r.Address || null,
-      phone: r.Phone || null,
-      description: r.Description || null,
-      licenseNo: r.LicenseNo || null,
-      taxCode: r.TaxCode || null,
-      isActive: Boolean(r.IsActive),
-      isSample: Boolean(r.IsSample),
-      updatedAt: iso(r.UpdatedAt)
-    };
+  },
+
+  async clearLicenseDoc(tx, providerId, updatedAt) {
+    await tx.query(
+      `UPDATE dbo.Providers
+       SET LicenseDocKey = NULL, LicenseDocMime = NULL, LicenseDocUpdatedAt = NULL, UpdatedAt = @at
+       WHERE ProviderId = @id`,
+      {
+        id: [T.vstr(50), providerId],
+        at: [T.dt, updatedAt]
+      }
+    );
   },
 
   async updateProviderProfile(tx, providerId, fields, updatedAt) {
