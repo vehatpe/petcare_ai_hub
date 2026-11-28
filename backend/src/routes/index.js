@@ -87,6 +87,9 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/dashboard/customer', customer, c.dashboard.customer);
   r.post('/ai/chat', customer, aiLimiter, c.ai.chat);
+  r.get('/ai/sessions', customer, c.ai.listSessions);
+  r.get('/ai/sessions/:id/messages', customer, uuidParam('id'), c.ai.listMessages);
+  r.delete('/ai/sessions/:id', customer, uuidParam('id'), c.ai.deleteSession);
 
   r.get('/admin/users', admin, c.admin.listUsers);
   r.post('/admin/users/:id/approve', admin, uuidParam('id'), c.admin.approve);

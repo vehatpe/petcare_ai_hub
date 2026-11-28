@@ -74,6 +74,26 @@ function loadConfig(env = process.env) {
   }
   const publicBaseUrl = String(env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
 
+  const parseBoundedInt = (raw, def, min, max, name) => {
+    const val = int(raw, def);
+    if (
+      !Number.isInteger(val) ||
+      val < min ||
+      val > max ||
+      (raw !== undefined && raw !== '' && String(val) !== String(raw).trim())
+    ) {
+      throw new Error(`${name} phải là số nguyên từ ${min} đến ${max}.`);
+    }
+    return val;
+  };
+
+  const chat = {
+    maxSessions: parseBoundedInt(env.CHAT_MAX_SESSIONS, 50, 1, 200, 'CHAT_MAX_SESSIONS'),
+    retentionDays: parseBoundedInt(env.CHAT_RETENTION_DAYS, 180, 7, 3650, 'CHAT_RETENTION_DAYS'),
+    historyTurns: parseBoundedInt(env.CHAT_HISTORY_TURNS, 6, 0, 10, 'CHAT_HISTORY_TURNS'),
+    historyMaxChars: parseBoundedInt(env.CHAT_HISTORY_MAX_CHARS, 4000, 500, 20000, 'CHAT_HISTORY_MAX_CHARS')
+  };
+
   return {
     nodeEnv,
     port: int(env.PORT, 3000),
@@ -126,7 +146,8 @@ function loadConfig(env = process.env) {
       minScore: Number(env.RAG_MIN_SCORE || 0.6),
       cacheTtlMs: int(env.RAG_CACHE_TTL_MS, 60000),
       requireApproved: bool(env.RAG_REQUIRE_APPROVED, false)
-    }
+    },
+    chat
   };
 }
 
