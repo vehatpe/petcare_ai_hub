@@ -124,7 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const roleText = ROLE_LABEL[u.role] || u.role;
     const statusText = STATUS_LABEL[u.status] || u.status;
     const badgeClass = STATUS_BADGE[u.status] || 'badge-warning';
-    const createdAtText = u.createdAt ? Fmt.dateShort(u.createdAt) : '—';
+    const createdAtText = Fmt.dateOnly(u.createdAt) || '—';
 
     let facilityInfo = '';
     if (u.role === 'provider' && u.orgName) {
@@ -136,8 +136,13 @@ document.addEventListener('DOMContentLoaded', () => {
     let licenseInfo = '';
     if (u.role === 'provider' && u.providerId) {
       if (u.hasLicenseDocument) {
-        const updatedText = u.licenseDocumentUpdatedAt ? ` (tải lên ${esc(Fmt.dateShort(u.licenseDocumentUpdatedAt))})` : '';
-        licenseInfo = `<p class="pet-summary"><strong>Giấy phép:</strong> <button type="button" class="btn btn-outline btn-sm" data-action="view-license" data-provider-id="${esc(u.providerId)}">Xem giấy phép</button>${updatedText}</p>`;
+        const updatedDate = Fmt.dateOnly(u.licenseDocumentUpdatedAt);
+        const updatedText = updatedDate ? ` Cập nhật ${esc(updatedDate)}` : '';
+        const updatedTitle = Fmt.dateTime(u.licenseDocumentUpdatedAt);
+        const titleAttr = updatedTitle
+          ? ` title="Xem giấy phép (cập nhật ${esc(updatedTitle)})" aria-label="Xem giấy phép (cập nhật ${esc(updatedTitle)})"`
+          : ' title="Xem giấy phép" aria-label="Xem giấy phép"';
+        licenseInfo = `<p class="pet-summary"><strong>Giấy phép:</strong> <button type="button" class="btn btn-outline btn-sm" data-action="view-license" data-provider-id="${esc(u.providerId)}"${titleAttr}>Xem giấy phép</button>${updatedText}</p>`;
       } else {
         licenseInfo = `<p class="pet-summary"><strong>Giấy phép:</strong> Chưa có tệp giấy phép</p>`;
       }
