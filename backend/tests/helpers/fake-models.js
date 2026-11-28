@@ -1022,6 +1022,7 @@ function createFakeModels() {
       return clone(logs);
     }
   };
+  models._state = s;
   return { models, testHelpers };
 }
 

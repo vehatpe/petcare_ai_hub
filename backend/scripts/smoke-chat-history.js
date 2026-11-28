@@ -98,20 +98,20 @@ async function run() {
 
     const suffix = Date.now();
     const reg1 = await req('POST', '/auth/register', {
-      body: { fullName: 'Smoke Chat 1', email: `smoke_chat1_${suffix}@test.local`, phone: `09${String(suffix).slice(-8)}`, password: 'Password123!' }
+      body: { role: 'customer', fullName: 'Smoke Chat 1', email: `smoke_chat1_${suffix}@test.local`, phone: `09${String(suffix).slice(-8)}`, password: 'Password123!' }
     });
     assertOk(reg1.status === 201, `Register 1 failed: ${reg1.status}`);
     createdUserIds.push(reg1.body.data.user.id);
     const t1 = reg1.body.data.token;
 
     const reg2 = await req('POST', '/auth/register', {
-      body: { fullName: 'Smoke Chat 2', email: `smoke_chat2_${suffix}@test.local`, phone: `08${String(suffix).slice(-8)}`, password: 'Password123!' }
+      body: { role: 'customer', fullName: 'Smoke Chat 2', email: `smoke_chat2_${suffix}@test.local`, phone: `08${String(suffix).slice(-8)}`, password: 'Password123!' }
     });
     assertOk(reg2.status === 201, `Register 2 failed: ${reg2.status}`);
     createdUserIds.push(reg2.body.data.user.id);
     const t2 = reg2.body.data.token;
 
-    const petRes = await req('POST', '/pets', { token: t1, body: { name: 'Smoke Miu', species: 'cat' } });
+    const petRes = await req('POST', '/pets', { token: t1, body: { name: 'Smoke Miu', species: 'cat', sex: 'female', birthDate: '2024-01-15' } });
     assertOk(petRes.status === 201, `Create pet failed: ${petRes.status}`);
     petId = petRes.body.data.id;
 

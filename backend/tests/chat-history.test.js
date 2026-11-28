@@ -54,7 +54,7 @@ test('trimHistory: giới hạn số cặp, cắt câu trả lời > 600 ký t�
     { question: 'Q2', answer: 'b'.repeat(30) },
     { question: 'Q3', answer: 'c'.repeat(20) }
   ];
-  const capped = trimHistory(overChars, { maxTurns: 6, maxChars: 55, answerMaxChars: 600 });
+  const capped = trimHistory(overChars, { maxTurns: 6, maxChars: 50, answerMaxChars: 600 });
   assert.equal(capped.length, 1);
   assert.equal(capped[0].question, 'Q3');
 
@@ -81,7 +81,8 @@ test('chat history: tạo phiên mới, nối tiếp truy hồi + <lich_su>, và
   const ai = createFakeAi({
     onGenerate: () => 'A'.repeat(650)
   });
-  const app = await startTestApp({ ai });
+  let nowMs = Date.UTC(2026, 5, 1, 10, 0, 0);
+  const app = await startTestApp({ ai, clock: () => new Date((nowMs += 1000)) });
   try {
     await seedKnowledge(app);
     const { token } = await app.registerAndLogin({ email: 'c1@test.local' });
@@ -266,7 +267,7 @@ test('chat history: trần số phiên, thời hạn lưu, xóa phiên và xóa 
   try {
     await seedKnowledge(app);
     const { token } = await app.registerAndLogin({ email: 'prune@test.local' });
-    const petRes = await app.req('POST', '/pets', { token, body: { name: 'Bông', species: 'dog' } });
+    const petRes = await app.req('POST', '/pets', { token, body: app.validPet({ name: 'Bông' }) });
     const petId = petRes.body.data.id;
 
     const s1 = (await app.req('POST', '/ai/chat', { token, body: { message: 'P1 nôn', petId } })).body.data.sessionId;

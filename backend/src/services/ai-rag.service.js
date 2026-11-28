@@ -47,7 +47,7 @@ function createAiRagService({ models, ai, config, clock = () => new Date(), chat
     invalidateCache() { cache = { at: 0, chunks: null }; },
 
     async chat(ownerId, input) {
-      const message = typeof (input && input.message) === 'string' ? input.message.trim() : '';
+      const message = typeof (input && input.message) === 'string' ? input.message.replace(/\s+/g, ' ').trim() : '';
       if (!message || message.length > 1000) {
         throw validation('Câu hỏi cần từ 1 đến 1000 ký tự.', { message: 'Câu hỏi cần từ 1 đến 1000 ký tự.' });
       }
