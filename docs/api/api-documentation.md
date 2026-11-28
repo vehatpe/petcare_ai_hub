@@ -197,12 +197,17 @@ Quy tắc trạng thái tiêm: với mỗi `vaccineName` chỉ tính mũi có `a
 ```
 
 ## Trợ lý AI (customer)
-`POST /ai/chat` `{message (1–1000 ký tự), petId?}` →
+`POST /ai/chat` `{message (1–1000 ký tự), petId?, sessionId?}` →
 ```
-200 { text, disclaimer, sources:[{title}], grounded:boolean }
+200 { text, disclaimer, sources:[{title}], grounded:boolean, sessionId, sessionTitle, messageId }
 ```
-- RAG: nhúng câu hỏi bằng Gemini embeddings, lấy top-K từ `Knowledge_Chunks` theo cosine; nếu điểm cao nhất < `RAG_MIN_SCORE` → `grounded:false` và câu trả lời nói rõ chưa có tài liệu phù hợp, khuyên hỏi bác sĩ (không để mô hình tự bịa).
+- Lỗi: `404` (không thấy `petId` hoặc `sessionId` không tồn tại/thuộc người khác), `422` (`message` hoặc `sessionId` sai định dạng), `503` (dịch vụ AI lỗi, không lưu phiên/tin nhắn).
+- `GET /ai/sessions?page=&limit=` → `200` `{ data: [{ id, title, petId, petName, messageCount, createdAt, updatedAt }], meta }`.
+- `GET /ai/sessions/:id/messages?page=&limit=` → `200` `{ data: [{ id, role, content, sources:[{title}], grounded, createdAt }], meta }`. Quy ước phân trang: **trang 1 = các tin mới nhất** (thứ tự trong trang là cũ → mới). Lỗi: `404` (không thấy phiên), `422` (`page`/`limit` sai).
+- `DELETE /ai/sessions/:id` → `200 { deleted: true }`. Lỗi: `404` (không thấy phiên).
+- RAG: nhúng câu hỏi bằng Gemini embeddings, lấy top-K từ `Knowledge_Chunks` theo cosine; nếu điểm cao nhất < `RAG_MIN_SCORE` → `grounded:false` và câu trả lời nói rõ chưa có tài liệu phù hợp, khuyên hỏi bác sĩ (không để mô hình tự bịa). Khi có `sessionId`, truy vấn embedding ghép tối đa 2 câu hỏi gần nhất và prompt đưa tối đa `CHAT_HISTORY_TURNS` cặp hỏi–đáp gần nhất có `grounded: true` trong thẻ `<lich_su>`.
 - Ngữ cảnh bé (loài, giống, tuổi, cân nặng mới nhất, lưu ý sức khỏe) lấy từ DB theo `petId` của chính chủ.
+- Chính sách lưu trữ: xem `docs/chat-history-policy.md`.
 - `disclaimer` luôn do server gắn: "AI chỉ đóng vai trò tư vấn & sàng lọc ban đầu, không thay thế chẩn đoán lâm sàng của Bác sĩ thú y chuyên môn."
 - Thiếu `GEMINI_API_KEY`, chưa có chunk nào, hoặc Gemini lỗi → 503 `ai_unavailable` với thông báo thật. Tuyệt đối không trả câu trả lời giả lập.
 - `sources` chỉ gồm tiêu đề tài liệu thật trong `Knowledge_Chunks`.
