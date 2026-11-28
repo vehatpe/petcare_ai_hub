@@ -133,6 +133,16 @@ document.addEventListener('DOMContentLoaded', () => {
       facilityInfo = `<p class="pet-summary"><strong>Mã cơ sở:</strong> ${esc(u.providerId)}</p>`;
     }
 
+    let licenseInfo = '';
+    if (u.role === 'provider' && u.providerId) {
+      if (u.hasLicenseDocument) {
+        const updatedText = u.licenseDocumentUpdatedAt ? ` (tải lên ${esc(Fmt.dateShort(u.licenseDocumentUpdatedAt))})` : '';
+        licenseInfo = `<p class="pet-summary"><strong>Giấy phép:</strong> <button type="button" class="btn btn-outline btn-sm" data-action="view-license" data-provider-id="${esc(u.providerId)}">Xem giấy phép</button>${updatedText}</p>`;
+      } else {
+        licenseInfo = `<p class="pet-summary"><strong>Giấy phép:</strong> Chưa có tệp giấy phép</p>`;
+      }
+    }
+
     let actionButtons = '';
     if (!isSelf) {
       if (u.status === 'active') {
@@ -165,6 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <strong>Tạo ngày:</strong> ${esc(createdAtText)}
           </p>
           ${facilityInfo}
+          ${licenseInfo}
         </div>
         <div class="pet-actions" style="align-items: center;">
           ${actionButtons}
@@ -241,6 +252,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!btn || btn.disabled) return;
 
     const action = btn.getAttribute('data-action');
+    if (action === 'view-license') {
+      const providerId = btn.getAttribute('data-provider-id');
+      if (!providerId) return;
+      const tab = typeof window.open === 'function' ? window.open('', '_blank') : null;
+      btn.disabled = true;
+      try {
+        const blob = await Api.download('/admin/providers/' + encodeURIComponent(providerId) + '/license-document');
+        Api.openBlob(blob, { tab });
+      } catch (err) {
+        if (tab && !tab.closed) tab.close();
+        Toast.error(err.message || 'Không tải được tệp giấy phép.');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
     const targetUserId = btn.getAttribute('data-user-id');
     const targetUserRole = btn.getAttribute('data-user-role');
     const targetUser = users.find((u) => u.id === targetUserId);
