@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const { notFound } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
 const { isUuid } = require('../utils/validators');
+const { DISCLAIMER } = require('../utils/rag-prompts');
 
 function makeTitle(question) {
   const normalized = String(question || '').replace(/\s+/g, ' ').trim();
@@ -25,7 +26,12 @@ function createChatService({ models, config, clock = () => new Date() }) {
       const session = await models.chat.getSessionForUser(normalizedId, userId);
       if (!session) throw notFound('Không tìm thấy cuộc trò chuyện.');
       const { page, limit } = parsePagination(query, { defaultLimit: 20, maxLimit: 50 });
-      return models.chat.listMessages({ sessionId: normalizedId, userId, page, limit });
+      const result = await models.chat.listMessages({ sessionId: normalizedId, userId, page, limit });
+      result.messages = result.messages.map((msg) => {
+        if (msg.role === 'assistant') return { ...msg, disclaimer: DISCLAIMER };
+        return msg;
+      });
+      return result;
     },
 
     async deleteSession(userId, sessionId) {

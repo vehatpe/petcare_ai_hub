@@ -120,6 +120,9 @@ test('chat history: tạo phiên mới, nối tiếp truy hồi + <lich_su>, và
     assert.equal(msgRes.body.data[1].role, 'assistant');
     assert.equal(msgRes.body.data[1].grounded, true);
     assert.ok(!msgRes.body.data[1].content.includes(DISCLAIMER));
+    // Việc 0 S27: listMessages thêm disclaimer cho tin assistant, không có ở tin user
+    assert.equal(msgRes.body.data[1].disclaimer, DISCLAIMER);
+    assert.equal(msgRes.body.data[0].disclaimer, undefined);
 
     // Phiên mới không kèm sessionId -> embed chỉ nhận đúng câu hỏi mới
     const rNew = await app.req('POST', '/ai/chat', { token, body: { message: 'Hỏi riêng lẻ' } });
