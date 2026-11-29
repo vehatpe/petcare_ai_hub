@@ -1,9 +1,14 @@
 /**
- * PetCare AI Hub - Floating AI Chatbot Widget (S27)
+ * PetCare AI Hub - Floating AI Chatbot Widget (S27 / S27.1)
  * Guests see a sign-in prompt instead of the chat. Signed-in owners chat with
  * context taken from their own pet profiles (never from sample pets).
  * Widget shares the active session with the AI assistant page via
  * sessionStorage key petcare_ai_active_<userId>.
+ *
+ * S27.1 fixes:
+ *  L6 — single `busy` flag blocks handleSendMessage AND chips while AI is waiting
+ *  L7 — 404 on send: clear sessionId, show alert bubble, restore input text, update "Xem tất cả" link;
+ *       if user has changed accounts without page reload, reset sessionId and greeting.
  */
 
 const AIWidget = {
@@ -11,6 +16,10 @@ const AIWidget = {
   activePet: null,
   pets: [],
   currentSessionId: null,
+  /* L6: busy flag */
+  _busy: false,
+  /* L7: last userId used in this widget instance (detect account switch) */
+  _lastUserId: null,
 
   _sessionKey() {
     const user = AuthService.currentUser();
@@ -27,6 +36,14 @@ const AIWidget = {
     const key = this._sessionKey();
     if (!key) return;
     try { if (id) sessionStorage.setItem(key, id); else sessionStorage.removeItem(key); } catch (_) { /* ignore */ }
+  },
+
+  /* L6: set busy state — disables send button and chips */
+  _setBusy(val) {
+    this._busy = val;
+    const sendBtn = document.querySelector('#aiWidgetForm [type="submit"]');
+    if (sendBtn) sendBtn.disabled = val;
+    document.querySelectorAll('#aiWidgetPopup .ai-chip').forEach((c) => { c.disabled = val; });
   },
 
   init() {
@@ -144,19 +161,31 @@ const AIWidget = {
       }
       this.activePet = null;
       this.currentSessionId = null;
+      this._lastUserId = null;
       return;
     }
 
+    // L7: phát hiện đổi tài khoản (không tải lại trang)
+    if (this._lastUserId && this._lastUserId !== user.id) {
+      this.currentSessionId = null;
+      this._saveSession(null); // xóa sessionStorage của tài khoản mới (key khác nên thực ra là no-op, nhưng để rõ ý)
+      this.activePet = null;
+      if (messagesContainer) {
+        messagesContainer.innerHTML = '<div class="chat-bubble chat-bubble-bot">Xin chào! Tôi trả lời dựa trên tài liệu tham khảo của hệ thống, chỉ mang tính tham khảo. Bạn muốn hỏi điều gì về bé?</div>';
+      }
+    }
+    this._lastUserId = user.id;
+
     // Cập nhật link "Xem tất cả"
     const savedSession = this._readSession();
-    if (viewAllLink) {
-      viewAllLink.href = savedSession ? `ai-assistant.html?session=${encodeURIComponent(savedSession)}` : 'ai-assistant.html';
+    if (this.currentSessionId === null && savedSession) {
+      this.currentSessionId = savedSession;
     }
+    this._updateViewAllLink();
 
     // Nạp lịch sử phiên nếu có
-    if (savedSession && !this.currentSessionId) {
-      this.currentSessionId = savedSession;
-      await this._loadSessionHistory(savedSession, messagesContainer);
+    if (this.currentSessionId && messagesContainer) {
+      await this._loadSessionHistory(this.currentSessionId, messagesContainer);
     }
 
     // Danh sách thú cưng
@@ -189,6 +218,14 @@ const AIWidget = {
     });
   },
 
+  _updateViewAllLink() {
+    const viewAllLink = document.getElementById('aiWidgetViewAll');
+    if (!viewAllLink) return;
+    viewAllLink.href = this.currentSessionId
+      ? `ai-assistant.html?session=${encodeURIComponent(this.currentSessionId)}`
+      : 'ai-assistant.html';
+  },
+
   async _loadSessionHistory(sessionId, messagesContainer) {
     messagesContainer.innerHTML = '<p class="ai-conv-empty">Đang tải tin nhắn…</p>';
     try {
@@ -198,8 +235,10 @@ const AIWidget = {
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
     } catch (err) {
       if (err && err.status === 404) {
+        // L7: xóa sessionId kẹt
         this._saveSession(null);
         this.currentSessionId = null;
+        this._updateViewAllLink();
         messagesContainer.innerHTML = '<div class="chat-bubble chat-bubble-bot">Xin chào! Cuộc trò chuyện trước không còn nữa. Bạn muốn hỏi điều gì về bé?</div>';
       } else {
         messagesContainer.innerHTML = '<div class="chat-bubble chat-bubble-bot">Không tải được lịch sử. Bạn vẫn có thể tiếp tục đặt câu hỏi.</div>';
@@ -241,30 +280,40 @@ const AIWidget = {
       newChatBtn.addEventListener('click', () => {
         this.currentSessionId = null;
         this._saveSession(null);
-        const viewAllLink = document.getElementById('aiWidgetViewAll');
-        if (viewAllLink) viewAllLink.href = 'ai-assistant.html';
+        this._updateViewAllLink();
         const messagesContainer = document.getElementById('aiWidgetMessages');
         if (messagesContainer) messagesContainer.innerHTML = '<div class="chat-bubble chat-bubble-bot">Cuộc trò chuyện mới đã bắt đầu. Bạn muốn hỏi điều gì về bé?</div>';
       });
     }
 
+    // L6: chip — kiểm busy
     document.querySelectorAll('#aiWidgetPopup .ai-chip').forEach((chip) => {
-      chip.addEventListener('click', () => this.handleSendMessage(chip.getAttribute('data-query')));
+      chip.addEventListener('click', () => {
+        if (this._busy) return;
+        this.handleSendMessage(chip.getAttribute('data-query'));
+      });
     });
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const message = input.value.trim();
-      if (!message) return;
+      if (!message || this._busy) return; // L6
       this.handleSendMessage(message);
-      input.value = '';
+      // L3-style: KHÔNG xóa input trước khi biết kết quả
     });
   },
 
   async handleSendMessage(userText) {
+    if (this._busy) return; // L6
+
     const messagesContainer = document.getElementById('aiWidgetMessages');
-    const sendBtn = document.querySelector('#aiWidgetForm [type="submit"]');
-    if (sendBtn) sendBtn.disabled = true;
+    const input = document.getElementById('aiWidgetInput');
+
+    // L7 / L3: ghi nhớ nội dung câu hỏi để khôi phục nếu lỗi
+    const savedInputText = input ? input.value : '';
+    if (input) input.value = '';
+
+    this._setBusy(true);
 
     const userBubble = document.createElement('div');
     userBubble.className = 'chat-bubble chat-bubble-user';
@@ -289,23 +338,37 @@ const AIWidget = {
       // Cập nhật session và ghi nhớ
       this.currentSessionId = response.sessionId;
       this._saveSession(this.currentSessionId);
-
-      // Cập nhật link "Xem tất cả"
-      const viewAllLink = document.getElementById('aiWidgetViewAll');
-      if (viewAllLink && this.currentSessionId) {
-        viewAllLink.href = `ai-assistant.html?session=${encodeURIComponent(this.currentSessionId)}`;
-      }
+      this._updateViewAllLink();
     } catch (err) {
       loadingBubble.remove();
-      const errBubble = document.createElement('div');
-      errBubble.className = 'chat-bubble chat-bubble-bot';
-      errBubble.setAttribute('role', 'alert');
-      errBubble.textContent = AIChatService.errorMessage(err);
-      messagesContainer.appendChild(errBubble);
+
+      if (err && err.status === 404) {
+        // L7: xóa sessionId kẹt, hiện thông báo, khôi phục câu hỏi
+        this._saveSession(null);
+        this.currentSessionId = null;
+        this._updateViewAllLink();
+
+        const alertBubble = document.createElement('div');
+        alertBubble.className = 'chat-bubble chat-bubble-bot';
+        alertBubble.setAttribute('role', 'alert');
+        alertBubble.textContent = 'Cuộc trò chuyện này không còn nữa. Hãy bắt đầu cuộc trò chuyện mới.';
+        messagesContainer.appendChild(alertBubble);
+
+        // L7: khôi phục câu hỏi vào ô nhập
+        if (input) input.value = savedInputText;
+      } else {
+        const errBubble = document.createElement('div');
+        errBubble.className = 'chat-bubble chat-bubble-bot';
+        errBubble.setAttribute('role', 'alert');
+        errBubble.textContent = AIChatService.errorMessage(err);
+        messagesContainer.appendChild(errBubble);
+        // Khôi phục câu hỏi khi lỗi 503/429/mạng
+        if (input) input.value = savedInputText;
+      }
     }
 
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
-    if (sendBtn) sendBtn.disabled = false;
+    this._setBusy(false);
   }
 };
 
