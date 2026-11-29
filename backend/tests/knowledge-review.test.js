@@ -10,7 +10,7 @@ const { decideIngest } = require('../scripts/ingest-knowledge');
 
 function fakeAi() {
   return {
-    embed: async (text) => /nôn/.test(text) ? [1, 0, 0] : [0, 1, 0],
+    embed: async (text) => /nôn/i.test(text) ? [1, 0, 0] : [0, 1, 0],
     generate: async () => 'Câu trả lời dựa trên tài liệu.'
   };
 }
@@ -298,12 +298,15 @@ test('Knowledge Review API: access control, approve, reject, overview, ingest', 
   await t.test('RAG: chưa có chunk approved → /ai/chat trả 503', async () => {
     // Đảm bảo tất cả chunk không phải approved (doc-b rejected, doc-a pending)
     // doc-c approved vẫn có, cần reject nó trước
-    const doc = await app.models.knowledge.getDoc('doc-c');
-    if (doc) {
-      await call('POST', '/admin/knowledge/doc-c/reject', {
-        token: adminToken,
-        body: { revision: doc.revision }
-      });
+    // doc-c và doc-mixed (có chunk approved) cũng phải bị reject
+    for (const slug of ['doc-c', 'doc-mixed']) {
+      const doc = await app.models.knowledge.getDoc(slug);
+      if (doc) {
+        await call('POST', `/admin/knowledge/${slug}/reject`, {
+          token: adminToken,
+          body: { revision: doc.revision }
+        });
+      }
     }
 
     const r = await call('POST', '/ai/chat', { token: custToken, body: { message: 'Nôn nhiều lần là sao?' } });
@@ -311,6 +314,11 @@ test('Knowledge Review API: access control, approve, reject, overview, ingest', 
   });
 
   await t.test('RAG: approve doc-a → /ai/chat dùng được chunk ngay (invalidateCache đã chạy)', async () => {
+    // doc-a đã bị đổi nội dung ở test trước (embedding [0,0,1]); đặt lại embedding khớp câu hỏi chứa "nôn"
+    await app.models.knowledge.replaceDoc(
+      { docSlug: 'doc-a', docTitle: 'Tài liệu doc-a', reviewStatus: 'pending-veterinary-review' },
+      [{ chunkIndex: 0, content: 'Nôn nhiều lần cần đi khám.', embedding: [1, 0, 0] }]
+    );
     const revision = await getRevision(app, 'doc-a');
     const approveRes = await call('POST', '/admin/knowledge/doc-a/approve', {
       token: adminToken,
@@ -519,7 +527,7 @@ test('Knowledge Review API: access control, approve, reject, overview, ingest', 
 
 // ── Test hàm thuần decideIngest ─────────────────────────────────────────────
 
-test('decideIngest (hàm thuần, không cần Gemini)', (t) => {
+test('decideIngest (hàm thuần, không cần Gemini)', async (t) => {
   const baseChunks = ['chunk A', 'chunk B'];
   const baseDoc = {
     docTitle: 'Title',
@@ -527,13 +535,13 @@ test('decideIngest (hàm thuần, không cần Gemini)', (t) => {
     chunks: [{ chunkIndex: 0, content: 'chunk A' }, { chunkIndex: 1, content: 'chunk B' }]
   };
 
-  t.test('tài liệu mới → needsEmbed=true, reviewStatus=pending', () => {
+  await t.test('tài liệu mới → needsEmbed=true, reviewStatus=pending', () => {
     const r = decideIngest({ slug: 'new-doc', frontmatterStatus: 'pending-veterinary-review', newChunkContents: baseChunks, existingDoc: null, force: false });
     assert.equal(r.needsEmbed, true);
     assert.equal(r.reviewStatus, 'pending-veterinary-review');
   });
 
-  t.test('frontmatter approved khi tài liệu mới → cảnh báo, luôn pending', () => {
+  await t.test('frontmatter approved khi tài liệu mới → cảnh báo, luôn pending', () => {
     const origErr = process.stderr.write.bind(process.stderr);
     let warned = false;
     process.stderr.write = (msg) => { if (msg.includes('CẢNH BÁO')) warned = true; return true; };
@@ -543,25 +551,25 @@ test('decideIngest (hàm thuần, không cần Gemini)', (t) => {
     assert.equal(warned, true);
   });
 
-  t.test('nội dung không đổi, không --force → skipped', () => {
+  await t.test('nội dung không đổi, không --force → skipped', () => {
     const r = decideIngest({ slug: 'doc', frontmatterStatus: 'pending-veterinary-review', newChunkContents: baseChunks, existingDoc: baseDoc, force: false });
     assert.equal(r.needsEmbed, false);
     assert.ok(r.reason.includes('không đổi'));
   });
 
-  t.test('nội dung không đổi, --force → giữ trạng thái duyệt', () => {
+  await t.test('nội dung không đổi, --force → giữ trạng thái duyệt', () => {
     const r = decideIngest({ slug: 'doc', frontmatterStatus: 'pending-veterinary-review', newChunkContents: baseChunks, existingDoc: baseDoc, force: true });
     assert.equal(r.needsEmbed, true);
     assert.equal(r.reviewStatus, 'approved', 'force must keep existing review status');
   });
 
-  t.test('nội dung đổi → needsEmbed=true, pending, bất kể frontmatter', () => {
+  await t.test('nội dung đổi → needsEmbed=true, pending, bất kể frontmatter', () => {
     const r = decideIngest({ slug: 'doc', frontmatterStatus: 'approved', newChunkContents: ['different chunk'], existingDoc: baseDoc, force: false });
     assert.equal(r.needsEmbed, true);
     assert.equal(r.reviewStatus, 'pending-veterinary-review');
   });
 
-  t.test('slug > 50 ký tự → loadDocs sẽ ném lỗi (kiểm tra trực tiếp regex)', () => {
+  await t.test('slug > 50 ký tự → loadDocs sẽ ném lỗi (kiểm tra trực tiếp regex)', () => {
     const longSlug = 'a'.repeat(51);
     // decideIngest không kiểm slug, nhưng loadDocs sẽ ném trước đó
     // Kiểm bằng regex giống loadDocs
