@@ -288,6 +288,15 @@ function createAdminService({ models, config, storageService, clock = () => new 
           status: 'active'
         };
       });
+    },
+
+    /** Tổng quan hệ thống: đếm bằng SQL, kèm cờ cấu hình RAG */
+    async overview() {
+      const counts = await adminModel.overview();
+      return {
+        ...counts,
+        rag: { requireApproved: Boolean(config.rag.requireApproved) }
+      };
     }
   };
 }
