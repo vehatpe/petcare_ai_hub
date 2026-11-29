@@ -1,8 +1,17 @@
 /**
- * PetCare AI Hub - Dedicated AI assistant page (S27)
+ * PetCare AI Hub - Dedicated AI assistant page (S27 / S27.1)
  * - Session list from server replaces localStorage "recent questions"
  * - URL ?session=<id> re-opens that conversation; sessionStorage keeps track cross-page
  * - Owners can open, continue, delete conversations; widget shares the same active session
+ *
+ * S27.1 fixes:
+ *  L1 — select correct pet when reopening a session (using sessionMap id→petId)
+ *  L2 — removed dead code / duplicate API call; unified session-loading into openSessionFull()
+ *  L3 — 404 on send: show alert bubble AFTER goNewChat(); restore input text; also restore on 503/429/network
+ *  L4 — loadMessages error on page > 1: keep existing messages, restore "load older" button
+ *  L5 — openToken guard: stale responses from a previous openSession() do not paint current view
+ *  L6 — single `busy` flag blocks sendMessage AND chips while AI is waiting or session is loading
+ *  L8 — aria-label for delete button uses raw string (setAttribute does not need Fmt.esc)
  */
 document.addEventListener('DOMContentLoaded', () => {
   'use strict';
@@ -57,6 +66,22 @@ document.addEventListener('DOMContentLoaded', () => {
   let sessionPage = 1;
   let sessionTotalPages = 1;
 
+  /* ---- L5: openToken — tăng mỗi lần chuyển phiên; luồng cũ kiểm trước khi đụng DOM ---- */
+  let openToken = 0;
+
+  /* ---- L6: busy flag — khóa gửi, chip, nút load-older khi đang xử lý ---- */
+  let busy = false;
+
+  function setBusy(val) {
+    busy = val;
+    btnSend.disabled = val;
+    // Khóa / mở khóa chip gợi ý
+    document.querySelectorAll('.ai-chip').forEach((c) => { c.disabled = val; });
+  }
+
+  /* ---- L1: sessionMap id → { petId } giữ tóm tắt phiên từ server ---- */
+  const sessionMap = new Map(); // sessionId → { petId }
+
   /* ---- URL param ?session= (ưu tiên hơn sessionStorage) ---- */
   const urlParams = new URLSearchParams(window.location.search);
   const sessionFromUrl = urlParams.get('session');
@@ -92,10 +117,47 @@ document.addEventListener('DOMContentLoaded', () => {
       hint.hidden = false;
     }
   }
+
+  /* ---- L1: áp dụng thú cưng của phiên vừa mở ---- */
+  function applySessionPet(sessionId) {
+    const info = sessionMap.get(sessionId);
+    if (!info) return; // phiên không có trong map → giữ nguyên lựa chọn
+    const { petId } = info;
+    if (!petId) {
+      // Phiên không có thú cưng → chọn "Không chọn"
+      petSelect.value = '';
+      currentPet = null;
+      return;
+    }
+    const matched = pets.find((p) => p.id === petId);
+    if (matched) {
+      petSelect.value = matched.id;
+      currentPet = matched;
+    } else {
+      // Bé đã bị xóa → chọn "Không chọn"
+      petSelect.value = '';
+      currentPet = null;
+    }
+  }
+
   petSelect.disabled = true;
   petSelect.innerHTML = '<option>Đang tải…</option>';
+
+  let petsReady = false;
+  let pendingApplySessionId = null; // sessionId cần applySessionPet khi pets về sau
+
   PetService.list()
-    .then((list) => { pets = list; petSelect.disabled = false; setupPets(); })
+    .then((list) => {
+      pets = list;
+      petSelect.disabled = false;
+      setupPets();
+      petsReady = true;
+      // Nếu đã mở phiên nhưng pets về sau → áp dụng ngay
+      if (pendingApplySessionId) {
+        applySessionPet(pendingApplySessionId);
+        pendingApplySessionId = null;
+      }
+    })
     .catch(() => { petSelect.innerHTML = '<option>Không tải được hồ sơ</option>'; hint.textContent = 'Chưa tải được hồ sơ thú cưng. Bạn vẫn hỏi được câu hỏi chung.'; hint.hidden = false; });
 
   petSelect.addEventListener('change', () => {
@@ -119,6 +181,8 @@ document.addEventListener('DOMContentLoaded', () => {
       sessionTotalPages = meta.totalPages;
 
       if (page === 1) {
+        // L1: xây lại sessionMap
+        sessionMap.clear();
         if (!data.length) {
           recentEl.innerHTML = '<p class="ai-conv-empty">Chưa có cuộc trò chuyện nào. Câu hỏi bạn gửi sẽ được lưu ở đây.</p>';
           return;
@@ -131,6 +195,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (oldMore) oldMore.remove();
 
       data.forEach((session) => {
+        // L1: ghi vào map
+        sessionMap.set(session.id, { petId: session.petId || null });
         recentEl.appendChild(buildSessionItem(session));
       });
 
@@ -171,7 +237,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'ai-conv-delete';
-    delBtn.setAttribute('aria-label', `Xóa cuộc trò chuyện ${Fmt.esc(session.title || '')}`);
+    // L8: setAttribute không cần Fmt.esc — dùng chuỗi thô
+    delBtn.setAttribute('aria-label', `Xóa cuộc trò chuyện ${session.title || ''}`);
     delBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6M14 11v6"></path></svg>`;
     delBtn.addEventListener('click', (e) => { e.stopPropagation(); confirmDelete(session.id, session.title); });
 
@@ -189,71 +256,95 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* ============================================================
-     Mở cuộc trò chuyện
+     Mở cuộc trò chuyện — HÀM DÙNG CHUNG (L2)
+     Nạp trang 1, dựng bong bóng, nút "Tải tin cũ hơn",
+     ghi nhớ phiên, áp dụng thú cưng (L1), xử lý 404/lỗi.
      ============================================================ */
   async function openSession(sessionId) {
+    // L5: lấy token mới; mọi await bên dưới kiểm token trước khi đụng DOM
+    const myToken = ++openToken;
+
+    // L6: khóa trong khi nạp
+    setBusy(true);
+
     currentSessionId = sessionId;
     rememberSession(sessionId);
     setUrlSession(sessionId);
     markActiveSession(sessionId);
     messages.innerHTML = '<p class="ai-conv-empty">Đang tải tin nhắn…</p>';
 
-    await loadMessages(sessionId, 1);
-
-    // Chọn đúng thú cưng nếu phiên có petId và còn tồn tại trong danh sách
     try {
-      const { data } = await AIChatService.getMessages(sessionId, { page: 1, limit: 1 });
-      void data; // messages already loaded above
-    } catch (_) { /* ignore second call, already handled */ }
-  }
+      const { data, meta } = await AIChatService.getMessages(sessionId, { page: 1, limit: 30 });
 
-  async function loadMessages(sessionId, page) {
-    try {
-      const { data, meta } = await AIChatService.getMessages(sessionId, { page, limit: 30 });
+      // L5: nếu người dùng đã chuyển phiên khác trong khi await → bỏ
+      if (myToken !== openToken) return;
 
-      if (page === 1) {
-        messages.innerHTML = '';
-        // Hiển thị nút "Tải tin cũ hơn" nếu còn trang
-        if (meta.page < meta.totalPages) {
-          messages.appendChild(buildLoadOlderBtn(sessionId, meta.page + 1));
-        }
-        data.forEach((msg) => messages.appendChild(AIChatService.messageHtml(msg)));
-        messages.scrollTop = messages.scrollHeight;
-      } else {
-        // Chèn lên đầu — giữ vị trí cuộn
-        const prevHeight = messages.scrollHeight;
-        const prevScrollTop = messages.scrollTop;
-        const oldLoadBtn = messages.querySelector('.ai-load-older-btn');
-        if (oldLoadBtn) oldLoadBtn.remove();
-
-        if (meta.page < meta.totalPages) {
-          messages.insertBefore(buildLoadOlderBtn(sessionId, meta.page + 1), messages.firstChild);
-        }
-        // Chèn các tin theo thứ tự cũ→mới trước phần đã có
-        const fragment = document.createDocumentFragment();
-        data.forEach((msg) => fragment.appendChild(AIChatService.messageHtml(msg)));
-        const firstExisting = messages.querySelector('.chat-bubble');
-        if (firstExisting) messages.insertBefore(fragment, firstExisting);
-        else messages.appendChild(fragment);
-
-        messages.scrollTop = messages.scrollHeight - prevHeight + prevScrollTop;
+      messages.innerHTML = '';
+      if (meta.page < meta.totalPages) {
+        messages.appendChild(buildLoadOlderBtn(sessionId, meta.page + 1));
       }
+      data.forEach((msg) => messages.appendChild(AIChatService.messageHtml(msg)));
+      messages.scrollTop = messages.scrollHeight;
 
-      // Nếu phiên có petId → chọn đúng thú cưng (lấy từ petId của item trong danh sách)
-      const sessionItem = recentEl.querySelector(`[data-session-id="${sessionId}"]`);
-      if (!sessionItem) {
-        // Thử lấy từ response header nếu có
+      // L1: áp dụng thú cưng
+      if (petsReady) {
+        applySessionPet(sessionId);
+      } else {
+        // Pets chưa về → đặt pending, applySessionPet sẽ chạy khi PetService.list xong
+        pendingApplySessionId = sessionId;
       }
     } catch (err) {
+      if (myToken !== openToken) return; // L5
+
       if (err && err.status === 404) {
         Toast && Toast.error('Cuộc trò chuyện này không còn nữa. Đang chuyển về cuộc trò chuyện mới.');
         goNewChat();
         removeSessionFromList(sessionId);
-        return;
+      } else {
+        messages.innerHTML = `<p class="ai-conv-empty">Không tải được tin nhắn. <button type="button" class="btn btn-outline btn-sm" id="btnRetryMessages">Thử lại</button></p>`;
+        const retryBtn = document.getElementById('btnRetryMessages');
+        if (retryBtn) retryBtn.addEventListener('click', () => openSession(sessionId));
       }
-      messages.innerHTML = `<p class="ai-conv-empty">Không tải được tin nhắn. <button type="button" class="btn btn-outline btn-sm" id="btnRetryMessages">Thử lại</button></p>`;
-      const retryBtn = document.getElementById('btnRetryMessages');
-      if (retryBtn) retryBtn.addEventListener('click', () => { messages.innerHTML = ''; loadMessages(sessionId, page); });
+    } finally {
+      if (myToken === openToken) setBusy(false); // L6
+    }
+  }
+
+  /* ---- loadMessages: chỉ dùng cho "Tải tin cũ hơn" (page > 1) ---- */
+  async function loadMessages(sessionId, page) {
+    // L6: nếu đang bận → không làm gì
+    if (busy) return;
+    setBusy(true);
+
+    // Lưu nút "Tải tin cũ hơn" hiện tại để khôi phục nếu lỗi (L4)
+    const existingOlderBtn = messages.querySelector('.ai-load-older-btn');
+    if (existingOlderBtn) existingOlderBtn.remove();
+
+    try {
+      const { data, meta } = await AIChatService.getMessages(sessionId, { page, limit: 30 });
+
+      // Chèn lên đầu — giữ vị trí cuộn
+      const prevHeight = messages.scrollHeight;
+      const prevScrollTop = messages.scrollTop;
+
+      if (meta.page < meta.totalPages) {
+        messages.insertBefore(buildLoadOlderBtn(sessionId, meta.page + 1), messages.firstChild);
+      }
+      // Chèn các tin theo thứ tự cũ→mới trước phần đã có
+      const fragment = document.createDocumentFragment();
+      data.forEach((msg) => fragment.appendChild(AIChatService.messageHtml(msg)));
+      const firstExisting = messages.querySelector('.chat-bubble');
+      if (firstExisting) messages.insertBefore(fragment, firstExisting);
+      else messages.appendChild(fragment);
+
+      messages.scrollTop = messages.scrollHeight - prevHeight + prevScrollTop;
+    } catch (_) {
+      // L4: lỗi khi page > 1 → khôi phục nút, không xóa tin đã có
+      Toast && Toast.error('Không tải được tin cũ hơn. Thử lại.');
+      // Khôi phục nút "Tải tin cũ hơn"
+      messages.insertBefore(buildLoadOlderBtn(sessionId, page), messages.firstChild);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -270,10 +361,17 @@ document.addEventListener('DOMContentLoaded', () => {
      "Cuộc trò chuyện mới"
      ============================================================ */
   function goNewChat() {
+    // L5: tăng token để hủy mọi luồng openSession đang chạy
+    openToken++;
     currentSessionId = null;
     rememberSession(null);
     setUrlSession(null);
     markActiveSession(null);
+    // "Cuộc trò chuyện mới" khôi phục lựa chọn mặc định pets[0]
+    if (pets.length) {
+      currentPet = pets[0];
+      petSelect.value = pets[0].id;
+    }
     showGreeting();
     input.focus();
   }
@@ -306,6 +404,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function removeSessionFromList(sessionId) {
     const item = recentEl.querySelector(`[data-session-id="${sessionId}"]`);
     if (item) item.remove();
+    sessionMap.delete(sessionId);
     // Hiển thị trạng thái trống nếu danh sách rỗng
     if (!recentEl.querySelector('.ai-conv-item-wrap')) {
       recentEl.innerHTML = '<p class="ai-conv-empty">Chưa có cuộc trò chuyện nào. Câu hỏi bạn gửi sẽ được lưu ở đây.</p>';
@@ -315,20 +414,33 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ============================================================
      Gửi tin nhắn
      ============================================================ */
+  // L6: chip gợi ý — dùng setBusy thông qua sendMessage
   document.querySelectorAll('.ai-chip').forEach((chip) => {
-    chip.addEventListener('click', () => sendMessage(chip.getAttribute('data-query')));
+    chip.addEventListener('click', () => {
+      if (busy) return; // L6
+      sendMessage(chip.getAttribute('data-query'));
+    });
   });
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || busy) return; // L6
     sendMessage(text);
-    input.value = '';
+    // L3: KHÔNG xóa input.value trước khi biết kết quả
   });
 
   async function sendMessage(userText) {
-    btnSend.disabled = true;
+    if (busy) return; // L6
+
+    // L5: ghi nhớ token trước khi gửi; câu trả lời về sau token đổi thì bỏ
+    const myToken = openToken;
+
+    // L3: ghi nhớ nội dung câu hỏi để khôi phục nếu lỗi
+    const savedInputText = input.value;
+    input.value = ''; // xóa ngay sau khi ghi nhớ
+
+    setBusy(true);
 
     const u = document.createElement('div');
     u.className = 'chat-bubble chat-bubble-user';
@@ -345,6 +457,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await AIChatService.ask(userText, currentPet && currentPet.id, currentSessionId);
       loading.remove();
 
+      // L5: nếu người dùng đã mở phiên khác trong khi await → câu trả lời đã lưu, hiện toast
+      if (myToken !== openToken) {
+        Toast && Toast.info('Câu trả lời đã được lưu trong cuộc trò chuyện trước.');
+        setBusy(false);
+        return;
+      }
+
       const bot = document.createElement('div');
       bot.className = 'chat-bubble chat-bubble-bot';
       bot.innerHTML = AIChatService.answerHtml(res);
@@ -360,25 +479,37 @@ document.addEventListener('DOMContentLoaded', () => {
       markActiveSession(currentSessionId);
     } catch (err) {
       loading.remove();
+
+      // L5: nếu token đổi thì không vẽ vào cuộc đang hiển thị
+      if (myToken !== openToken) {
+        setBusy(false);
+        return;
+      }
+
       if (err && err.status === 404) {
+        // L3: goNewChat() trước, sau đó thêm thông báo SAU lời chào
+        goNewChat();
         const bot = document.createElement('div');
         bot.className = 'chat-bubble chat-bubble-bot';
         bot.setAttribute('role', 'alert');
         bot.textContent = 'Cuộc trò chuyện này không còn nữa. Hãy bắt đầu cuộc trò chuyện mới.';
         messages.appendChild(bot);
-        goNewChat();
+        // L3: khôi phục nội dung câu hỏi vào ô nhập
+        input.value = savedInputText;
       } else {
         const bot = document.createElement('div');
         bot.className = 'chat-bubble chat-bubble-bot';
         bot.setAttribute('role', 'alert');
         bot.textContent = AIChatService.errorMessage(err);
         messages.appendChild(bot);
+        // L3: khôi phục nội dung câu hỏi khi lỗi 503/429/mạng
+        input.value = savedInputText;
         // Không đổi currentSessionId
       }
     }
 
     messages.scrollTop = messages.scrollHeight;
-    btnSend.disabled = false;
+    setBusy(false);
   }
 
   /* ============================================================
@@ -386,45 +517,12 @@ document.addEventListener('DOMContentLoaded', () => {
      ============================================================ */
   async function init() {
     showGreeting();
+    // Tải danh sách phiên (sẽ điền sessionMap)
     await loadSessions(1);
 
     if (initialSessionId) {
-      // Tải phiên từ URL hoặc sessionStorage
-      currentSessionId = initialSessionId;
-      markActiveSession(currentSessionId);
-      messages.innerHTML = '<p class="ai-conv-empty">Đang tải tin nhắn…</p>';
-      try {
-        const { data, meta } = await AIChatService.getMessages(initialSessionId, { page: 1, limit: 30 });
-
-        // LƯU Ý BỔ SUNG S27: Khi mở trang qua ?session=<id> và tải thành công,
-        // bắt buộc ghi <id> vào sessionStorage để ai-widget.js ở trang khác nhận đúng phiên.
-        rememberSession(initialSessionId);
-        setUrlSession(initialSessionId);
-
-        messages.innerHTML = '';
-        if (meta.page < meta.totalPages) {
-          messages.appendChild(buildLoadOlderBtn(initialSessionId, meta.page + 1));
-        }
-        data.forEach((msg) => messages.appendChild(AIChatService.messageHtml(msg)));
-        messages.scrollTop = messages.scrollHeight;
-
-        // Nếu phiên có petId → chọn đúng thú cưng (sau khi pets đã load)
-        const matchItem = Array.from(recentEl.querySelectorAll('[data-session-id]'))
-          .find((el) => el.dataset.sessionId === initialSessionId);
-        if (matchItem) {
-          // petId không có trong data-session-id, dùng thông tin từ danh sách đã render
-        }
-      } catch (err) {
-        if (err && err.status === 404) {
-          Toast && Toast.info('Cuộc trò chuyện này không còn nữa.');
-          goNewChat();
-        } else {
-          messages.innerHTML = `<p class="ai-conv-empty">Không tải được tin nhắn. <button type="button" class="btn btn-outline btn-sm" id="btnRetryInit">Thử lại</button></p>`;
-          const retryBtn = document.getElementById('btnRetryInit');
-          if (retryBtn) retryBtn.addEventListener('click', () => { openSession(initialSessionId); });
-          currentSessionId = null;
-        }
-      }
+      // Dùng hàm chung openSession — xử lý nạp, thú cưng, lỗi (L2)
+      await openSession(initialSessionId);
     }
   }
 
