@@ -354,11 +354,17 @@ function loadPage({ baseUrl, sessionJson, urlSearch = '', initialSessionStorage 
     for (const scriptPath of extractPageScripts(HTML_PATH)) {
       const code = fs.readFileSync(scriptPath, 'utf8');
       vm.runInContext(code, ctx, { filename: scriptPath });
+      // Trình duyệt: window === globalThis, nên `window.Fmt = ...` cũng là `Fmt` toàn cục.
+      // Trong harness `window` là object riêng, nên phản chiếu các thuộc tính mới sang ctx.
+      for (const key of Object.keys(window)) {
+        if (!(key in ctx)) ctx[key] = window[key];
+      }
     }
   }
 
   // Override PETCARE_API_BASE để script dùng đúng baseUrl
   ctx.PETCARE_API_BASE = baseUrl;
+  window.PETCARE_API_BASE = baseUrl; // api.config.js đọc window.PETCARE_API_BASE
 
   return { ctx, document, window, els, getOrCreate, El, recentListEl, msgEl, formEl, sessionStorage, localStorage, historyLog, urlReplaceLog, setupRealFetch, loadScripts };
 }
