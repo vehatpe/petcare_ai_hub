@@ -367,11 +367,11 @@ async function run() {
       // Dọn theo thứ tự: AuditLog smoke → Knowledge_Chunks smoke → Users smoke
       // (FK ReviewedBy → Users: xóa chunks TRƯỚC users)
       await pool.request()
-        .input('slug', sql.VarChar(100), `smoke-kr-${suffix}%`)
+        .input('slug', sql.VarChar(100), `smoke-kr-%${suffix}`)
         .query(`DELETE FROM dbo.AuditLog WHERE TargetId LIKE @slug`);
 
       await pool.request()
-        .input('slug', sql.VarChar(100), `smoke-kr-${suffix}%`)
+        .input('slug', sql.VarChar(100), `smoke-kr-%${suffix}`)
         .query(`DELETE FROM dbo.Knowledge_Chunks WHERE DocSlug LIKE @slug`);
 
       // Xóa AuditLog của admin smoke (theo ActorUserId)

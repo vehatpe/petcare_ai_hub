@@ -1,6 +1,7 @@
 'use strict';
 
 function parseFrontmatter(raw) {
+  raw = String(raw).replace(/^\uFEFF/, ''); // file lưu từ Windows có thể có BOM
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
   if (!m) return { meta: {}, body: raw };
   const meta = {};

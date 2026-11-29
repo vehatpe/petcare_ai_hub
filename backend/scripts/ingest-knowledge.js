@@ -135,7 +135,9 @@ async function main() {
   console.log(`\nTóm tắt: inserted=${stats.inserted}, updated=${stats.updated}, unchanged=${stats.unchanged}, skipped=${stats.skipped}`);
 }
 
-main().catch((e) => { console.error('Ingest lỗi:', e.message); process.exit(1); });
+if (require.main === module) {
+  main().catch((e) => { console.error('Ingest lỗi:', e.message); process.exit(1); });
+}
 
 // Export hàm thuần để test không cần Gemini
 module.exports = { decideIngest };
