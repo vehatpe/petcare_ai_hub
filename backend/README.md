@@ -9,7 +9,7 @@ npm install
 cp .env.example .env        # điền DB_*, JWT_SECRET, GEMINI_API_KEY
 ```
 1. Chạy các script trong `../database` (xem `../database/README.md`).
-2. `npm run ingest` để nạp `docs/knowledge-base/*.md` (cần DB + `GEMINI_API_KEY`; `npm run ingest -- --dry-run` chỉ chia chunk, không gọi mạng/DB). Chạy lại khi sửa tài liệu.
+2. `npm run ingest` để nạp `docs/knowledge-base/*.md` (cần DB + `GEMINI_API_KEY`; `npm run ingest -- --dry-run` chỉ chia chunk, không gọi mạng/DB; `npm run ingest -- --force` bắt buộc nạp lại ngay cả khi nội dung không đổi). Chạy lại khi sửa tài liệu.
 3. `npm start` rồi mở `http://localhost:3000` (frontend cùng origin khi `SERVE_FRONTEND=true`).
 
 Production (`NODE_ENV=production`) từ chối khởi động nếu `JWT_SECRET` ngắn hơn 32 ký tự hoặc giống giá trị mẫu.
@@ -61,3 +61,7 @@ Chưa chạy với SQL Server thật và chưa gọi Gemini thật (không có t
 - `CHAT_RETENTION_DAYS` (7–3650, mặc định `180`): số ngày lưu phiên trước khi tự động dọn.
 - `CHAT_HISTORY_TURNS` (0–10, mặc định `6`; `0` để tắt ngữ cảnh): số cặp hỏi–đáp gần nhất đưa vào prompt.
 - `CHAT_HISTORY_MAX_CHARS` (500–20000, mặc định `4000`): tổng số ký tự tối đa cho phần lịch sử trong prompt.
+
+### Biến môi trường duyệt tri thức RAG (Giai đoạn F-2)
+- `RAG_REQUIRE_APPROVED` (`true`/`false`, mặc định `false`): khi `true`, AI chat chỉ dùng chunk có `ReviewStatus='approved'`. Khuyến nghị bật cho production sau khi Admin đã duyệt ít nhất một tài liệu.
+- `RAG_CACHE_TTL_MS` (ms, mặc định `0` = tắt): thời gian cache embedding trong bộ nhớ. Với multi-instance, chunk mới approved chỉ hiệu lực sau khi TTL hết hạn.
