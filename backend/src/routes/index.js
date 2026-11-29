@@ -12,6 +12,13 @@ const providerIdParam = (req, res, next) => {
   return next();
 };
 
+const slugParam = (req, res, next) => {
+  if (!/^[a-z0-9][a-z0-9-]{0,49}$/.test(String(req.params.slug || ''))) {
+    return next(notFound());
+  }
+  return next();
+};
+
 const mk = (name, deps) => require(`../controllers/${name}.controller`)(deps);
 
 function createRouter({ services, mw, config, models }) {
@@ -19,7 +26,8 @@ function createRouter({ services, mw, config, models }) {
   const c = {
     auth: mk('auth', services), catalog: mk('catalog', services), pet: mk('pet', services),
     health: mk('health', services), booking: mk('booking', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
-    admin: mk('admin', services), provider: mk('provider', services)
+    admin: mk('admin', services), provider: mk('provider', services),
+    knowledgeReview: mk('knowledge-review', services)
   };
   const { authenticate, requireRole } = mw;
   const customer = [authenticate, requireRole('customer')];
@@ -97,6 +105,14 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/disable', admin, uuidParam('id'), c.admin.disable);
   r.post('/admin/users/:id/enable', admin, uuidParam('id'), c.admin.enable);
   r.get('/admin/providers/:id/license-document', admin, providerIdParam, c.admin.getProviderLicenseDocument);
+
+  // Knowledge review routes (S28)
+  const kr = require('../controllers/knowledge-review.controller')(services);
+  r.get('/admin/overview', admin, kr.overview);
+  r.get('/admin/knowledge', admin, kr.listDocs);
+  r.get('/admin/knowledge/:slug', admin, slugParam, kr.getDoc);
+  r.post('/admin/knowledge/:slug/approve', admin, slugParam, kr.approve);
+  r.post('/admin/knowledge/:slug/reject', admin, slugParam, kr.reject);
 
   r.get('/provider/profile', provider, c.provider.getProfile);
   r.put('/provider/profile', provider, c.provider.updateProfile);

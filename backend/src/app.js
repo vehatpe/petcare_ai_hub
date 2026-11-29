@@ -17,6 +17,7 @@ const { createChatService } = require('./services/chat.service');
 const { createAdminService } = require('./services/admin.service');
 const { createProviderService } = require('./services/provider.service');
 const { createStorageService } = require('./services/storage.service');
+const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
 
 /**
  * @param {{models:object, config:object, ai:{embed:Function, generate:Function}, storageService?:object, clock?:()=>Date, logger?:object}} deps
@@ -48,6 +49,7 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
   const resolvedStorage = storageService || createStorageService({ config });
   const deps = { models, config, clock, storageService: resolvedStorage, logger };
   const chatService = createChatService(deps);
+  const aiRagService = createAiRagService({ ...deps, ai, chatService });
   const services = {
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),
@@ -56,10 +58,11 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
     bookingService: createBookingService(deps),
     dashboardService: createDashboardService(deps),
     chatService,
-    aiRagService: createAiRagService({ ...deps, ai, chatService }),
+    aiRagService,
     adminService: createAdminService(deps),
     providerService: createProviderService(deps),
-    storageService: resolvedStorage
+    storageService: resolvedStorage,
+    knowledgeReviewService: createKnowledgeReviewService({ ...deps, aiRagService })
   };
   const mw = createAuth({ models, config });
 

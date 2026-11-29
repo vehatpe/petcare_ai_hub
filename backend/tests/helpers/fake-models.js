@@ -334,6 +334,53 @@ function createFakeModels() {
 
       async logAudit(tx, logEntry) {
         await models.audit.log(logEntry);
+      },
+
+      async overview() {
+        // Đếm theo cùng định nghĩa SQL thật
+        const provUsers = s.users.filter((u) => u.role === 'provider');
+        const providers = {
+          pending:  provUsers.filter((u) => u.status === 'pending').length,
+          active:   provUsers.filter((u) => u.status === 'active').length,
+          disabled: provUsers.filter((u) => u.status === 'disabled').length,
+          rejected: provUsers.filter((u) => u.status === 'rejected').length
+        };
+
+        const facilitiesActive = s.providers.filter((p) => p.active !== false && !p.isSample).length;
+        const vetsActive = s.users.filter((u) => u.role === 'vet' && u.status === 'active').length;
+        const customersActive = s.users.filter((u) => u.role === 'customer' && u.status === 'active').length;
+
+        const bookings = {
+          pending:   s.bookings.filter((b) => b.status === 'pending').length,
+          confirmed: s.bookings.filter((b) => b.status === 'confirmed').length,
+          completed: s.bookings.filter((b) => b.status === 'completed').length,
+          cancelled: s.bookings.filter((b) => b.status === 'cancelled').length,
+          no_show:   s.bookings.filter((b) => b.status === 'no_show').length,
+          total:     s.bookings.length
+        };
+
+        // Đếm docs theo trạng thái
+        const docMap = {};
+        for (const c of s.chunks) {
+          if (!docMap[c.docSlug]) docMap[c.docSlug] = [];
+          docMap[c.docSlug].push(c.reviewStatus || 'pending-veterinary-review');
+        }
+        let pendingDocs = 0, approvedDocs = 0, rejectedDocs = 0, mixedDocs = 0;
+        for (const statuses of Object.values(docMap)) {
+          const unique = [...new Set(statuses)];
+          if (unique.length > 1) mixedDocs++;
+          else if (unique[0] === 'approved') approvedDocs++;
+          else if (unique[0] === 'rejected') rejectedDocs++;
+          else pendingDocs++;
+        }
+        const knowledge = {
+          docs: Object.keys(docMap).length,
+          pendingDocs, approvedDocs, rejectedDocs, mixedDocs,
+          chunks: s.chunks.length,
+          approvedChunks: s.chunks.filter((c) => c.reviewStatus === 'approved').length
+        };
+
+        return { providers, facilitiesActive, vetsActive, customersActive, bookings, knowledge };
       }
     },
     providerMember: {
@@ -861,10 +908,160 @@ function createFakeModels() {
       }
     },
     knowledge: {
-      async listChunks() { return clone(s.chunks); },
+      async listChunks() {
+        return clone(s.chunks).map((c) => ({
+          chunkId: c.chunkId, docSlug: c.docSlug, docTitle: c.docTitle,
+          chunkIndex: c.chunkIndex, content: c.content,
+          embedding: Array.isArray(c.embedding) ? c.embedding : [],
+          reviewStatus: c.reviewStatus || 'pending-veterinary-review'
+        }));
+      },
+
+      async listDocs({ page = 1, limit = 20, status } = {}) {
+        const p = Math.max(1, Number(page) || 1);
+        const lim = Math.max(1, Math.min(50, Number(limit) || 20));
+        const off = (p - 1) * lim;
+
+        // Gom theo DocSlug
+        const docMap = {};
+        for (const c of s.chunks) {
+          if (!docMap[c.docSlug]) docMap[c.docSlug] = { slug: c.docSlug, title: c.docTitle, chunks: [] };
+          docMap[c.docSlug].chunks.push(c);
+        }
+
+        const docReviewStatus = (chunks) => {
+          const statuses = [...new Set(chunks.map((c) => c.reviewStatus || 'pending-veterinary-review'))];
+          return statuses.length === 1 ? statuses[0] : 'mixed';
+        };
+
+        let docs = Object.values(docMap).map((d) => {
+          const rs = docReviewStatus(d.chunks);
+          const withReviewer = d.chunks.filter((c) => c.reviewedBy)
+            .sort((a, b) => (b.reviewedAt || '').localeCompare(a.reviewedAt || ''));
+          const rr = withReviewer[0] || null;
+          return {
+            slug: d.slug,
+            title: d.title,
+            chunkCount: d.chunks.length,
+            charCount: d.chunks.reduce((n, c) => n + (c.content || '').length, 0),
+            reviewStatus: rs,
+            reviewedBy: rr ? { id: rr.reviewedBy, name: rr.reviewedByName || null } : null,
+            reviewedAt: rr ? (rr.reviewedAt || null) : null
+          };
+        });
+
+        if (status && ['pending-veterinary-review', 'approved', 'rejected'].includes(status)) {
+          docs = docs.filter((d) => d.reviewStatus === status);
+        } else if (status === 'mixed') {
+          docs = docs.filter((d) => d.reviewStatus === 'mixed');
+        }
+
+        docs.sort((a, b) => (a.title || '').localeCompare(b.title || '') || a.slug.localeCompare(b.slug));
+        const total = docs.length;
+        return { docs: docs.slice(off, off + lim), meta: buildMeta({ page: p, limit: lim, total }) };
+      },
+
+      async getDoc(slug) {
+        const { computeRevision } = require('../../src/utils/compute-revision');
+        const docChunks = s.chunks.filter((c) => c.docSlug === slug).sort((a, b) => a.chunkIndex - b.chunkIndex);
+        if (!docChunks.length) return null;
+        const statuses = [...new Set(docChunks.map((c) => c.reviewStatus || 'pending-veterinary-review'))];
+        const reviewStatus = statuses.length === 1 ? statuses[0] : 'mixed';
+        const withReviewer = docChunks.filter((c) => c.reviewedBy)
+          .sort((a, b) => (b.reviewedAt || '').localeCompare(a.reviewedAt || ''));
+        const rr = withReviewer[0] || null;
+        const chunks = docChunks.map((c) => ({ index: c.chunkIndex, content: c.content }));
+        const revision = computeRevision(docChunks[0].docTitle, docChunks.map((c) => ({ chunkIndex: c.chunkIndex, content: c.content })));
+        return {
+          slug,
+          title: docChunks[0].docTitle,
+          reviewStatus,
+          reviewedBy: rr ? { id: rr.reviewedBy, name: rr.reviewedByName || null } : null,
+          reviewedAt: rr ? (rr.reviewedAt || null) : null,
+          chunks,
+          revision
+        };
+      },
+
+      async findDoc(slug) {
+        const docChunks = s.chunks.filter((c) => c.docSlug === slug).sort((a, b) => a.chunkIndex - b.chunkIndex);
+        if (!docChunks.length) return null;
+        const statuses = [...new Set(docChunks.map((c) => c.reviewStatus || 'pending-veterinary-review'))];
+        return {
+          docTitle: docChunks[0].docTitle,
+          reviewStatus: statuses.length === 1 ? statuses[0] : 'mixed',
+          chunks: docChunks.map((c) => ({ chunkIndex: c.chunkIndex, content: c.content }))
+        };
+      },
+
       async replaceDoc({ docSlug, docTitle, reviewStatus }, chunks) {
+        const existing = s.chunks.filter((c) => c.docSlug === docSlug).sort((a, b) => a.chunkIndex - b.chunkIndex);
+        const isNew = existing.length === 0;
+        const sortedNew = [...chunks].sort((a, b) => a.chunkIndex - b.chunkIndex);
+
+        let contentChanged = isNew || existing.length !== sortedNew.length;
+        if (!contentChanged) {
+          for (let i = 0; i < existing.length; i++) {
+            if (existing[i].chunkIndex !== sortedNew[i].chunkIndex || existing[i].content !== sortedNew[i].content) {
+              contentChanged = true; break;
+            }
+          }
+        }
+
+        if (!contentChanged) {
+          // GIỮ trạng thái duyệt, chỉ cập nhật embedding/title
+          for (const c of s.chunks.filter((c) => c.docSlug === docSlug)) {
+            const newC = sortedNew.find((n) => n.chunkIndex === c.chunkIndex);
+            if (newC) {
+              c.embedding = newC.embedding;
+              c.docTitle = docTitle;
+            }
+          }
+          return { outcome: 'unchanged' };
+        }
+
+        // Nội dung đổi: xóa và chèn lại, ReviewedBy/At = null
         s.chunks = s.chunks.filter((c) => c.docSlug !== docSlug);
-        chunks.forEach((c) => s.chunks.push({ chunkId: ++seq, docSlug, docTitle, reviewStatus, ...clone(c) }));
+        sortedNew.forEach((c) => s.chunks.push({
+          chunkId: ++seq, docSlug, docTitle,
+          chunkIndex: c.chunkIndex, content: c.content,
+          embedding: Array.isArray(c.embedding) ? c.embedding : [],
+          reviewStatus, reviewedBy: null, reviewedAt: null, reviewedByName: null
+        }));
+        return { outcome: isNew ? 'inserted' : 'updated' };
+      },
+
+      async reviewDoc(tx, { slug, status, reviewerId, at, expectedRevision }) {
+        const { computeRevision } = require('../../src/utils/compute-revision');
+        const docChunks = s.chunks.filter((c) => c.docSlug === slug).sort((a, b) => a.chunkIndex - b.chunkIndex);
+        if (!docChunks.length) return { outcome: 'not_found' };
+
+        const actualRevision = computeRevision(
+          docChunks[0].docTitle,
+          docChunks.map((c) => ({ chunkIndex: c.chunkIndex, content: c.content }))
+        );
+        if (actualRevision !== expectedRevision) return { outcome: 'stale' };
+
+        const statuses = [...new Set(docChunks.map((c) => c.reviewStatus || 'pending-veterinary-review'))];
+        if (statuses.length === 1 && statuses[0] === status) return { outcome: 'unchanged' };
+
+        const from = statuses.length === 1 ? statuses[0] : 'mixed';
+        const atIso = at instanceof Date ? at.toISOString() : at;
+
+        // Lấy FullName của reviewer từ users (nếu có)
+        const reviewer = s.users.find((u) => u.id === reviewerId);
+
+        for (const c of s.chunks.filter((c) => c.docSlug === slug)) {
+          c.reviewStatus = status;
+          c.reviewedBy = reviewerId;
+          c.reviewedAt = atIso;
+          c.reviewedByName = reviewer ? reviewer.fullName : null;
+        }
+        return { outcome: 'ok', chunks: docChunks.length, from };
+      },
+
+      async transaction(work) {
+        return models.admin.transaction(work);
       }
     },
     chat: {
