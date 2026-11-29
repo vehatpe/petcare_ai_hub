@@ -55,3 +55,9 @@ curl -s $B/ai/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applicati
 
 ## Chưa được kiểm chứng
 Chưa chạy với SQL Server thật và chưa gọi Gemini thật (không có trong môi trường phát triển). Lớp mssql (`src/models/*.model.js`), script SQL, định dạng request/response Gemini và chất lượng truy hồi RAG cần được thử trên môi trường thật. Tài liệu tri thức ở trạng thái `pending-veterinary-review`: cần bác sĩ thú y duyệt trước khi dùng cho người dùng thật.
+
+### Biến môi trường lịch sử chat AI
+- `CHAT_MAX_SESSIONS` (1–200, mặc định `50`): số phiên tối đa mỗi người dùng.
+- `CHAT_RETENTION_DAYS` (7–3650, mặc định `180`): số ngày lưu phiên trước khi tự động dọn.
+- `CHAT_HISTORY_TURNS` (0–10, mặc định `6`; `0` để tắt ngữ cảnh): số cặp hỏi–đáp gần nhất đưa vào prompt.
+- `CHAT_HISTORY_MAX_CHARS` (500–20000, mặc định `4000`): tổng số ký tự tối đa cho phần lịch sử trong prompt.

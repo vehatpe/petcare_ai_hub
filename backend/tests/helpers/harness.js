@@ -6,16 +6,23 @@ const { loadConfig } = require('../../src/config');
 const { createFakeModels } = require('./fake-models');
 
 /** Starts the real Express app (fake models, injectable clock/AI) on an ephemeral port. */
-async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, env = {} } = {}) {
+async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, env = {}, clock: clockFn, config: configOverride } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test', JWT_SECRET: 'test-secret-test-secret-test-secret-123', BCRYPT_COST: '4', AUTH_RATE_LIMIT_MAX: '1000',
     SERVE_FRONTEND: 'false', RAG_MIN_SCORE: '0.6', RAG_TOP_K: '3', RAG_CACHE_TTL_MS: '0', ...env
   });
+  if (configOverride) {
+    Object.keys(configOverride).forEach((k) => {
+      const v = configOverride[k];
+      if (v && typeof v === 'object' && !Array.isArray(v) && config[k] && typeof config[k] === 'object') Object.assign(config[k], v);
+      else config[k] = v;
+    });
+  }
   const { models, testHelpers } = createFakeModels();
   testHelpers.seedCatalog();
   const clock = { current: new Date(now) };
   const aiImpl = ai || { embed: async () => { throw new Error('no ai'); }, generate: async () => { throw new Error('no ai'); } };
-  const app = createApp({ models, config, ai: aiImpl, storageService, clock: () => clock.current, logger: { error() {}, warn() {} } });
+  const app = createApp({ models, config, ai: aiImpl, storageService, clock: clockFn || (() => clock.current), logger: { error() {}, warn() {} } });
   const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/api/v1`;
 
@@ -50,7 +57,23 @@ async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, 
     const r = await call('POST', '/auth/login', { body: { identifier: email, password: 'matkhau123' } });
     return { token: r.data.token, user: r.data.user };
   }
-  return { call, baseUrl: base, registerCustomer, createPet, validPet, loginStaff, clock, testHelpers, models, config, close: () => new Promise((r) => server.close(r)) };
+  /** Test shortcut: customer (register) or staff role (vet/provider/admin) -> { token, user }. */
+  async function registerAndLogin({ email, role = 'customer', password = 'matkhau123' } = {}) {
+    if (role === 'customer') {
+      n += 1;
+      const r = await call('POST', '/auth/register', { body: {
+        role: 'customer', fullName: `Khách ${n}`, email: email || `user${n}@example.com`,
+        phone: `09000000${String(n).padStart(2, '0')}`, password } });
+      return { token: r.data.token, user: r.data.user, res: r };
+    }
+    n += 1;
+    const id = crypto.randomUUID();
+    const mail = email || `${role}-${n}@clinic.vn`;
+    await testHelpers.addStaff(role, { id, email: mail, phone: `092${String(n).padStart(7, '0')}`, passwordHash: bcrypt.hashSync(password, 4) });
+    const r = await call('POST', '/auth/login', { body: { identifier: mail, password } });
+    return { token: r.data.token, user: r.data.user, res: r };
+  }
+  return { call, req: call, registerAndLogin, baseUrl: base, registerCustomer, createPet, validPet, loginStaff, clock, testHelpers, models, config, close: () => new Promise((r) => server.close(r)) };
 }
 
 module.exports = { startTestApp };

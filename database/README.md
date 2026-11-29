@@ -125,4 +125,8 @@ node scripts/create-admin.js --email <email-admin> --name "<Họ và tên>" --ph
 - `Providers`: thêm `LicenseDocKey VARCHAR(200) NULL`, `LicenseDocMime VARCHAR(40) NULL`, `LicenseDocUpdatedAt DATETIME2(3) NULL`.
 - Ràng buộc `CK_Providers_LicenseDoc_Trio`: ba cột phải cùng `NULL` hoặc cùng `NOT NULL`.
 
+`migrations/010_Chat_History.sql` (chạy lại được):
+- Tạo bảng `dbo.ChatSessions` (`SessionId` PK, `UserId` FK → `Users`, `PetId` FK → `Pets ON DELETE SET NULL`, `Title`, `CreatedAt`, `UpdatedAt`) và `dbo.ChatMessages` (`MessageId` IDENTITY PK, `SessionId` FK → `ChatSessions ON DELETE CASCADE`, `Role`, `Content`, `Sources`, `Grounded`, `CreatedAt`, cùng các ràng buộc `CK_ChatMessages_Role`, `CK_ChatMessages_Sources_Json`, `CK_ChatMessages_Shape`).
+- Tạo chỉ mục `IX_ChatSessions_User (UserId, UpdatedAt DESC)` và `IX_ChatMessages_Session (SessionId, CreatedAt, MessageId)`.
+
 
