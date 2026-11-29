@@ -11,7 +11,7 @@ const { buildMeta } = require('../../src/utils/pagination');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], chunks: [], auditLogs: [] };
+  const s = { users: [], providers: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
   let seq = 0;
   const tick = () => new Date(Date.UTC(2026, 0, 1, 0, 0, ++seq)).toISOString();
 
@@ -209,6 +209,8 @@ function createFakeModels() {
           records: clone(s.records),
           bookings: clone(s.bookings),
           chunks: clone(s.chunks),
+          chatSessions: clone(s.chatSessions),
+          chatMessages: clone(s.chatMessages),
           auditLogs: clone(s.auditLogs),
           seq
         };
@@ -228,6 +230,8 @@ function createFakeModels() {
           s.records.length = 0; s.records.push(...snapshot.records);
           s.bookings.length = 0; s.bookings.push(...snapshot.bookings);
           s.chunks.length = 0; s.chunks.push(...snapshot.chunks);
+          s.chatSessions.length = 0; s.chatSessions.push(...snapshot.chatSessions);
+          s.chatMessages.length = 0; s.chatMessages.push(...snapshot.chatMessages);
           s.auditLogs.length = 0; s.auditLogs.push(...snapshot.auditLogs);
           seq = snapshot.seq;
           throw err;
@@ -650,6 +654,7 @@ function createFakeModels() {
         s.metrics = s.metrics.filter((m) => m.petId !== id); s.vaccs = s.vaccs.filter((v) => v.petId !== id);
         s.records = s.records.filter((r) => r.petId !== id);
         s.bookings.forEach((b) => { if (b.petId === id) b.petId = null; }); // ON DELETE SET NULL
+        s.chatSessions.forEach((cs) => { if (cs.petId === id) cs.petId = null; }); // ON DELETE SET NULL
         return { deleted: true, photoPublicId };
       }
     },
@@ -862,6 +867,135 @@ function createFakeModels() {
         chunks.forEach((c) => s.chunks.push({ chunkId: ++seq, docSlug, docTitle, reviewStatus, ...clone(c) }));
       }
     },
+    chat: {
+      transaction: (work) => models.admin.transaction(work),
+      async getSessionForUser(sessionId, userId) {
+        const cs = s.chatSessions.find((x) => x.id === sessionId && x.userId === userId);
+        if (!cs) return null;
+        return { id: cs.id, petId: cs.petId || null, title: cs.title, createdAt: cs.createdAt, updatedAt: cs.updatedAt };
+      },
+      async listSessions({ userId, page, limit }) {
+        const all = s.chatSessions
+          .filter((x) => x.userId === userId)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+        const offset = (page - 1) * limit;
+        const rows = all.slice(offset, offset + limit).map((cs) => {
+          const pet = s.pets.find((p) => p.id === cs.petId);
+          return {
+            id: cs.id,
+            title: cs.title,
+            petId: cs.petId || null,
+            petName: pet ? pet.name : null,
+            messageCount: s.chatMessages.filter((m) => m.sessionId === cs.id).length,
+            createdAt: cs.createdAt,
+            updatedAt: cs.updatedAt
+          };
+        });
+        return { sessions: rows, meta: buildMeta({ page, limit, total: all.length }) };
+      },
+      async listMessages({ sessionId, userId, page, limit }) {
+        const own = s.chatSessions.some((x) => x.id === sessionId && x.userId === userId);
+        if (!own) return { messages: [], meta: buildMeta({ page, limit, total: 0 }) };
+        const allDesc = s.chatMessages
+          .filter((m) => m.sessionId === sessionId)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
+        const offset = (page - 1) * limit;
+        const pageRows = allDesc.slice(offset, offset + limit).reverse().map((m) => {
+          let sources = [];
+          if (m.sources) {
+            try {
+              const parsed = JSON.parse(m.sources);
+              if (Array.isArray(parsed)) sources = parsed.filter((x) => x && typeof x.title === 'string').map((x) => ({ title: x.title }));
+            } catch (_) { sources = []; }
+          }
+          return {
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            sources,
+            grounded: m.grounded === null || m.grounded === undefined ? null : Boolean(m.grounded),
+            createdAt: m.createdAt
+          };
+        });
+        return { messages: pageRows, meta: buildMeta({ page, limit, total: allDesc.length }) };
+      },
+      async recentExchanges(sessionId, limit) {
+        if (!limit || limit <= 0) return [];
+        const ordered = s.chatMessages
+          .filter((m) => m.sessionId === sessionId)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+        const pairs = [];
+        for (let i = 1; i < ordered.length; i += 1) {
+          const cur = ordered[i];
+          const prev = ordered[i - 1];
+          if (cur.role === 'assistant' && cur.grounded === true && prev.role === 'user') {
+            pairs.push({ question: prev.content, answer: cur.content });
+          }
+        }
+        return pairs.slice(-limit);
+      },
+      async recentUserQuestions(sessionId, n) {
+        if (!n || n <= 0) return [];
+        return s.chatMessages
+          .filter((m) => m.sessionId === sessionId && m.role === 'user')
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)
+          .slice(-n)
+          .map((m) => m.content);
+      },
+      async createSession(_tx, { id, userId, petId, title, at }) {
+        const iso = at instanceof Date ? at.toISOString() : at;
+        s.chatSessions.push({ id, userId, petId: petId || null, title, createdAt: iso, updatedAt: iso });
+      },
+      async insertMessages(_tx, sessionId, rows) {
+        let assistantMessageId = null;
+        for (const row of rows) {
+          const id = ++seq;
+          const iso = row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt;
+          s.chatMessages.push({
+            id,
+            sessionId,
+            role: row.role,
+            content: row.content,
+            sources: row.sources ?? null,
+            grounded: row.grounded === undefined ? null : row.grounded,
+            createdAt: iso
+          });
+          if (row.role === 'assistant') assistantMessageId = id;
+        }
+        return { assistantMessageId };
+      },
+      async touchSession(_tx, sessionId, at) {
+        const iso = at instanceof Date ? at.toISOString() : at;
+        const cs = s.chatSessions.find((x) => x.id === sessionId);
+        if (cs) cs.updatedAt = iso;
+      },
+      async pruneForNewSession(_tx, { userId, retentionCutoffIso, maxSessions }) {
+        const cutoff = retentionCutoffIso instanceof Date ? retentionCutoffIso.toISOString() : retentionCutoffIso;
+        const removeIds = new Set();
+        s.chatSessions.forEach((cs) => {
+          if (cs.userId === userId && cs.updatedAt < cutoff) removeIds.add(cs.id);
+        });
+        const remaining = s.chatSessions
+          .filter((cs) => cs.userId === userId && !removeIds.has(cs.id))
+          .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
+        if (remaining.length >= maxSessions) {
+          const toDelete = remaining.length - maxSessions + 1;
+          for (let i = 0; i < toDelete; i += 1) removeIds.add(remaining[i].id);
+        }
+        if (removeIds.size > 0) {
+          s.chatSessions = s.chatSessions.filter((cs) => !removeIds.has(cs.id));
+          s.chatMessages = s.chatMessages.filter((m) => !removeIds.has(m.sessionId));
+        }
+        return removeIds.size;
+      },
+      async deleteSession(sessionId, userId) {
+        const idx = s.chatSessions.findIndex((cs) => cs.id === sessionId && cs.userId === userId);
+        if (idx < 0) return false;
+        s.chatSessions.splice(idx, 1);
+        s.chatMessages = s.chatMessages.filter((m) => m.sessionId !== sessionId);
+        return true;
+      }
+    },
     async transaction(work) { return models.admin.transaction(work); },
     async ping() { return true; }
   };
@@ -888,6 +1022,7 @@ function createFakeModels() {
       return clone(logs);
     }
   };
+  models._state = s;
   return { models, testHelpers };
 }
 

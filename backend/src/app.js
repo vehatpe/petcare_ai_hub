@@ -13,6 +13,7 @@ const { createHealthService } = require('./services/health.service');
 const { createBookingService } = require('./services/booking.service');
 const { createDashboardService } = require('./services/dashboard.service');
 const { createAiRagService } = require('./services/ai-rag.service');
+const { createChatService } = require('./services/chat.service');
 const { createAdminService } = require('./services/admin.service');
 const { createProviderService } = require('./services/provider.service');
 const { createStorageService } = require('./services/storage.service');
@@ -46,6 +47,7 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
 
   const resolvedStorage = storageService || createStorageService({ config });
   const deps = { models, config, clock, storageService: resolvedStorage, logger };
+  const chatService = createChatService(deps);
   const services = {
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),
@@ -53,7 +55,8 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
     healthService: createHealthService(deps),
     bookingService: createBookingService(deps),
     dashboardService: createDashboardService(deps),
-    aiRagService: createAiRagService({ ...deps, ai }),
+    chatService,
+    aiRagService: createAiRagService({ ...deps, ai, chatService }),
     adminService: createAdminService(deps),
     providerService: createProviderService(deps),
     storageService: resolvedStorage
