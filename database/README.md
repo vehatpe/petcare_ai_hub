@@ -129,4 +129,12 @@ node scripts/create-admin.js --email <email-admin> --name "<Họ và tên>" --ph
 - Tạo bảng `dbo.ChatSessions` (`SessionId` PK, `UserId` FK → `Users`, `PetId` FK → `Pets ON DELETE SET NULL`, `Title`, `CreatedAt`, `UpdatedAt`) và `dbo.ChatMessages` (`MessageId` IDENTITY PK, `SessionId` FK → `ChatSessions ON DELETE CASCADE`, `Role`, `Content`, `Sources`, `Grounded`, `CreatedAt`, cùng các ràng buộc `CK_ChatMessages_Role`, `CK_ChatMessages_Sources_Json`, `CK_ChatMessages_Shape`).
 - Tạo chỉ mục `IX_ChatSessions_User (UserId, UpdatedAt DESC)` và `IX_ChatMessages_Session (SessionId, CreatedAt, MessageId)`.
 
+## Migration 011: Duyệt tri thức RAG (ReviewedBy, ReviewedAt)
+
+`migrations/011_Knowledge_Review.sql` (chạy lại được):
+- `Knowledge_Chunks`: thêm cột `ReviewedBy UNIQUEIDENTIFIER NULL` (FK → `Users(UserId)` NO CASCADE), `ReviewedAt DATETIME2(3) NULL`.
+- Nới rộng CHECK constraint `CK_KC_ReviewStatus` để chấp nhận `'pending'`, `'approved'`, `'rejected'` (giá trị mặc định là `'pending'`).
+- Tạo chỉ mục `IX_KC_Doc_Review (DocSlug, ReviewStatus)` để tăng tốc lọc tài liệu theo trạng thái.
+- **FK_KC_ReviewedBy (NO CASCADE):** Admin đã duyệt ít nhất một chunk không thể bị xóa cứng khỏi `Users` khi chunk còn tồn tại. Phải xóa chunk trước khi xóa user (các smoke script đã xử lý đúng thứ tự).
+
 

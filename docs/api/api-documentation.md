@@ -300,8 +300,6 @@ Các điểm hợp đồng chưa nói rõ; backend chọn cách hiểu đơn gi�
 
 ### Không làm trong C2
 - Email/SMS nhắc lịch, thanh toán trực tuyến, dashboard tổng hợp (F-1/F-2), cấu hình giờ làm/ngày nghỉ (F-3), đánh giá (F-3), phân trang `page`/`limit` (D), sửa/xóa bệnh án đã ghi, Admin thao tác lịch hẹn, tự động chuyển trạng thái lịch quá hạn.
->>>>>>> main
-
 
 ---
 
@@ -329,3 +327,197 @@ Các điểm hợp đồng chưa nói rõ; backend chọn cách hiểu đơn gi�
 ### Thay đổi DTO
 - **User DTO** (`GET /auth/me`, `POST /auth/login`, `PUT/DELETE /auth/me/avatar`): bổ sung trường `avatarUrl` (`string | null`).
 - **Pet DTO** (`POST/PUT /pets`): trường `photo` (Base64) được đánh dấu **deprecated** (chỉ giữ chuyển tiếp tới S23); khuyến nghị dùng `POST /pets/:id/photo`.
+
+
+---
+
+## Duyệt tri thức RAG & Tổng quan Admin (S28 — F-2)
+
+> Tất cả route trong mục này đều yêu cầu `Authorization: Bearer <token>` và vai trò **Admin**.
+> Header `Cache-Control: no-store` được đặt trên mọi response.
+
+### Tổng quan hệ thống
+
+**`GET /api/v1/admin/overview`**
+
+Trả về số liệu tổng hợp đếm trực tiếp từ DB (không cache).
+
+```json
+// Response 200
+{
+  "success": true,
+  "data": {
+    "providers": {
+      "pending": 2,
+      "active": 5,
+      "disabled": 1,
+      "rejected": 0
+    },
+    "facilitiesActive": 5,
+    "vetsActive": 12,
+    "customersActive": 304,
+    "bookings": {
+      "pending": 8,
+      "confirmed": 14,
+      "completed": 230,
+      "cancelled": 17,
+      "no_show": 3,
+      "total": 272
+    },
+    "knowledge": {
+      "docs": 4,
+      "pendingDocs": 2,
+      "approvedDocs": 1,
+      "rejectedDocs": 1,
+      "mixedDocs": 0,
+      "chunks": 48,
+      "approvedChunks": 12
+    },
+    "rag": {
+      "requireApproved": false
+    }
+  }
+}
+```
+
+- `facilitiesActive`: đếm `Providers` có `IsActive=1 AND IsSample=0`; cơ sở minh họa (`IsSample=1`) không được đếm.
+- `knowledge.docs`: số slug phân biệt trong `Knowledge_Chunks`.
+- `knowledge.pendingDocs / approvedDocs / rejectedDocs`: slug mà **toàn bộ** chunk cùng trạng thái đó.
+- `knowledge.mixedDocs`: slug có chunk ở nhiều trạng thái khác nhau (xảy ra trong chạy ingest một phần hoặc rollback).
+- `rag.requireApproved`: giá trị env `RAG_REQUIRE_APPROVED` tại thời điểm gọi.
+
+---
+
+### Danh sách tài liệu tri thức
+
+**`GET /api/v1/admin/knowledge`**
+
+Query params:
+| Tham số | Kiểu | Mặc định | Mô tả |
+|---------|------|----------|-------|
+| `page`  | int ≥ 1 | `1` | Trang |
+| `limit` | int 1–100 | `20` | Số tài liệu mỗi trang |
+| `status` | `pending\|approved\|rejected\|mixed` | (tất cả) | Lọc theo reviewStatus |
+
+```json
+// Response 200
+{
+  "success": true,
+  "data": {
+    "docs": [
+      {
+        "slug": "nutrition-basics",
+        "title": "Dinh dưỡng cơ bản cho thú cưng",
+        "chunkCount": 12,
+        "charCount": 4821,
+        "reviewStatus": "pending",
+        "reviewedBy": null,
+        "reviewedAt": null
+      },
+      {
+        "slug": "vaccination-schedule",
+        "title": "Lịch tiêm phòng cho chó mèo",
+        "chunkCount": 9,
+        "charCount": 3650,
+        "reviewStatus": "approved",
+        "reviewedBy": { "id": "uuid...", "name": "Nguyễn Admin" },
+        "reviewedAt": "2026-11-30T05:12:00.000Z"
+      }
+    ],
+    "meta": {
+      "page": 1,
+      "limit": 20,
+      "total": 4,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+- `reviewStatus` phản ánh trạng thái **đa số** chunk của doc đó (nếu tất cả chunk cùng trạng thái thì đúng trạng thái đó; nếu hỗn hợp thì `mixed`).
+- `reviewedBy` / `reviewedAt`: thông tin của lần duyệt gần nhất.
+
+---
+
+### Chi tiết tài liệu tri thức
+
+**`GET /api/v1/admin/knowledge/:slug`**
+
+```json
+// Response 200
+{
+  "success": true,
+  "data": {
+    "slug": "nutrition-basics",
+    "title": "Dinh dưỡng cơ bản cho thú cưng",
+    "reviewStatus": "pending",
+    "reviewedBy": null,
+    "reviewedAt": null,
+    "revision": "a3f9c1...",
+    "chunks": [
+      { "index": 1, "content": "Chó cần chế độ ăn cân bằng..." },
+      { "index": 2, "content": "Mèo là động vật ăn thịt bắt buộc..." }
+    ]
+  }
+}
+```
+
+- `revision`: SHA-256 hex của `title + tất cả chunk content` (xem `computeRevision`). Dùng để gửi kèm khi approve/reject.
+- **`404`** nếu `slug` không tìm thấy hoặc `slug` dài hơn 50 ký tự.
+
+---
+
+### Duyệt tài liệu tri thức
+
+**`POST /api/v1/admin/knowledge/:slug/approve`**
+
+**`POST /api/v1/admin/knowledge/:slug/reject`**
+
+Request body:
+```json
+{ "revision": "a3f9c1..." }
+```
+
+```json
+// Response 200
+{
+  "success": true,
+  "message": "Đã duyệt tài liệu.",
+  "data": {
+    "slug": "nutrition-basics",
+    "reviewStatus": "approved",
+    "reviewedAt": "2026-11-30T05:15:00.000Z",
+    "chunks": 12
+  }
+}
+```
+
+**Mã lỗi:**
+
+| Mã HTTP | `code` | Điều kiện |
+|---------|--------|-----------|
+| `422` | `validation_error` | Body thiếu `revision` hoặc `revision` không phải chuỗi hex 64 ký tự |
+| `404` | `not_found` | `slug` không tồn tại trong DB hoặc dài hơn 50 ký tự |
+| `409` | `already_reviewed` | Tất cả chunk của doc đã ở trạng thái đích (approve → `approved`, reject → `rejected`) |
+| `409` | `stale_revision` | `revision` gửi lên không khớp với revision hiện tại (nội dung đã thay đổi kể từ khi Admin đọc) |
+
+**Luồng an toàn cho concurrent edit:**
+1. Admin gọi `GET /admin/knowledge/:slug` → nhận `revision`.
+2. Admin gọi `POST /admin/knowledge/:slug/approve` với `{ revision }`.
+3. Nếu trong lúc đó nội dung đã được ingest lại (revision thay đổi) → `409 stale_revision`.
+4. Admin reload lại trang, nhận `revision` mới và thử lại.
+
+**Ghi AuditLog:** `Action = 'knowledge_approved'` hoặc `'knowledge_rejected'`; `Detail` chứa `slug` và số chunk — không chứa nội dung tài liệu.
+
+**Cache invalidation:** Sau khi duyệt thành công, `aiRagService.invalidateCache()` được gọi. Với `RAG_CACHE_TTL_MS > 0`, nhiều instance chỉ thấy thay đổi sau khi TTL hết hạn.
+
+---
+
+### Quy tắc nghiệp vụ F-2
+
+- Tất cả route F-2 chỉ dành cho Admin (`403 forbidden` nếu không phải Admin).
+- `AuditLog.Detail` không bao giờ chứa nội dung tài liệu (chỉ slug + chunk count).
+- Ingest (`npm run ingest`) luôn đặt chunk về `pending` khi nội dung thay đổi; giữ nguyên `approved`/`rejected` nếu content không đổi (hash khớp).
+- Khi `RAG_REQUIRE_APPROVED=true`, AI chat chỉ dùng chunk có `ReviewStatus = 'approved'`.
+- Kiểm thử smoke F-2 trên SQL Server thật: `node backend/scripts/smoke-knowledge-review.js`.
+- Tài liệu chi tiết về luồng ingest và revision: `docs/knowledge-review.md`.
