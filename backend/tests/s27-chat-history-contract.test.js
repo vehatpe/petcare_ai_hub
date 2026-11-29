@@ -928,8 +928,8 @@ test('S27.1 L1: mở phiên có petId → ô chọn đúng bé; phiên không c�
     const { token, user } = await app.registerAndLogin({ email: 'l1pet@test.local' });
 
     // Tạo thú cưng
-    const petRes = await app.req('POST', '/pets', { token, body: { name: 'Mochi', species: 'cat', birthDate: '2022-01-01', weightKg: 4 } });
-    assert.equal(petRes.status, 200);
+    const petRes = await app.req('POST', '/pets', { token, body: app.validPet({ name: 'Mochi', species: 'cat', birthDate: '2022-01-01', weightKg: 4 }) });
+    assert.equal(petRes.status, 201);
     const petId = petRes.body.data.id;
     assert.ok(petId, 'petId phải có');
 
