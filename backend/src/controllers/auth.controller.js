@@ -9,6 +9,7 @@ module.exports = ({ authService }) => ({
   }),
   login: wrap(async (req, res) => ok(res, await authService.login(req.body), 'Đăng nhập thành công.')),
   me: wrap(async (req, res) => ok(res, { user: toPublicUser(req.user) })),
+  updateMe: wrap(async (req, res) => ok(res, await authService.updateProfile(req.user.id, req.body), 'Đã cập nhật thông tin tài khoản.')),
   changePassword: wrap(async (req, res) => {
     const data = await authService.changePassword(req.user.id, req.body);
     ok(res, data, 'Đổi mật khẩu thành công.');

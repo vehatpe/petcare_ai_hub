@@ -21,6 +21,15 @@ function normalizePhone(raw) {
   return compact.replace(/^\+?84/, '0');
 }
 
+/** Thông điệp/chuẩn hóa họ tên và SĐT dùng chung cho đăng ký và cập nhật hồ sơ. */
+const PHONE_ERROR = 'Số điện thoại Việt Nam gồm 10 số, ví dụ: 0912 345 678.';
+const normalizeFullName = (raw) => str(raw).trim().replace(/\s+/g, ' ');
+function fullNameError(name) {
+  if (name.length < 2) return 'Vui lòng nhập họ và tên (ít nhất 2 ký tự).';
+  if (name.length > 100) return 'Họ và tên tối đa 100 ký tự.';
+  return null;
+}
+
 function parseLegalField(fieldName, val, errors) {
   if (val === undefined) return undefined;
   if (val === null) return null;
@@ -66,7 +75,7 @@ function validateRegister(input) {
   const role = input.role;
   const value = {
     role,
-    fullName: str(input.fullName).trim().replace(/\s+/g, ' '),
+    fullName: normalizeFullName(input.fullName),
     email: str(input.email).trim().toLowerCase(),
     phone: normalizePhone(input.phone),
     password: str(input.password),
@@ -78,10 +87,10 @@ function validateRegister(input) {
   };
   const errors = {};
   if (role !== 'customer' && role !== 'provider') errors.role = 'Chỉ có thể đăng ký tài khoản chủ nuôi hoặc đối tác. Tài khoản bác sĩ/quản trị do hệ thống cấp.';
-  if (value.fullName.length < 2) errors.fullName = 'Vui lòng nhập họ và tên (ít nhất 2 ký tự).';
-  else if (value.fullName.length > 100) errors.fullName = 'Họ và tên tối đa 100 ký tự.';
+  const nameErr = fullNameError(value.fullName);
+  if (nameErr) errors.fullName = nameErr;
   if (!EMAIL_RE.test(value.email) || value.email.length > 254) errors.email = 'Email chưa đúng định dạng, ví dụ: ten@gmail.com.';
-  if (!value.phone) errors.phone = 'Số điện thoại Việt Nam gồm 10 số, ví dụ: 0912 345 678.';
+  if (!value.phone) errors.phone = PHONE_ERROR;
   if (!passwordOk(value.password) || value.password.length > 72) errors.password = 'Mật khẩu cần ít nhất 8 ký tự, gồm cả chữ và số (tối đa 72 ký tự).';
 
   if (role === 'provider') {
@@ -101,6 +110,44 @@ function validateRegister(input) {
     if (input.taxCode !== undefined && input.taxCode !== null && str(input.taxCode).trim() !== '') {
       errors.taxCode = 'Mã số thuế chỉ áp dụng cho tài khoản đối tác.';
     }
+  }
+  return { errors, value };
+}
+
+const PROFILE_FIELDS = ['fullName', 'phone'];
+
+/**
+ * Cập nhật hồ sơ của chính mình: chỉ `fullName` và `phone`, cập nhật từng phần.
+ * - trường vắng mặt (undefined) → giữ nguyên, không có trong `value`;
+ * - null / rỗng / sai kiểu → lỗi (cả hai trường đều bắt buộc, không xóa được);
+ * - trường lạ (email, role, …) → lỗi, để giao diện không tưởng là đã lưu;
+ * - không có trường hợp lệ nào → errors.body.
+ */
+function validateProfileUpdate(input) {
+  const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const errors = {};
+  const value = {};
+  // defineProperty: khóa lạ như "__proto__" vẫn phải thành lỗi thật, không bị nuốt im lặng
+  const setError = (key, message) => Object.defineProperty(errors, key, { value: message, enumerable: true, writable: true, configurable: true });
+
+  for (const key of Object.keys(src)) {
+    if (!PROFILE_FIELDS.includes(key)) setError(key, 'Trường này không thể thay đổi tại đây.');
+  }
+
+  if (src.fullName !== undefined) {
+    const name = typeof src.fullName === 'string' ? normalizeFullName(src.fullName) : '';
+    const err = fullNameError(name);
+    if (err) setError('fullName', err);
+    else value.fullName = name;
+  }
+  if (src.phone !== undefined) {
+    const phone = typeof src.phone === 'string' ? normalizePhone(src.phone) : null;
+    if (!phone) setError('phone', PHONE_ERROR);
+    else value.phone = phone;
+  }
+
+  if (Object.keys(errors).length === 0 && Object.keys(value).length === 0) {
+    setError('body', 'Không có thông tin nào để cập nhật.');
   }
   return { errors, value };
 }
@@ -376,7 +423,7 @@ function validateServiceInput(input = {}, isUpdate = false) {
 }
 
 module.exports = {
-  EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateVetInput, validateChangePassword, validatePet,
+  EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validatePet,
   validateWeight, validateVaccination, validateMedicalRecord, validateBooking,
   SERVICE_CATEGORIES, SERVICE_LIMITS, getServiceOptions, validateServiceInput
 };

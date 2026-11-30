@@ -44,6 +44,7 @@ Các tầng rate limiter được tách riêng:
 - **Session verification (`/auth/me`)**: Hạn mức rộng (mặc định 300 lượt / 15 phút / IP) cho phép client kiểm tra phiên khi chuyển trang.
 - **AI Chat (`/ai/chat`)**: Khóa theo `UserId` đã xác thực (mặc định 20 lượt / 15 phút / tài khoản), ngăn chặn lạm dụng hạn ngạch Gemini API.
 - **Đổi mật khẩu (`/auth/change-password`)**: Khóa theo `UserId` đã xác thực (hoặc IP), chống tấn công dò mật khẩu cũ brute-force.
+- **Cập nhật hồ sơ (`PUT /auth/me`)**: Khóa theo `UserId` đã xác thực (mặc định 20 lượt / 15 phút / tài khoản), cấu hình bằng `PROFILE_RATE_LIMIT_MAX` và `PROFILE_RATE_LIMIT_WINDOW_MS`; không dùng chung limiter của login/register.
 
 ## Auth
 | Method | Path | Body | Kết quả |
@@ -51,6 +52,7 @@ Các tầng rate limiter được tách riêng:
 | POST | `/auth/register` | `{role:"customer"|"provider", fullName, email, phone, password, orgName?, orgType?, orgArea?, licenseNo?, taxCode?}` | 201 `{user, token}` (customer) hoặc `{user, token:null}` (provider, status `pending`). Với provider: bắt buộc `orgName` (≤ 150 ký tự), `orgType` (clinic/spa/hotel/emergency) và `orgArea` (≤ 100 ký tự); `licenseNo` (≤ 50 ký tự chữ, số, khoảng trắng, `/ - .`) và `taxCode` (10 hoặc 13 chữ số) là tùy chọn. vet/admin không tự đăng ký (role khác gửi legal info → 422). Không lộ giấy tờ trong `user` trả về. |
 | POST | `/auth/login` | `{identifier, password, remember?}` | 200 `{user, token}`; sai thông tin/không tồn tại → `401 credentials` (thông báo chung). Sau khi mật khẩu đúng: nếu `pending` → `403 pending`, nếu `rejected` → `403 rejected` (kèm `RejectReason` nếu có), nếu `disabled` → `403 disabled`. Phản hồi 200 kèm `providerId`, `orgArea` và `mustChangePassword`. |
 | GET | `/auth/me` | – | 200 `{user}`; 401 nếu token sai/hết hạn. Phản hồi kèm `providerId`, `orgArea` và `mustChangePassword`. |
+| PUT | `/auth/me` | `{fullName?, phone?}` (cập nhật từng phần) | 200 `{user}` (cùng hình dạng `GET /auth/me`, có `avatarUrl`; không có `token` mới). Mọi vai trò đã đăng nhập tự sửa hồ sơ của mình (không có tham số id). `fullName` cắt/gộp khoảng trắng, 2–100 ký tự; `phone` chuẩn hóa về `0xxxxxxxxx` (cùng quy tắc/thông điệp như đăng ký). Trường vắng mặt giữ nguyên; `null`/rỗng → 422. Trường khác (`email`, `role`, `orgName`…) → 422 `errors.<trường>` "Trường này không thể thay đổi tại đây."; body không có trường hợp lệ → 422 `errors.body` "Không có thông tin nào để cập nhật.". Giá trị sau chuẩn hóa không đổi → 200, không ghi DB/AuditLog. SĐT của tài khoản khác → 409 `duplicate` + `errors.phone` (kể cả khi đua nhau, nhờ unique index `UX_Users_Phone`). Không đổi `TokenVersion`: token hiện tại vẫn dùng được. Không đổi được email (xác minh email ngoài phạm vi). Lỗi khác: 401 chưa đăng nhập; 403 `must_change_password` nếu chưa đổi mật khẩu lần đầu (cổng hiện có); 429 `rate_limited`. `AuditLog`: `profile_updated`/`user`, `detail` chỉ liệt kê tên trường đã đổi (không ghi họ tên/SĐT). |
 | POST | `/auth/change-password` | `{currentPassword, newPassword}` | 200 `{user, token}`; yêu cầu đăng nhập. Mật khẩu mới thỏa mãn độ phức tạp (≥ 8 ký tự, có chữ và số, tối đa 72 ký tự) và phải khác mật khẩu hiện tại (trùng → 422). Sai mật khẩu cũ → 422 kèm `errors.currentPassword`. Sau khi đổi thành công, `MustChangePassword = 0`, tăng `TokenVersion` làm vô hiệu hóa token cũ, và trả kèm `token` mới có hiệu lực ngay. |
 
 Validation giống frontend: email hợp lệ; SĐT VN `^(?:\+?84|0)(?:3|5|7|8|9)\d{8}$` (chuẩn hóa về `0xxxxxxxxx`); mật khẩu ≥ 8 ký tự gồm chữ và số; provider cần `orgName` ≥ 2 ký tự, `orgType` ∈ clinic|spa|hotel|emergency, và `orgArea` ≤ 100 ký tự. Email/SĐT trùng → 409 `duplicate` kèm `errors.email`/`errors.phone`.
@@ -325,7 +327,7 @@ Các điểm hợp đồng chưa nói rõ; backend chọn cách hiểu đơn gi�
    - Idempotent (`200`). Trả `200`: `{ user }` với `avatarUrl: null`.
 
 ### Thay đổi DTO
-- **User DTO** (`GET /auth/me`, `POST /auth/login`, `PUT/DELETE /auth/me/avatar`): bổ sung trường `avatarUrl` (`string | null`).
+- **User DTO** (`GET /auth/me`, `PUT /auth/me`, `POST /auth/login`, `PUT/DELETE /auth/me/avatar`): bổ sung trường `avatarUrl` (`string | null`).
 - **Pet DTO** (`POST/PUT /pets`): trường `photo` (Base64) được đánh dấu **deprecated** (chỉ giữ chuyển tiếp tới S23); khuyến nghị dùng `POST /pets/:id/photo`.
 
 
