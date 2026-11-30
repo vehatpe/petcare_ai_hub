@@ -151,6 +151,7 @@ function createDom() {
       createComment() { return {}; }
     },
     _domListeners: domListeners,
+    _makeEl: makeEl,
     elements,
     _trigger(type, event = { type }) {
       for (const fn of domListeners.get(type) || []) fn(event);
@@ -571,4 +572,258 @@ test('S29 Admin Dashboard contract', async (t) => {
    → Tạm đổi revision gửi thành 'a'.repeat(64) thay vì revision thật:
       `body: { revision: 'a'.repeat(64) }` → 409 stale_revision → test FAIL.
    → Hoàn tác để test xanh lại.
+══════════════════════════════════════════════════════════════════════════ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   S29.1 — vá lỗi M1–M5 (chạy trang thật trong vm, app thật + DB giả)
+═══════════════════════════════════════════════════════════════════════════ */
+
+function readFrontend(rel) {
+  return fs.readFileSync(path.join(FRONTEND_DIR, rel), 'utf8');
+}
+
+/** Dialog.confirm thật (components/dialog.js) cần <dialog>.showModal của trình duyệt → bản giả chỉ ở tầng DOM. */
+function installDialogStub(dom, log) {
+  dom.document.createElement = (tag) => {
+    const el = dom._makeEl('', tag);
+    if (tag !== 'dialog') return el;
+    const parts = {};
+    const part = (n) => (parts[n] = parts[n] || dom._makeEl('', 'span'));
+    el.open = false;
+    el.querySelector = (sel) => {
+      if (sel === '#confirmTitle') return part('title');
+      if (sel === '#confirmText') return part('text');
+      if (sel === '[data-act="cancel"]') return part('cancel');
+      if (sel === '[data-act="ok"]') return part('ok');
+      return dom._makeEl();
+    };
+    el.showModal = () => {
+      el.open = true;
+      log.push({ title: part('title').textContent, text: part('text').textContent, confirmLabel: part('ok').textContent });
+      setTimeout(() => el.dispatchEvent({ type: 'click', target: { getAttribute: (k) => (k === 'data-act' ? 'ok' : null) } }), 0);
+    };
+    el.close = () => { el.open = false; el.dispatchEvent({ type: 'close' }); };
+    return el;
+  };
+}
+
+async function waitFor(cond, what, timeout = 4000) {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > timeout) throw new Error(`Hết giờ chờ: ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/** Mục tiêu click giả: closest(sel) trả về phần tử khi selector nhắc đúng tới nó. */
+function clickTarget(match, extra = {}) {
+  const hit = Object.assign({ disabled: false, dataset: {}, getAttribute() { return null; } }, extra);
+  return { closest: (sel) => (match(sel) ? hit : null) };
+}
+const clickAction = (name) => clickTarget((sel) => sel.includes(`[data-action="${name}"]`));
+const clickRow = (slug) => clickTarget((sel) => sel.includes('[data-slug]') && sel.includes('role="button"'), { dataset: { slug } });
+
+async function bootAdminPage(app, adminToken, adminUser, { search = '' } = {}) {
+  const calls = [];
+  const dom = createDom();
+  dom.window.location.search = search;
+  const dialogs = [];
+  installDialogStub(dom, dialogs);
+  const fetchImpl = async (url, opts) => {
+    const apiPath = url.replace(/^http:\/\/[^/]+/, '').replace('/api/v1', '');
+    const method = opts && opts.method ? opts.method : 'GET';
+    const body = opts && opts.body ? JSON.parse(opts.body) : undefined;
+    const r = await app.call(method, apiPath, { token: adminToken, body });
+    calls.push({ method, path: apiPath, body, status: r.status, resBody: r.body });
+    return { ok: r.status < 300, status: r.status, json: async () => r.body };
+  };
+  const sessionJson = JSON.stringify({ token: adminToken, user: { id: adminUser.id, role: 'admin', fullName: adminUser.fullName, email: adminUser.email } });
+  const ctx = buildCtx(dom, sessionJson, fetchImpl);
+  loadScripts(ctx, readScriptsFromHtml('pages/admin-dashboard.html'));
+  for (const fn of dom._domListeners.get('DOMContentLoaded') || []) fn({});
+  const el = (id) => dom.elements.get(id);
+  return {
+    dom, ctx, calls, dialogs, el,
+    click: (containerId, target) => el(containerId).dispatchEvent({ type: 'click', target }),
+    knowledgeGets: () => calls.filter((c) => c.method === 'GET' && /^\/admin\/knowledge(\?|$)/.test(c.path))
+  };
+}
+
+test('S29.1 Admin Dashboard: M1–M5', async (t) => {
+  const app = await startTestApp({ env: { RAG_REQUIRE_APPROVED: 'true', RAG_CACHE_TTL_MS: '0' } });
+  t.after(() => app.close());
+  const { token: adminToken, user: adminUser } = await app.loginStaff('admin');
+
+  /* ── M1 ────────────────────────────────────────────────────────────── */
+  await t.test('M1: duyệt 2 tài liệu rồi bấm "Mở danh sách tri thức" → danh sách tải đúng 1 lần', async () => {
+    await seedDoc(app, 'm1-a');
+    await seedDoc(app, 'm1-b');
+    const page = await bootAdminPage(app, adminToken, adminUser);
+    await waitFor(() => /Mở danh sách tri thức/.test(page.el('overviewContainer')._html), 'overview render');
+
+    for (const slug of ['m1-a', 'm1-b']) {
+      page.click('tabpanel-knowledge', clickRow(slug));
+      await waitFor(() => page.el('knowledgeDetailContainer').dataset.slug === slug
+        && /data-action="approve-doc"/.test(page.el('knowledgeDetailContainer')._html), `detail ${slug}`);
+      const before = page.calls.filter((c) => c.method === 'POST').length;
+      page.click('tabpanel-knowledge', clickAction('approve-doc'));
+      await waitFor(() => page.calls.filter((c) => c.method === 'POST').length > before
+        && /Thu hồi duyệt/.test(page.el('knowledgeDetailContainer')._html), `approved ${slug}`);
+      // refreshOverview vẽ lại thẻ Tổng quan sau mỗi lần duyệt
+      await new Promise((r) => setTimeout(r, 60));
+    }
+
+    const before = page.knowledgeGets().length;
+    page.click('overviewContainer', clickAction('goto-knowledge'));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(page.knowledgeGets().length - before, 1,
+      'mỗi lần bấm chỉ được tải danh sách tri thức đúng 1 lần (mã cũ: nhân theo số lần vẽ lại Tổng quan)');
+  });
+
+  /* ── M2 ────────────────────────────────────────────────────────────── */
+  await t.test('M2: duyệt → "Thu hồi duyệt" → reject đúng revision → "Đã từ chối" + "Duyệt lại"', async () => {
+    await seedDoc(app, 'm2-doc');
+    const page = await bootAdminPage(app, adminToken, adminUser);
+    const detail = () => page.el('knowledgeDetailContainer')._html;
+
+    page.click('tabpanel-knowledge', clickRow('m2-doc'));
+    await waitFor(() => /data-action="approve-doc"/.test(detail()), 'detail');
+    const revision = page.el('knowledgeDetailContainer').dataset.revision;
+    assert.match(detail(), />Duyệt</, 'pending: nút "Duyệt"');
+    assert.match(detail(), />Từ chối</, 'pending: nút "Từ chối"');
+    assert.doesNotMatch(detail(), /Thu hồi duyệt|Duyệt lại/);
+
+    // Duyệt
+    page.click('tabpanel-knowledge', clickAction('approve-doc'));
+    await waitFor(() => /Thu hồi duyệt/.test(detail()), 'approved buttons');
+    assert.match(detail(), /Đã duyệt/);
+    assert.doesNotMatch(detail(), /disabled/, 'không khóa nút sau khi duyệt');
+    assert.doesNotMatch(detail(), />Từ chối</, 'approved: chỉ còn "Thu hồi duyệt"');
+    assert.doesNotMatch(detail(), />Duyệt</);
+
+    // Thu hồi
+    page.click('tabpanel-knowledge', clickAction('reject-doc'));
+    await waitFor(() => /Duyệt lại/.test(detail()), 'rejected buttons');
+    const dlg = page.dialogs[page.dialogs.length - 1];
+    assert.equal(dlg.confirmLabel, 'Thu hồi duyệt');
+    assert.match(dlg.text, /AI sẽ ngừng dùng tài liệu này/);
+    const rejectCall = page.calls.find((c) => c.method === 'POST' && c.path === '/admin/knowledge/m2-doc/reject');
+    assert.ok(rejectCall, 'phải gửi POST reject');
+    assert.equal(rejectCall.body.revision, revision, 'reject gửi đúng revision');
+    assert.equal(rejectCall.status, 200);
+    assert.match(detail(), /Đã từ chối/);
+    assert.doesNotMatch(detail(), /Thu hồi duyệt/);
+    assert.doesNotMatch(detail(), /disabled/);
+
+    // Duyệt lại
+    page.click('tabpanel-knowledge', clickAction('approve-doc'));
+    await waitFor(() => /Thu hồi duyệt/.test(detail()), 'reapproved');
+    const dlg2 = page.dialogs[page.dialogs.length - 1];
+    assert.equal(dlg2.confirmLabel, 'Duyệt lại');
+    assert.match(dlg2.text, /bác sĩ thú y/);
+    const server = await app.call('GET', '/admin/knowledge/m2-doc', { token: adminToken });
+    assert.equal(server.data.reviewStatus, 'approved');
+  });
+
+  /* ── M3 ────────────────────────────────────────────────────────────── */
+  await t.test('M3: mọi lớp btn-* / panel-* dùng trong trang admin đều có định nghĩa CSS', () => {
+    const css = ['style.css', 'components.css', 'dashboard.css', 'pages.css', 'animations.css']
+      .map((f) => readFrontend('css/' + f)).join('\n');
+    const defined = (cls) => new RegExp('\\.' + cls.replace(/[-]/g, '\\-') + '(?![\\w-])').test(css);
+
+    const sources = {
+      'dashboard-admin.js': readFrontend('js/pages/dashboard-admin.js'),
+      'admin-dashboard.html': readFrontend('pages/admin-dashboard.html'),
+      'panel.js': readFrontend('js/components/panel.js')
+    };
+    const used = new Map();
+    for (const [name, src] of Object.entries(sources)) {
+      // class="…" (bỏ phần nội suy ${…}) và chuỗi 'btn-x' / 'panel-x' trong bảng ánh xạ
+      for (const m of src.matchAll(/class="([^"]*)"/g)) {
+        for (const tok of m[1].replace(/\$\{[^}]*\}/g, ' ').split(/\s+/)) {
+          if (/^(btn|panel)-[a-z0-9-]+$/.test(tok)) used.set(tok, name);
+        }
+      }
+      for (const m of src.matchAll(/'((?:btn|panel)-[a-z0-9-]+)'/g)) used.set(m[1], name);
+    }
+    assert.ok(used.has('btn-primary') && used.has('panel-empty'), 'bộ quét phải thấy các lớp đang dùng');
+    const missing = [...used].filter(([cls]) => !defined(cls)).map(([cls, f]) => `${cls} (${f})`);
+    assert.deepEqual(missing, [], `lớp CSS không tồn tại: ${missing.join(', ')}`);
+  });
+
+  /* ── M4 ────────────────────────────────────────────────────────────── */
+  await t.test('M4: sau khi duyệt, dòng danh sách và chi tiết cùng hiện nhãn + người duyệt + thời điểm', async () => {
+    await seedDoc(app, 'm4-doc');
+    const page = await bootAdminPage(app, adminToken, adminUser, { search: '?tab=knowledge' });
+    await waitFor(() => /m4-doc/.test(page.el('knowledgeListContainer')._html), 'list');
+
+    page.click('tabpanel-knowledge', clickRow('m4-doc'));
+    await waitFor(() => /data-action="approve-doc"/.test(page.el('knowledgeDetailContainer')._html), 'detail');
+    page.click('tabpanel-knowledge', clickAction('approve-doc'));
+    await waitFor(() => /Thu hồi duyệt/.test(page.el('knowledgeDetailContainer')._html), 'approved');
+
+    const post = page.calls.find((c) => c.method === 'POST' && c.path === '/admin/knowledge/m4-doc/approve');
+    const when = page.ctx.Fmt.dateTime(post.resBody.data.reviewedAt);
+    assert.ok(when, 'phản hồi review có reviewedAt');
+    const suffix = `bởi ${adminUser.fullName} lúc ${when}`;
+
+    const listText = page.el('knowledgeListContainer')._text;
+    const detailText = page.el('knowledgeDetailContainer')._text;
+    assert.match(listText, /Đã duyệt/);
+    assert.ok(listText.includes(suffix), `dòng danh sách phải có "${suffix}", thực tế: ${listText}`);
+    assert.ok(detailText.includes(suffix), 'chi tiết phải có cùng phần người duyệt + thời điểm');
+  });
+
+  await t.test('M4: bộ lọc trạng thái đang bật + dòng hết khớp → tải lại danh sách và giữ trang', async () => {
+    for (let i = 0; i < 22; i += 1) await seedDoc(app, `m4f-${String(i).padStart(2, '0')}`);
+    const page = await bootAdminPage(app, adminToken, adminUser, { search: '?tab=knowledge' });
+    await waitFor(() => /pager/.test(page.el('knowledgePagerContainer')._html), 'list + pager');
+
+    // Bật bộ lọc "Chờ duyệt"
+    page.el('knowledgeStatusFilter').value = 'pending-veterinary-review';
+    page.el('knowledgeStatusFilter').dispatchEvent({ type: 'change' });
+    await waitFor(() => page.knowledgeGets().some((c) => /status=pending-veterinary-review/.test(c.path)), 'filter load');
+    await waitFor(() => /pager/.test(page.el('knowledgePagerContainer')._html), 'filtered pager');
+
+    // Sang trang 2 qua Pager thật
+    const goto2 = clickTarget((sel) => sel.includes('page-goto'), { getAttribute: (k) => (k === 'data-page' ? '2' : null) });
+    page.click('knowledgePagerContainer', goto2);
+    await waitFor(() => page.knowledgeGets().some((c) => /page=2/.test(c.path)), 'page 2');
+    await waitFor(() => /data-slug=/.test(page.el('knowledgeListContainer')._html), 'page 2 rows');
+    const slug = /data-slug="([^"]+)"/.exec(page.el('knowledgeListContainer')._html)[1];
+
+    page.click('tabpanel-knowledge', clickRow(slug));
+    await waitFor(() => page.el('knowledgeDetailContainer').dataset.slug === slug
+      && /data-action="approve-doc"/.test(page.el('knowledgeDetailContainer')._html), 'detail');
+    const before = page.knowledgeGets().length;
+    page.click('tabpanel-knowledge', clickAction('approve-doc'));
+    await waitFor(() => page.knowledgeGets().length > before, 'reload after review');
+
+    const reload = page.knowledgeGets()[page.knowledgeGets().length - 1];
+    assert.match(reload.path, /status=pending-veterinary-review/, 'giữ nguyên bộ lọc');
+    assert.match(reload.path, /page=2/, 'giữ nguyên trang');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.ok(!page.el('knowledgeListContainer')._html.includes(`data-slug="${slug}"`),
+      'dòng đã duyệt không còn nằm trong danh sách đang lọc "Chờ duyệt"');
+  });
+
+  /* ── M5 ────────────────────────────────────────────────────────────── */
+  await t.test('M5: admin-dashboard.html và dashboard-admin.js không có style=""; lớp thay thế có trong CSS', () => {
+    const html = readFrontend('pages/admin-dashboard.html');
+    const js = readFrontend('js/pages/dashboard-admin.js');
+    assert.doesNotMatch(html, /\sstyle\s*=/i, 'admin-dashboard.html không được có style=');
+    assert.doesNotMatch(js, /\sstyle\s*=/i, 'dashboard-admin.js không được tạo style=');
+    assert.match(html, /class="container dash-page-body"/);
+    assert.match(readFrontend('css/dashboard.css'), /\.dash-page-body\s*\{[^}]*padding-bottom:\s*72px/);
+  });
+});
+
+/* ══ S29.1 — chủ dự án kiểm test chuyển đỏ trên mã cũ ═══════════════════════
+   M1: trong dashboard-admin.js, chuyển khối `overviewContainer.addEventListener('click', …)` vào lại trong
+       renderOverview() → test M1 đỏ (số lần tải danh sách > 1).
+   M2: trong detailActionsHtml() cho `approved`/`rejected` trả về hai nút có `disabled` như bản cũ → test M2 đỏ.
+   M3: đổi 'btn btn-primary btn-sm admin-shortcut-link' thành 'btn btn-warning …' → test M3 đỏ.
+   M4: trong handleReview() xóa dòng `if (!stillMatches) loadKnowledgeList(…)` → test M4 (lọc) đỏ;
+       trong reviewStatusHtml() bỏ phần ` · bởi …` → test M4 (nhãn) đỏ.
+   M5: thêm lại style="padding-bottom: 72px;" vào <div class="container …"> → test M5 đỏ.
 ══════════════════════════════════════════════════════════════════════════ */
