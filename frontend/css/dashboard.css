@@ -498,3 +498,336 @@
 }
 
 .dash-grid > .dash-section + .dash-section { margin-top: 0; }
+
+/* ==========================================================================
+   Admin Dashboard S29 — Tabs, stat cards, knowledge review layout
+   Only uses CSS variables already defined in style.css.
+   ========================================================================== */
+
+/* ---------- Tab bar ---------- */
+
+.admin-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 2px solid var(--color-surface-muted);
+  margin-bottom: 28px;
+  flex-wrap: wrap;
+}
+
+.admin-tab-btn {
+  appearance: none;
+  background: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -2px;
+  padding: 10px 20px;
+  font-family: var(--font-family-display);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+  min-height: 44px;
+}
+
+.admin-tab-btn:hover {
+  color: var(--color-dark-forest);
+}
+
+.admin-tab-btn.is-active,
+.admin-tab-btn[aria-selected="true"] {
+  color: var(--color-dark-forest);
+  border-bottom-color: var(--color-dark-forest);
+}
+
+.admin-tab-btn:focus-visible {
+  outline: 2px solid var(--color-dark-forest);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+/* ---------- Overview grid ---------- */
+
+.admin-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.admin-stat-card {
+  padding: 20px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-white);
+}
+
+.admin-stat-card-full {
+  grid-column: 1 / -1;
+}
+
+.admin-stat-dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px 20px;
+  margin-top: 12px;
+}
+
+.admin-stat-dl-wrap {
+  flex-wrap: wrap;
+}
+
+.admin-stat-dl > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-stat-dl dt {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.admin-stat-dl dd {
+  font-family: var(--font-family-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+}
+
+.admin-shortcut-link {
+  flex-shrink: 0;
+}
+
+/* ---------- AI alert banners ---------- */
+
+.admin-ai-alert {
+  border-radius: var(--radius-control);
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.admin-ai-alert-empty {
+  background: var(--color-surface-muted);
+  border: var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.admin-ai-alert-paused {
+  background: #fff3cd;
+  border: 1px solid #ffc107;
+  color: #7a5700;
+}
+
+.admin-ai-alert-dev {
+  background: var(--color-surface-soft-mint);
+  border: var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.admin-ai-alert-actions {
+  margin-top: 10px;
+}
+
+.admin-empty-note {
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  margin-top: 8px;
+}
+
+/* ---------- Knowledge tab toolbar ---------- */
+
+.admin-knowledge-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.admin-knowledge-filter {
+  min-width: 180px;
+  max-width: 260px;
+}
+
+/* ---------- Knowledge layout (list + detail side-by-side on desktop) ---------- */
+
+.admin-knowledge-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+@media (min-width: 860px) {
+  .admin-knowledge-layout {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+}
+
+/* ---------- Knowledge list rows ---------- */
+
+.admin-knowledge-list {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-knowledge-row {
+  padding: 14px 16px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-white);
+  cursor: pointer;
+  transition: border-color 0.12s, box-shadow 0.12s;
+  min-height: 44px;
+}
+
+.admin-knowledge-row:hover {
+  border-color: var(--color-dark-forest);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.07);
+}
+
+.admin-knowledge-row:focus-visible {
+  outline: 2px solid var(--color-dark-forest);
+  outline-offset: 2px;
+}
+
+.admin-knowledge-row-title {
+  font-weight: 700;
+  color: var(--color-dark-forest);
+  font-size: 0.9375rem;
+  margin-bottom: 4px;
+}
+
+.admin-knowledge-row-meta {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.admin-knowledge-slug {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.admin-knowledge-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+/* ---------- Knowledge detail panel ---------- */
+
+.admin-knowledge-detail {
+  position: sticky;
+  top: 80px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-white);
+  padding: 20px;
+}
+
+.admin-detail-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-detail-title {
+  font-family: var(--font-family-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+  flex: 1;
+  margin: 0;
+}
+
+.admin-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.admin-detail-reviewer {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+/* ---------- Chunk list (scrollable) ---------- */
+
+.admin-chunk-list {
+  display: grid;
+  gap: 12px;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin-bottom: 16px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-control);
+  padding: 12px;
+  background: var(--color-surface-muted);
+}
+
+.admin-chunk-item {
+  background: var(--color-surface-white);
+  border-radius: var(--radius-control);
+  padding: 10px 12px;
+}
+
+.admin-chunk-index {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.admin-chunk-content {
+  font-family: inherit;
+  font-size: 0.875rem;
+  color: var(--color-dark-forest);
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+
+/* ---------- Detail action buttons ---------- */
+
+.admin-detail-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-detail-actions .btn {
+  min-height: 40px;
+}
+
+/* ---------- Responsive adjustments ---------- */
+
+@media (max-width: 600px) {
+  .admin-knowledge-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-knowledge-detail {
+    position: static;
+  }
+
+  .admin-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
