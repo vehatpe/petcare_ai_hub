@@ -13,6 +13,7 @@ const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.string
 function createFakeModels() {
   const s = { users: [], providers: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
   let seq = 0;
+  let profileWrites = 0;
   const tick = () => new Date(Date.UTC(2026, 0, 1, 0, 0, ++seq)).toISOString();
 
   const latestWeight = (petId) => {
@@ -106,6 +107,21 @@ function createFakeModels() {
           u.mustChangePassword = Boolean(mustChangePassword);
           u.tokenVersion = (u.tokenVersion || 0) + 1;
         }
+      },
+      async updateProfile(tx, userId, { fullName, phone } = {}) { // eslint-disable-line no-unused-vars
+        const u = s.users.find((x) => x.id === userId);
+        if (!u) return null;
+        const fields = [];
+        if (fullName !== undefined && fullName !== u.fullName) fields.push('fullName');
+        if (phone !== undefined && phone !== u.phone) {
+          if (s.users.some((x) => x.id !== userId && x.phone === phone)) throw new DuplicateError('phone');
+          fields.push('phone');
+        }
+        if (!fields.length) return { changed: false, fields: [] };
+        profileWrites += 1; // đếm số lần UPDATE thật sự chạy
+        if (fields.includes('fullName')) u.fullName = fullName;
+        if (fields.includes('phone')) u.phone = phone;
+        return { changed: true, fields };
       },
       async setAvatar(tx, userId, { url, publicId }) {
         const u = s.users.find((x) => x.id === userId);
@@ -1200,6 +1216,7 @@ function createFakeModels() {
   // ---- test-only helpers (not part of the model interface) ----
   const testHelpers = {
     state: s,
+    profileWriteCount: () => profileWrites,
     seedCatalog() {
       s.providers.push(
         { id: 'clinic-a', name: 'Phòng khám A', area: 'Quận 1', type: 'clinic', isSample: true },

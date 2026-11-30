@@ -57,6 +57,43 @@ module.exports = (db) => ({
       }
     );
   },
+  /**
+   * Cập nhật họ tên / SĐT của chính người dùng trong transaction đã mở.
+   * Đọc giá trị hiện tại bằng UPDLOCK để so sánh "không đổi" → không UPDATE.
+   * Trả null nếu không có tài khoản, hoặc { changed, fields } (fields = tên trường thực sự đổi).
+   * SĐT trùng (UX_Users_Phone, kể cả khi đua nhau) → DuplicateError('phone').
+   */
+  async updateProfile(tx, userId, { fullName, phone } = {}) {
+    const rows = await tx.query(
+      `SELECT FullName, Phone FROM dbo.Users WITH (UPDLOCK) WHERE UserId = @id`,
+      { id: [T.guid, userId] }
+    );
+    if (!rows.length) return null;
+    const current = rows[0];
+
+    const sets = [];
+    const fields = [];
+    const params = { id: [T.guid, userId] };
+    if (fullName !== undefined && fullName !== current.FullName) {
+      sets.push('FullName = @fullName');
+      params.fullName = [T.str(100), fullName];
+      fields.push('fullName');
+    }
+    if (phone !== undefined && phone !== current.Phone) {
+      sets.push('Phone = @phone');
+      params.phone = [T.vstr(15), phone];
+      fields.push('phone');
+    }
+    if (!sets.length) return { changed: false, fields: [] };
+
+    try {
+      await tx.exec(`UPDATE dbo.Users SET ${sets.join(', ')} WHERE UserId = @id`, params);
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new DuplicateError('phone');
+      throw e;
+    }
+    return { changed: true, fields };
+  },
   async setAvatar(tx, userId, { url, publicId }) {
     const rows = await tx.query(
       `SELECT AvatarPublicId FROM dbo.Users WITH (UPDLOCK) WHERE UserId = @id`,

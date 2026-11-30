@@ -35,7 +35,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -53,6 +53,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/auth/register', authLimiter, c.auth.register);
   r.post('/auth/login', authLimiter, c.auth.login);
   r.get('/auth/me', meLimiter, authenticate, c.auth.me);
+  r.put('/auth/me', authenticate, profileLimiter, c.auth.updateMe);
   r.put('/auth/me/avatar', authenticate, uploadLimiter, uploadSingle('avatar', config), c.auth.setAvatar);
   r.delete('/auth/me/avatar', authenticate, c.auth.clearAvatar);
   r.post('/auth/change-password', authenticate, changePasswordLimiter, c.auth.changePassword);
