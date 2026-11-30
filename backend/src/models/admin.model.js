@@ -256,5 +256,107 @@ module.exports = (db) => ({
         detail: [T.str(500), detail || null]
       }
     );
+  },
+
+  /**
+   * Tổng quan hệ thống: đếm bằng SQL COUNT, không tải bản ghi về JS.
+   * Cơ sở mẫu (IsSample = 1) không tính vào facilitiesActive.
+   */
+  async overview() {
+    // Providers/Users counts
+    const [provRows] = await db.query(`
+      SELECT
+        SUM(CASE WHEN u.Status = 'pending'  THEN 1 ELSE 0 END) AS pPending,
+        SUM(CASE WHEN u.Status = 'active'   THEN 1 ELSE 0 END) AS pActive,
+        SUM(CASE WHEN u.Status = 'disabled' THEN 1 ELSE 0 END) AS pDisabled,
+        SUM(CASE WHEN u.Status = 'rejected' THEN 1 ELSE 0 END) AS pRejected
+      FROM dbo.Users u
+      WHERE u.Role = 'provider'
+    `);
+
+    const [facilityRow] = await db.query(`
+      SELECT COUNT(*) AS total FROM dbo.Providers WHERE IsActive = 1 AND IsSample = 0
+    `);
+
+    const [vetRow] = await db.query(`
+      SELECT COUNT(*) AS total FROM dbo.Users WHERE Role = 'vet' AND Status = 'active'
+    `);
+
+    const [custRow] = await db.query(`
+      SELECT COUNT(*) AS total FROM dbo.Users WHERE Role = 'customer' AND Status = 'active'
+    `);
+
+    const [bkRows] = await db.query(`
+      SELECT
+        SUM(CASE WHEN Status = 'pending'   THEN 1 ELSE 0 END) AS bPending,
+        SUM(CASE WHEN Status = 'confirmed' THEN 1 ELSE 0 END) AS bConfirmed,
+        SUM(CASE WHEN Status = 'completed' THEN 1 ELSE 0 END) AS bCompleted,
+        SUM(CASE WHEN Status = 'cancelled' THEN 1 ELSE 0 END) AS bCancelled,
+        SUM(CASE WHEN Status = 'no_show'   THEN 1 ELSE 0 END) AS bNoShow,
+        COUNT(*) AS bTotal
+      FROM dbo.Bookings
+    `);
+
+    const [kcRows] = await db.query(`
+      SELECT
+        COUNT(DISTINCT DocSlug) AS docs,
+        SUM(CASE WHEN ReviewStatus = 'pending-veterinary-review' THEN 1 ELSE 0 END) AS chunks,
+        COUNT(*) AS totalChunks,
+        SUM(CASE WHEN ReviewStatus = 'approved' THEN 1 ELSE 0 END) AS approvedChunks
+      FROM dbo.Knowledge_Chunks
+    `);
+
+    // Đếm docs theo trạng thái (pending/approved/rejected/mixed)
+    const docStatusRows = await db.query(`
+      SELECT
+        CASE WHEN COUNT(DISTINCT ReviewStatus) > 1 THEN 'mixed' ELSE MIN(ReviewStatus) END AS DocStatus,
+        COUNT(*) AS DocCount
+      FROM (
+        SELECT DocSlug, ReviewStatus
+        FROM dbo.Knowledge_Chunks
+      ) sub
+      GROUP BY DocSlug
+    `);
+
+    const docCounts = { pending: 0, approved: 0, rejected: 0, mixed: 0 };
+    for (const r of docStatusRows) {
+      if (r.DocStatus === 'pending-veterinary-review') docCounts.pending += Number(r.DocCount);
+      else if (r.DocStatus === 'approved') docCounts.approved += Number(r.DocCount);
+      else if (r.DocStatus === 'rejected') docCounts.rejected += Number(r.DocCount);
+      else if (r.DocStatus === 'mixed') docCounts.mixed += Number(r.DocCount);
+    }
+
+    const pr = provRows || {};
+    const br = bkRows || {};
+    const kr = kcRows || {};
+
+    return {
+      providers: {
+        pending:  Number(pr.pPending)  || 0,
+        active:   Number(pr.pActive)   || 0,
+        disabled: Number(pr.pDisabled) || 0,
+        rejected: Number(pr.pRejected) || 0
+      },
+      facilitiesActive: Number(facilityRow ? facilityRow.total : 0),
+      vetsActive:       Number(vetRow ? vetRow.total : 0),
+      customersActive:  Number(custRow ? custRow.total : 0),
+      bookings: {
+        pending:   Number(br.bPending)   || 0,
+        confirmed: Number(br.bConfirmed) || 0,
+        completed: Number(br.bCompleted) || 0,
+        cancelled: Number(br.bCancelled) || 0,
+        no_show:   Number(br.bNoShow)    || 0,
+        total:     Number(br.bTotal)     || 0
+      },
+      knowledge: {
+        docs:          Number(kr.docs)           || 0,
+        pendingDocs:   docCounts.pending,
+        approvedDocs:  docCounts.approved,
+        rejectedDocs:  docCounts.rejected,
+        mixedDocs:     docCounts.mixed,
+        chunks:        Number(kr.totalChunks)    || 0,
+        approvedChunks: Number(kr.approvedChunks) || 0
+      }
+    };
   }
 });

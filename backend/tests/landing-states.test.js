@@ -381,6 +381,8 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     const adminHero = envAdmin.dom.getElementById('heroActions').innerHTML;
     assert.match(adminHero, /pages\/admin-partners\.html/);
     assert.match(adminHero, /Duyệt đối tác/);
+    assert.match(adminHero, /pages\/admin-dashboard\.html/, 'admin hero must include admin-dashboard.html link');
+    assert.match(adminHero, /Tổng quan quản trị/, 'admin hero must include Tổng quan quản trị');
     const adminPcard = envAdmin.dom.getElementById('pcardContent').innerHTML;
     assert.match(adminPcard, /pages\/admin-partners\.html/);
 
@@ -608,9 +610,10 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       return mainNav;
     }
 
-    await subTest.test('admin -> có Duyệt đối tác, Quản lý tài khoản, không có Đặt lịch hẹn hay Trợ lý AI', () => {
+    await subTest.test('admin -> có Duyệt đối tác, Quản lý tài khoản, Tổng quan quản trị, không có Đặt lịch hẹn hay Trợ lý AI', () => {
       const nav = runHeaderInVm({ fullName: 'Admin User', role: 'admin' }, '/pages/booking.html');
       const text = nav.textContent;
+      assert.ok(text.includes('Tổng quan quản trị'), 'admin nav must include Tổng quan quản trị');
       assert.ok(text.includes('Duyệt đối tác'), 'admin nav must include Duyệt đối tác');
       assert.ok(text.includes('Quản lý tài khoản'), 'admin nav must include Quản lý tài khoản');
       assert.ok(text.includes('Trang chủ'), 'admin nav must include Trang chủ');
@@ -657,6 +660,9 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     await subTest.test('đánh dấu active đúng theo pathname hiện tại', () => {
       const navAdmin = runHeaderInVm({ fullName: 'Admin User', role: 'admin' }, '/pages/admin-partners.html');
       assert.ok(navAdmin.innerHTML.includes('class="nav-link active" aria-current="page">Duyệt đối tác</a>'), 'admin-partners.html is marked active');
+
+      const navAdminDash = runHeaderInVm({ fullName: 'Admin User', role: 'admin' }, '/pages/admin-dashboard.html');
+      assert.ok(navAdminDash.innerHTML.includes('class="nav-link active" aria-current="page">Tổng quan quản trị</a>'), 'admin-dashboard.html is marked active');
     });
   });
 
