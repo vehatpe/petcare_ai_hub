@@ -1,8 +1,8 @@
----
+﻿---
 title: Thú cưng nôn, bỏ ăn, tiêu chảy
 reviewStatus: pending-veterinary-review
 ---
-> **Lưu ý:** Tài liệu này chuyển từ nội dung mẫu của bản thử nghiệm và **chưa được bác sĩ thú y có chuyên môn thẩm định**. Bắt buộc phải có bác sĩ thú y rà soát, chỉnh sửa và duyệt trước khi dùng cho người dùng thật (đổi `reviewStatus` sang `approved` sau khi duyệt).
+> **Lưu ý:** Tài liệu này chuyển từ nội dung mẫu của bản thử nghiệm và **chưa được bác sĩ thú y có chuyên môn thẩm định**. Bắt buộc phải có bác sĩ thú y rà soát, chỉnh sửa và duyệt trước khi dùng cho người dùng thật (duyệt trong Admin Dashboard (mục Tri thức RAG)).
 
 # Thú cưng nôn, bỏ ăn, tiêu chảy
 
