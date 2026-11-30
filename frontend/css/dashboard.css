@@ -412,6 +412,23 @@
   font-size: 0.875rem;
 }
 
+.panel-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 16px 20px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-muted);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.panel-empty p {
+  margin: 0;
+}
+
 .empty-steps {
   margin: 12px auto 20px;
   padding-left: 20px;
@@ -503,6 +520,12 @@
    Admin Dashboard S29 — Tabs, stat cards, knowledge review layout
    Only uses CSS variables already defined in style.css.
    ========================================================================== */
+
+/* ---------- Page body spacing (thay cho style="" inline) ---------- */
+
+.dash-page-body {
+  padding-bottom: 72px;
+}
 
 /* ---------- Tab bar ---------- */
 
@@ -618,9 +641,9 @@
 }
 
 .admin-ai-alert-paused {
-  background: #fff3cd;
-  border: 1px solid #ffc107;
-  color: #7a5700;
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .admin-ai-alert-dev {

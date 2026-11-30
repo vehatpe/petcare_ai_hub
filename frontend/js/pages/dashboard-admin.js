@@ -116,7 +116,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </dl>`;
 
     const pendingLink = p.pending > 0
-      ? `<a href="admin-partners.html" class="btn btn-warning btn-sm admin-shortcut-link">Duyệt ngay (${esc(String(p.pending))})</a>`
+      ? `<a href="admin-partners.html" class="btn btn-primary btn-sm admin-shortcut-link">Duyệt ngay (${esc(String(p.pending))})</a>`
       : '';
 
     overviewContainer.innerHTML = `
@@ -175,14 +175,15 @@ document.addEventListener('DOMContentLoaded', () => {
         </section>
 
       </div>`;
-
-    // Delegate goto-knowledge button
-    overviewContainer.addEventListener('click', (e) => {
-      if (e.target.closest('[data-action="goto-knowledge"]')) {
-        activateTab('knowledge', true);
-      }
-    });
   }
+
+  // Ủy quyền MỘT lần lúc khởi động: renderOverview chỉ thay innerHTML, container giữ nguyên
+  // nên listener không bị nhân lên sau mỗi lần vẽ lại.
+  overviewContainer.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="goto-knowledge"]')) {
+      activateTab('knowledge', true);
+    }
+  });
 
   let overviewLoaded = false;
   function loadOverview() {
@@ -212,8 +213,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const K_LIMIT = 20;
   let kStatus = '';
   let knowledgeListLoaded = false;
+  // Danh sách đang hiển thị (để vẽ lại dòng sau khi duyệt bằng đúng một hàm dựng)
+  let kDocs = [];
+  let kMeta = null;
   // Token to discard stale detail loads when switching docs quickly
   let detailToken = 0;
+  // Tài liệu đang mở trong khung chi tiết
+  let currentDoc = null;
 
   const REVIEW_STATUS_LABEL = {
     'pending-veterinary-review': 'Chờ bác sĩ thú y duyệt',
@@ -229,12 +235,33 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   function reviewStatusBadgeHtml(status) {
-    const label = REVIEW_STATUS_LABEL[status] || esc(status);
+    const label = REVIEW_STATUS_LABEL[status] ? esc(REVIEW_STATUS_LABEL[status]) : esc(status);
     const cls = REVIEW_STATUS_BADGE[status] || 'badge-cream';
     return `<span class="badge ${cls}">${label}</span>`;
   }
 
+  /**
+   * MỘT hàm dựng phần trạng thái (nhãn + người duyệt + thời điểm),
+   * dùng chung cho dòng danh sách và khung chi tiết để hai nơi không lệch nhau.
+   */
+  function reviewStatusHtml(status, reviewerName, reviewedAt) {
+    let by = '';
+    if (reviewerName) {
+      by = ` · bởi ${esc(reviewerName)}`;
+      if (reviewedAt) by += ` lúc ${esc(Fmt.dateTime(reviewedAt))}`;
+    } else if (reviewedAt) {
+      by = ` · lúc ${esc(Fmt.dateTime(reviewedAt))}`;
+    }
+    return reviewStatusBadgeHtml(status) + (by ? `<span class="admin-detail-reviewer">${by}</span>` : '');
+  }
+
+  function docReviewerName(doc) {
+    return doc && doc.reviewedBy && doc.reviewedBy.name ? doc.reviewedBy.name : '';
+  }
+
   function renderKnowledgeList(docs, meta) {
+    kDocs = docs || [];
+    kMeta = meta || null;
     if (!docs || docs.length === 0) {
       const isFiltered = !!kStatus;
       knowledgeListContainer.innerHTML = `
@@ -247,14 +274,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const rows = docs.map((doc) => {
-      const badgeHtml = reviewStatusBadgeHtml(doc.reviewStatus);
-      let reviewerPart = '';
-      if (doc.reviewedBy && doc.reviewedBy.name) {
-        reviewerPart = ` · bởi ${esc(doc.reviewedBy.name)}`;
-        if (doc.reviewedAt) reviewerPart += ` lúc ${esc(Fmt.dateTime(doc.reviewedAt))}`;
-      } else if (doc.reviewedAt) {
-        reviewerPart = ` · lúc ${esc(Fmt.dateTime(doc.reviewedAt))}`;
-      }
       return `
         <div class="admin-knowledge-row" data-slug="${esc(doc.slug)}" role="button" tabindex="0" aria-label="Xem tài liệu ${esc(doc.title)}">
           <div class="admin-knowledge-row-title">${esc(doc.title)}</div>
@@ -263,7 +282,7 @@ document.addEventListener('DOMContentLoaded', () => {
             · ${esc(String(doc.chunkCount))} chunk · ${esc(String(doc.charCount))} ký tự
           </div>
           <div class="admin-knowledge-row-status">
-            ${badgeHtml}${reviewerPart}
+            ${reviewStatusHtml(doc.reviewStatus, docReviewerName(doc), doc.reviewedAt)}
           </div>
         </div>`;
     }).join('');
@@ -279,6 +298,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     Panel.load(knowledgeListContainer, () => AdminDashboardService.listKnowledge({ page: kPage, limit: K_LIMIT, status: kStatus || undefined }),
       ({ data, meta }) => {
+        // Trang hiện tại không còn dòng nào (vừa duyệt xong dòng cuối của trang) → lùi về trang cuối
+        if (data.docs.length === 0 && meta && meta.total > 0 && kPage > meta.totalPages) {
+          kPage = meta.totalPages;
+          loadKnowledgeList();
+          return;
+        }
         renderKnowledgeList(data.docs, meta);
         Pager.bind(knowledgePagerContainer, (page) => {
           kPage = page;
@@ -293,21 +318,25 @@ document.addEventListener('DOMContentLoaded', () => {
   function closeDetail() {
     knowledgeDetailContainer.hidden = true;
     knowledgeDetailContainer.innerHTML = '';
+    currentDoc = null;
     detailToken += 1;
   }
 
-  function renderDetail(doc, reviewingSlug) {
-    const badgeHtml = reviewStatusBadgeHtml(doc.reviewStatus);
-    let reviewedInfo = '';
-    if (doc.reviewedBy && doc.reviewedBy.name) {
-      reviewedInfo = `<span class="admin-detail-reviewer">Duyệt bởi: ${esc(doc.reviewedBy.name)}`;
-      if (doc.reviewedAt) reviewedInfo += ` lúc ${esc(Fmt.dateTime(doc.reviewedAt))}`;
-      reviewedInfo += '</span>';
-    } else if (doc.reviewedAt) {
-      reviewedInfo = `<span class="admin-detail-reviewer">Lúc ${esc(Fmt.dateTime(doc.reviewedAt))}</span>`;
+  /** Nút hành động theo trạng thái HIỆN TẠI của tài liệu. */
+  function detailActionsHtml(status) {
+    if (status === 'approved') {
+      return '<button type="button" class="btn btn-danger btn-sm" data-action="reject-doc" aria-label="Thu hồi duyệt tài liệu">Thu hồi duyệt</button>';
     }
+    if (status === 'rejected') {
+      return '<button type="button" class="btn btn-primary btn-sm" data-action="approve-doc" aria-label="Duyệt lại tài liệu">Duyệt lại</button>';
+    }
+    // pending / mixed
+    return '<button type="button" class="btn btn-primary btn-sm" data-action="approve-doc" aria-label="Duyệt tài liệu">Duyệt</button>'
+      + '<button type="button" class="btn btn-danger btn-sm" data-action="reject-doc" aria-label="Từ chối tài liệu">Từ chối</button>';
+  }
 
-    const isReviewable = doc.reviewStatus !== 'approved' && doc.reviewStatus !== 'rejected';
+  function renderDetail(doc) {
+    currentDoc = doc;
 
     const chunksHtml = (doc.chunks || []).map((chunk, i) => `
       <div class="admin-chunk-item">
@@ -322,58 +351,50 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
       <div class="admin-detail-meta">
         <code>${esc(doc.slug)}</code>
-        ${badgeHtml}
-        ${reviewedInfo}
+        <span class="admin-detail-status">${reviewStatusHtml(doc.reviewStatus, docReviewerName(doc), doc.reviewedAt)}</span>
       </div>
       <div class="admin-chunk-list" aria-label="Nội dung tài liệu">
         ${chunksHtml || '<p class="admin-empty-note">Tài liệu chưa có chunk nào.</p>'}
       </div>
       <div class="admin-detail-actions">
-        <button type="button" class="btn btn-success btn-sm" data-action="approve-doc"${isReviewable ? '' : ' disabled'} aria-label="Duyệt tài liệu">Duyệt</button>
-        <button type="button" class="btn btn-danger btn-sm" data-action="reject-doc"${isReviewable ? '' : ' disabled'} aria-label="Từ chối tài liệu">Từ chối</button>
+        ${detailActionsHtml(doc.reviewStatus)}
       </div>`;
 
     knowledgeDetailContainer.dataset.slug = doc.slug;
     knowledgeDetailContainer.dataset.revision = doc.revision;
+    knowledgeDetailContainer.dataset.status = doc.reviewStatus;
     knowledgeDetailContainer.hidden = false;
   }
 
-  function updateDetailStatus(slug, reviewStatus, reviewedByName, reviewedAt) {
-    if (knowledgeDetailContainer.dataset.slug !== slug) return;
-    // Update badge
-    const metaEl = knowledgeDetailContainer.querySelector('.admin-detail-meta');
-    if (metaEl) {
-      // Replace old badge
-      const oldBadge = metaEl.querySelector('.badge');
-      if (oldBadge) oldBadge.outerHTML = reviewStatusBadgeHtml(reviewStatus);
-      // Update reviewer info
-      let reviewerEl = metaEl.querySelector('.admin-detail-reviewer');
-      if (!reviewerEl) {
-        reviewerEl = document.createElement('span');
-        reviewerEl.className = 'admin-detail-reviewer';
-        metaEl.appendChild(reviewerEl);
-      }
-      let txt = '';
-      if (reviewedByName) {
-        txt = 'Duyệt bởi: ' + reviewedByName;
-        if (reviewedAt) txt += ' lúc ' + Fmt.dateTime(reviewedAt);
-      } else if (reviewedAt) {
-        txt = 'Lúc ' + Fmt.dateTime(reviewedAt);
-      }
-      reviewerEl.textContent = txt;
-    }
-    // Disable action buttons
-    knowledgeDetailContainer.querySelectorAll('[data-action="approve-doc"], [data-action="reject-doc"]').forEach((btn) => {
-      btn.disabled = true;
-    });
+  /**
+   * Sau khi chuyển trạng thái thành công: dựng lại khung chi tiết theo trạng thái MỚI
+   * (nút đổi từ Duyệt/Từ chối ↔ Thu hồi duyệt/Duyệt lại, không khóa vĩnh viễn).
+   * revision không đổi vì chỉ phụ thuộc tiêu đề + nội dung chunk.
+   */
+  function applyReviewToDetail(slug, reviewStatus, reviewerName, reviewedAt) {
+    if (!currentDoc || currentDoc.slug !== slug || knowledgeDetailContainer.dataset.slug !== slug) return;
+    renderDetail(Object.assign({}, currentDoc, {
+      reviewStatus,
+      reviewedBy: reviewerName ? { name: reviewerName } : null,
+      reviewedAt: reviewedAt || null
+    }));
+    const firstBtn = knowledgeDetailContainer.querySelector('.admin-detail-actions .btn');
+    if (firstBtn) firstBtn.focus();
   }
 
-  /** Update a row in the list to show new status */
-  function updateListRow(slug, reviewStatus) {
-    const row = knowledgeListContainer.querySelector(`[data-slug="${CSS.escape(slug)}"]`);
-    if (!row) return;
-    const statusEl = row.querySelector('.admin-knowledge-row-status');
-    if (statusEl) statusEl.innerHTML = reviewStatusBadgeHtml(reviewStatus);
+  /**
+   * Cập nhật dòng trong danh sách bằng cùng hàm dựng trạng thái.
+   * Trả true nếu dòng còn khớp bộ lọc đang bật (hoặc không có bộ lọc).
+   */
+  function applyReviewToList(slug, reviewStatus, reviewerName, reviewedAt) {
+    const doc = kDocs.find((d) => d.slug === slug);
+    if (doc) {
+      doc.reviewStatus = reviewStatus;
+      doc.reviewedBy = reviewerName ? { name: reviewerName } : null;
+      doc.reviewedAt = reviewedAt || null;
+      renderKnowledgeList(kDocs, kMeta);
+    }
+    return !kStatus || kStatus === reviewStatus;
   }
 
   async function openDetail(slug) {
@@ -399,22 +420,44 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (detailToken !== myToken) return; // stale, another doc was opened
-    renderDetail(doc, slug);
+    renderDetail(doc);
   }
 
   /* ---------- Review action ---------- */
+  function reviewDialogCopy(isApprove, fromStatus) {
+    if (isApprove) {
+      return {
+        title: fromStatus === 'rejected' ? 'Duyệt lại tài liệu' : 'Duyệt tài liệu',
+        text: 'Chỉ duyệt khi bác sĩ thú y đã đọc và chịu trách nhiệm về nội dung tài liệu này. Xác nhận duyệt?',
+        confirmLabel: fromStatus === 'rejected' ? 'Duyệt lại' : 'Duyệt'
+      };
+    }
+    if (fromStatus === 'approved') {
+      return {
+        title: 'Thu hồi duyệt tài liệu',
+        text: 'AI sẽ ngừng dùng tài liệu này ngay sau khi thu hồi. Xác nhận thu hồi duyệt?',
+        confirmLabel: 'Thu hồi duyệt'
+      };
+    }
+    return {
+      title: 'Từ chối tài liệu',
+      text: 'Tài liệu sẽ không còn được AI sử dụng nếu bị từ chối. Xác nhận từ chối?',
+      confirmLabel: 'Từ chối'
+    };
+  }
+
   async function handleReview(action) {
     const slug = knowledgeDetailContainer.dataset.slug;
     const revision = knowledgeDetailContainer.dataset.revision;
+    const fromStatus = knowledgeDetailContainer.dataset.status;
     if (!slug || !revision) return;
 
     const isApprove = action === 'approve';
+    const copy = reviewDialogCopy(isApprove, fromStatus);
     const confirmed = await Dialog.confirm({
-      title: isApprove ? 'Duyệt tài liệu' : 'Từ chối tài liệu',
-      text: isApprove
-        ? 'Chỉ duyệt khi bác sĩ thú y đã đọc và chịu trách nhiệm về nội dung tài liệu này. Xác nhận duyệt?'
-        : 'Tài liệu sẽ không còn được AI sử dụng nếu bị từ chối. Xác nhận từ chối?',
-      confirmLabel: isApprove ? 'Duyệt' : 'Từ chối',
+      title: copy.title,
+      text: copy.text,
+      confirmLabel: copy.confirmLabel,
       cancelLabel: 'Hủy',
       danger: !isApprove
     });
@@ -422,7 +465,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!confirmed) return;
 
     // Lock buttons to prevent double-click
-    const actionBtns = knowledgeDetailContainer.querySelectorAll('[data-action="approve-doc"], [data-action="reject-doc"]');
+    const actionBtns = knowledgeDetailContainer.querySelectorAll('.admin-detail-actions .btn');
     actionBtns.forEach((btn) => { btn.disabled = true; });
 
     let result;
@@ -439,7 +482,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       if (err.code === 'already_reviewed') {
-        Toast.info(err.message || 'Tài liệu này đã được duyệt trước đó.');
+        Toast.info(err.message || 'Tài liệu này đã ở trạng thái đó.');
         await openDetail(slug);
         loadKnowledgeList({ reset: false });
         return;
@@ -458,17 +501,19 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // Success
-    const reviewedByName = user.fullName || null;
-    const reviewedAt = result.reviewedAt || new Date().toISOString();
+    // Success: dữ liệu lấy từ phản hồi `review` + tên admin hiện tại
+    const reviewerName = user.fullName || '';
+    const reviewedAt = result.reviewedAt || null;
     const newStatus = result.reviewStatus;
 
-    Toast.success(isApprove ? 'Đã duyệt tài liệu.' : 'Đã từ chối tài liệu.');
+    Toast.success(isApprove
+      ? (fromStatus === 'rejected' ? 'Đã duyệt lại tài liệu.' : 'Đã duyệt tài liệu.')
+      : (fromStatus === 'approved' ? 'Đã thu hồi duyệt tài liệu.' : 'Đã từ chối tài liệu.'));
 
-    // Update detail panel inline
-    updateDetailStatus(slug, newStatus, reviewedByName, reviewedAt);
-    // Update list row
-    updateListRow(slug, newStatus);
+    applyReviewToDetail(slug, newStatus, reviewerName, reviewedAt);
+    const stillMatches = applyReviewToList(slug, newStatus, reviewerName, reviewedAt);
+    // Dòng không còn khớp bộ lọc trạng thái → tải lại danh sách (giữ trang)
+    if (!stillMatches) loadKnowledgeList({ reset: false });
     // Refresh overview cards
     refreshOverview();
   }
