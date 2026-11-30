@@ -56,6 +56,7 @@
             <span class="account-role">${esc(ROLE_LABEL[user.role] || '')}</span>
           </div>
           ${dash ? `<a role="menuitem" href="${url(dash)}">Bảng điều khiển</a>` : ''}
+          ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-dashboard.html')}">Tổng quan quản trị</a>` : ''}
           ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-partners.html')}">Duyệt đối tác</a>` : ''}
           ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-users.html')}">Quản lý tài khoản</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-bookings.html')}">Lịch hẹn</a>` : ''}
@@ -102,6 +103,11 @@
     });
 
     if (user.role === 'admin') {
+      items.push({
+        href: url('admin-dashboard.html'),
+        text: 'Tổng quan quản trị',
+        isActive: currentFile === 'admin-dashboard.html'
+      });
       items.push({
         href: url('admin-partners.html'),
         text: 'Duyệt đối tác',
@@ -206,6 +212,7 @@
         const dash = DASHBOARD_BY_ROLE[user.role] || (user.role === 'customer' ? 'customer-dashboard.html' : '');
         slot.innerHTML = `
           ${dash ? `<li><a href="${url(dash)}">Bảng điều khiển</a></li>` : ''}
+          ${user.role === 'admin' ? `<li><a href="${url('admin-dashboard.html')}">Tổng quan quản trị</a></li>` : ''}
           ${user.role === 'admin' ? `<li><a href="${url('admin-partners.html')}">Duyệt đối tác</a></li>` : ''}
           ${user.role === 'admin' ? `<li><a href="${url('admin-users.html')}">Quản lý tài khoản</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-bookings.html')}">Lịch hẹn</a></li>` : ''}
@@ -349,6 +356,7 @@
     slot.innerHTML = `
       <div class="drawer-who"><strong>${esc(user.fullName)}</strong><span>${esc(user.email)}</span></div>
       ${dash ? `<a href="${url(dash)}" class="btn btn-secondary">Bảng điều khiển</a>` : ''}
+      ${user.role === 'admin' ? `<a href="${url('admin-dashboard.html')}" class="btn btn-secondary">Tổng quan quản trị</a>` : ''}
       ${user.role === 'admin' ? `<a href="${url('admin-partners.html')}" class="btn btn-secondary">Duyệt đối tác</a>` : ''}
       ${user.role === 'admin' ? `<a href="${url('admin-users.html')}" class="btn btn-secondary">Quản lý tài khoản</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-bookings.html')}" class="btn btn-secondary">Lịch hẹn</a>` : ''}
