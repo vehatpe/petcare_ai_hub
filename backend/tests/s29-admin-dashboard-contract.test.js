@@ -171,6 +171,7 @@ function buildCtx(dom, sessionJson, fetchImpl) {
       setItem() {}, removeItem() {}
     },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    URL,
     URLSearchParams,
     CustomEvent: dom.window.CustomEvent,
     setTimeout,
@@ -269,7 +270,7 @@ test('S29 Admin Dashboard contract', async (t) => {
     // Tạo provider pending
     const r = await call('POST', '/auth/register', {
       body: { role: 'provider', fullName: 'Phòng Khám Test', email: 'pk-test@clinic.vn',
-        phone: '0901111222', password: 'matkhau123', orgName: 'Phòng khám TEST', orgType: 'clinic' }
+        phone: '0901111222', password: 'matkhau123', orgName: 'Phòng khám TEST', orgType: 'clinic', orgArea: 'Quận 3' }
     });
     assert.equal(r.status, 201);
 
@@ -393,13 +394,15 @@ test('S29 Admin Dashboard contract', async (t) => {
     assert.equal(r.data.chunks[0].content, xssContent, 'raw content returned from API');
 
     // Khi render trong DOM (giả lập Fmt.esc đúng): không có phần tử img
-    const { Fmt } = require('../../frontend/js/utils/format.js');
-    // format.js không export, nhưng ta có thể dùng escape thủ công
-    const escaped = xssContent.replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    // Nạp format.js thật trong vm (file gán window.Fmt, không export)
+    const fmtWin = {};
+    vm.runInNewContext(fs.readFileSync(path.join(FRONTEND_DIR, 'js', 'utils', 'format.js'), 'utf8'), { window: fmtWin });
+    const { Fmt } = fmtWin;
+    const escaped = Fmt.esc(xssContent);
     assert.ok(escaped.includes('&lt;img'), 'XSS content must be escaped: < → &lt;');
     assert.ok(!escaped.includes('<img'), 'escaped content must not contain raw <img>');
 
-    const escapedTitle = xssTitle.replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    const escapedTitle = Fmt.esc(xssTitle);
     assert.ok(escapedTitle.includes('&lt;b&gt;'), 'title must be escaped');
   });
 
