@@ -148,6 +148,21 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    // Hồ sơ cơ sở hiện hành (chỉ provider đã duyệt có u.facility). SĐT cơ sở khác SĐT tài khoản.
+    let facilityBlock = '';
+    if (u.role === 'provider' && u.facility) {
+      const f = u.facility;
+      const rows = [
+        ['Địa chỉ', f.address],
+        ['SĐT cơ sở', f.phone],
+        ['Số GP', f.licenseNo],
+        ['MST', f.taxCode],
+        ['Mô tả', f.description]
+      ];
+      facilityBlock = `<div class="admin-facility">${rows.map((r) => `<p class="pet-summary" style="margin-bottom: 2px;"><strong>${r[0]}:</strong> ${r[1] ? esc(r[1]) : '<em>Chưa cập nhật</em>'}</p>`).join('')}</div>`;
+    }
+    const phoneLabel = u.role === 'provider' && u.facility ? 'SĐT tài khoản' : 'SĐT';
+
     let actionButtons = '';
     if (!isSelf) {
       if (u.status === 'active') {
@@ -176,11 +191,12 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
           <p class="pet-summary" style="margin-bottom: 4px;">
             <strong>Email:</strong> ${esc(u.email)} ·
-            <strong>SĐT:</strong> ${esc(u.phone)} ·
+            <strong>${phoneLabel}:</strong> ${esc(u.phone)} ·
             <strong>Tạo ngày:</strong> ${esc(createdAtText)}
           </p>
           ${facilityInfo}
           ${licenseInfo}
+          ${facilityBlock}
         </div>
         <div class="pet-actions" style="align-items: center;">
           ${actionButtons}
