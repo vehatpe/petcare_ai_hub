@@ -428,11 +428,16 @@ module.exports = (db) => {
            COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'cancelled' THEN 1 ELSE 0 END), 0) AS TCancelled,
            COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'no_show' THEN 1 ELSE 0 END), 0) AS TNoShow,
            COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS TTotal,
-           COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming,
-           COALESCE(SUM(CASE WHEN Status IN ('confirmed','completed') AND BookingDate <= CAST(@today AS DATE)
-             AND NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = dbo.Bookings.BookingId) THEN 1 ELSE 0 END), 0) AS NeedsRecord
+           COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming
          FROM dbo.Bookings WHERE VetId = @vetId`,
         p
+      );
+      const [nr] = await runner.query(
+        `SELECT COUNT(*) AS NeedsRecord
+         FROM dbo.Bookings b
+         WHERE b.VetId = @vetId AND b.Status IN ('confirmed','completed') AND b.BookingDate <= CAST(@today AS DATE)
+           AND NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)`,
+        { vetId: p.vetId, today: p.today }
       );
       const [mr] = await runner.query(
         `SELECT
@@ -475,7 +480,7 @@ module.exports = (db) => {
             total: n(b?.TTotal)
           },
           upcoming7Days: n(b?.Upcoming),
-          needsRecord: n(b?.NeedsRecord)
+          needsRecord: n(nr?.NeedsRecord)
         },
         records: {
           total: n(mr?.Total),
