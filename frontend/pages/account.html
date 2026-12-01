@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="../js/components/motion-boot.js"></script>
+  <title>Tài khoản của tôi - PetCare AI Hub</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/animations.css">
+  <link rel="stylesheet" href="../css/pages.css">
+  <link rel="stylesheet" href="../css/dashboard.css">
+  <script src="../js/components/motion.js" defer></script>
+</head>
+<body data-page-auth="authenticated">
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="../index.html" class="brand-logo">
+        <div class="logo-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4c0 1.6 1 3 2.5 3.7A5 5 0 0 0 6 14v1a5 5 0 0 0 5 5h2a5 5 0 0 0 5-5v-1a5 5 0 0 0-4.5-4.3C15 9 16 7.6 16 6a4 4 0 0 0-4-4Z"></path></svg>
+        </div>
+        <span>PetCare AI Hub</span>
+      </a>
+      <nav class="main-nav" aria-label="Điều hướng chính">
+        <a href="../index.html" class="nav-link">Trang chủ</a>
+        <a href="services.html" class="nav-link">Dịch vụ Thú cưng</a>
+        <a href="providers.html" class="nav-link">Cơ sở & Phòng khám</a>
+        <a href="booking.html" class="nav-link">Đặt lịch hẹn</a>
+        <a href="ai-assistant.html" class="nav-link">Trợ lý AI</a>
+      </nav>
+      <div class="header-actions">
+        <div class="header-account" data-auth-slot="header"></div>
+        <button type="button" class="mobile-menu-toggle" id="mobileMenuToggle" aria-label="Mở menu">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-header-banner">
+      <div class="container">
+        <h1 class="page-title">Tài khoản của tôi</h1>
+        <p class="page-subtitle">Xem và cập nhật họ tên, số điện thoại và ảnh đại diện.</p>
+      </div>
+    </section>
+
+    <div class="container dash-page-body">
+      <div id="accountStatus"></div>
+
+      <div id="accountContent" hidden>
+        <div class="acct-layout">
+          <aside class="acct-card acct-avatar-card" aria-labelledby="avatarTitle">
+            <h2 id="avatarTitle">Ảnh đại diện</h2>
+            <span class="acct-avatar-big" aria-hidden="true">
+              <span id="acctInitials"></span>
+              <img id="acctAvatarImg" class="acct-avatar-photo" alt="" hidden>
+            </span>
+            <p class="acct-name" id="acctName"></p>
+            <p class="acct-role" id="acctRole"></p>
+            <div class="acct-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="avatarPick">Chọn ảnh</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="avatarRemove" hidden>Xóa ảnh</button>
+            </div>
+            <input type="file" class="visually-hidden" id="avatarInput" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Chọn ảnh đại diện">
+            <p class="form-hint">PNG, JPEG hoặc WEBP, tối đa 5 MB.</p>
+          </aside>
+
+          <div class="acct-main">
+            <section class="acct-card" aria-labelledby="profileTitle">
+              <h2 id="profileTitle">Thông tin cá nhân</h2>
+              <div class="form-alert form-alert-error" id="formAlert" role="alert" tabindex="-1" hidden></div>
+              <form id="profileForm" novalidate>
+                <div class="form-group">
+                  <label class="form-label" for="fullName">Họ và tên</label>
+                  <input class="form-control" id="fullName" name="fullName" type="text" autocomplete="name" maxlength="100" aria-describedby="fullName-error" required>
+                  <p class="field-error" id="fullName-error" hidden></p>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="phone">Số điện thoại</label>
+                  <input class="form-control" id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" aria-describedby="phone-error" required>
+                  <p class="field-error" id="phone-error" hidden></p>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="email">Email</label>
+                  <input class="form-control" id="email" name="email" type="email" readonly aria-describedby="email-hint">
+                  <p class="form-hint" id="email-hint">Email dùng để đăng nhập, chưa thể thay đổi.</p>
+                </div>
+                <div class="acct-form-actions">
+                  <button type="submit" class="btn btn-primary" id="saveBtn" disabled>Lưu thay đổi</button>
+                  <button type="button" class="btn btn-outline" id="revertBtn" disabled>Hoàn tác</button>
+                </div>
+                <dl class="acct-facts">
+                  <div><dt>Vai trò</dt><dd id="factRole"></dd></div>
+                  <div><dt>Tham gia từ</dt><dd id="factJoined"></dd></div>
+                </dl>
+              </form>
+            </section>
+
+            <section class="acct-card" id="orgCard" aria-labelledby="orgTitle" hidden>
+              <h2 id="orgTitle">Cơ sở dịch vụ</h2>
+              <dl class="acct-facts">
+                <div><dt>Tên cơ sở</dt><dd id="orgName"></dd></div>
+                <div><dt>Loại hình</dt><dd id="orgType"></dd></div>
+                <div><dt>Khu vực</dt><dd id="orgArea"></dd></div>
+              </dl>
+              <p class="form-hint">Tên và loại hình do quản trị viên quản lý.</p>
+              <div class="acct-links">
+                <a class="btn btn-outline btn-sm" href="provider-profile.html">Chỉnh sửa hồ sơ cơ sở</a>
+              </div>
+            </section>
+
+            <section class="acct-card" aria-labelledby="securityTitle">
+              <h2 id="securityTitle">Bảo mật</h2>
+              <div class="acct-links">
+                <a class="btn btn-outline btn-sm" href="change-password.html">Đổi mật khẩu</a>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <div class="footer-brand">
+            <div class="logo-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4c0 1.6 1 3 2.5 3.7A5 5 0 0 0 6 14v1a5 5 0 0 0 5 5h2a5 5 0 0 0 5-5v-1a5 5 0 0 0-4.5-4.3C15 9 16 7.6 16 6a4 4 0 0 0-4-4Z"></path></svg>
+            </div>
+            <span class="footer-title">PetCare AI Hub</span>
+          </div>
+          <p class="footer-tagline">Hệ sinh thái chăm sóc thú cưng toàn diện với sự hỗ trợ của trí tuệ nhân tạo.</p>
+        </div>
+        <div class="footer-col">
+          <h5>Liên kết nhanh</h5>
+          <ul class="footer-links">
+            <li><a href="../index.html">Trang chủ</a></li>
+            <li><a href="services.html">Dịch vụ thú cưng</a></li>
+            <li><a href="providers.html">Cơ sở đối tác</a></li>
+            <li><a href="booking.html">Đặt lịch khám</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h5>Trợ lý AI</h5>
+          <ul class="footer-links">
+            <li><a href="ai-assistant.html">Tư vấn triệu chứng</a></li>
+            <li><a href="ai-assistant.html">Khẩu phần dinh dưỡng</a></li>
+            <li><a href="ai-assistant.html">Lịch tiêm phòng</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h5>Tài khoản</h5>
+          <ul class="footer-links" data-auth-slot="footer-account">
+            <li><a href="login.html">Đăng nhập</a></li>
+            <li><a href="register.html">Đăng ký chủ nuôi</a></li>
+            <li><a href="register.html?role=provider">Đăng ký cơ sở dịch vụ</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h5>Khuyến nghị Y tế</h5>
+          <div class="medical-disclaimer-card">
+            <strong>Cảnh báo an toàn:</strong> AI chỉ đóng vai trò tư vấn & sàng lọc ban đầu, không thay thế chẩn đoán lâm sàng của Bác sĩ thú y chuyên môn.
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <div>&copy; 2026 PetCare AI Hub. All rights reserved.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../js/utils/format.js"></script>
+  <script src="../js/components/toast.js"></script>
+  <script src="../js/components/dialog.js"></script>
+  <script src="../js/components/panel.js"></script>
+  <script src="../js/config/api.config.js"></script>
+  <script src="../js/services/auth.service.js"></script>
+  <script src="../js/components/auth-gate.js"></script>
+  <script src="../js/components/header.js"></script>
+  <script src="../js/pages/account.js"></script>
+</body>
+</html>
