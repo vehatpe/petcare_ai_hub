@@ -2,7 +2,20 @@
 const { T, lc, iso, isUniqueViolation } = require('./db');
 const { DuplicateError } = require('../utils/errors');
 
-const COLS = `UserId, Role, Status, FullName, Email, Phone, PasswordHash, OrgName, OrgType, CreatedAt, ProviderId, OrgArea, ApprovedBy, ApprovedAt, MustChangePassword, RejectReason, TokenVersion, OrgLicenseNo, OrgTaxCode, AvatarUrl, AvatarPublicId`;
+/**
+ * Cột đọc người dùng (có tiền tố u.). Sau khi provider được duyệt, dbo.Providers là nguồn sự thật của
+ * tên/loại hình/khu vực cơ sở; Users.Org* chỉ là ảnh chụp lúc đăng ký. Chỉ ÁP DỤNG cho vai trò provider
+ * (vet cũng có ProviderId nhưng tên cơ sở không phải thuộc tính của tài khoản vet).
+ * Alias OrgName/OrgType/OrgArea giữ đúng tên cột mà `map` đọc — không có cột Org* nào khác trong SELECT.
+ */
+const COLS = `u.UserId, u.Role, u.Status, u.FullName, u.Email, u.Phone, u.PasswordHash,
+  CASE WHEN u.Role = 'provider' THEN COALESCE(p.Name, u.OrgName) ELSE u.OrgName END AS OrgName,
+  CASE WHEN u.Role = 'provider' THEN COALESCE(p.Type, u.OrgType) ELSE u.OrgType END AS OrgType,
+  u.CreatedAt, u.ProviderId,
+  CASE WHEN u.Role = 'provider' THEN COALESCE(p.Area, u.OrgArea) ELSE u.OrgArea END AS OrgArea,
+  u.ApprovedBy, u.ApprovedAt, u.MustChangePassword, u.RejectReason, u.TokenVersion, u.OrgLicenseNo, u.OrgTaxCode,
+  u.AvatarUrl, u.AvatarPublicId`;
+const FROM_USERS = 'FROM dbo.Users u LEFT JOIN dbo.Providers p ON p.ProviderId = u.ProviderId';
 const map = (r) => r && ({
   id: lc(r.UserId), role: r.Role, status: r.Status, fullName: r.FullName, email: r.Email, phone: r.Phone,
   passwordHash: r.PasswordHash, orgName: r.OrgName, orgType: r.OrgType, createdAt: iso(r.CreatedAt),
@@ -37,13 +50,13 @@ module.exports = (db) => ({
     return u;
   },
   async findByEmail(email) {
-    return map((await db.query(`SELECT ${COLS} FROM dbo.Users WHERE Email = @email`, { email: [T.str(254), email] }))[0]);
+    return map((await db.query(`SELECT ${COLS} ${FROM_USERS} WHERE u.Email = @email`, { email: [T.str(254), email] }))[0]);
   },
   async findByPhone(phone) {
-    return map((await db.query(`SELECT ${COLS} FROM dbo.Users WHERE Phone = @phone`, { phone: [T.vstr(15), phone] }))[0]);
+    return map((await db.query(`SELECT ${COLS} ${FROM_USERS} WHERE u.Phone = @phone`, { phone: [T.vstr(15), phone] }))[0]);
   },
   async findById(id) {
-    return map((await db.query(`SELECT ${COLS} FROM dbo.Users WHERE UserId = @id`, { id: [T.guid, id] }))[0]);
+    return map((await db.query(`SELECT ${COLS} ${FROM_USERS} WHERE u.UserId = @id`, { id: [T.guid, id] }))[0]);
   },
   async updatePassword(userId, passwordHash, mustChangePassword = false) {
     await db.query(

@@ -4,6 +4,7 @@ const { wrap, ok } = require('../utils/http');
 module.exports = ({ adminService }) => ({
   listUsers: wrap(async (req, res) => {
     const { users, meta } = await adminService.listUsers(req.query);
+    res.setHeader('Cache-Control', 'no-store');
     ok(res, { users }, 'Lấy danh sách người dùng thành công.', 200, meta);
   }),
 

@@ -116,6 +116,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/knowledge/:slug/reject', admin, slugParam, kr.reject);
 
   r.get('/provider/profile', provider, c.provider.getProfile);
+  r.get('/provider/overview', provider, c.provider.getOverview);
   r.put('/provider/profile', provider, c.provider.updateProfile);
   r.put('/provider/profile/license-document', provider, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy phép' }), c.provider.setLicenseDocument);
   r.delete('/provider/profile/license-document', provider, c.provider.clearLicenseDocument);
