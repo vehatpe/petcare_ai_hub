@@ -8,6 +8,12 @@ module.exports = ({ providerService }) => ({
     ok(res, data);
   }),
 
+  getOverview: wrap(async (req, res) => {
+    const data = await providerService.getOverview(req.user);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data);
+  }),
+
   updateProfile: wrap(async (req, res) => {
     const data = await providerService.updateProfile(req.user, req.body);
     res.setHeader('Cache-Control', 'no-store');

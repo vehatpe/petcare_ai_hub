@@ -50,6 +50,14 @@ function createFakeModels() {
     };
   };
 
+  /** Giống user.model thật: provider đã duyệt → tên/loại hình/khu vực cơ sở lấy từ Providers (COALESCE với Users.Org*). */
+  const withFacility = (out) => {
+    if (!out || out.role !== 'provider' || !out.providerId) return out;
+    const prov = s.providers.find((p) => p.id === out.providerId);
+    if (!prov) return out;
+    return { ...out, orgName: prov.name || out.orgName, orgType: prov.type || out.orgType, orgArea: prov.area || out.orgArea };
+  };
+
   const userOut = (u) => {
     if (!u) return null;
     return {
@@ -97,9 +105,9 @@ function createFakeModels() {
         s.users.push(clone(userObj));
         return userOut(userObj);
       },
-      async findByEmail(e) { return userOut(s.users.find((u) => u.email === e)); },
-      async findByPhone(p) { return userOut(s.users.find((u) => u.phone === p)); },
-      async findById(id) { return userOut(s.users.find((u) => u.id === id)); },
+      async findByEmail(e) { return withFacility(userOut(s.users.find((u) => u.email === e))); },
+      async findByPhone(p) { return withFacility(userOut(s.users.find((u) => u.phone === p))); },
+      async findById(id) { return withFacility(userOut(s.users.find((u) => u.id === id))); },
       async updatePassword(userId, passwordHash, mustChangePassword = false) {
         const u = s.users.find((x) => x.id === userId);
         if (u) {
@@ -191,8 +199,15 @@ function createFakeModels() {
               let taxCode = null;
               let hasLicenseDocument = false;
               let licenseDocumentUpdatedAt = null;
+              let prov = null;
               if (u.providerId) {
-                const prov = s.providers.find((p) => p.id === u.providerId);
+                prov = s.providers.find((p) => p.id === u.providerId) || null;
+                if (prov) {
+                  // Providers là nguồn sự thật của tên/khu vực/loại hình cơ sở đã duyệt
+                  out.orgName = prov.name || out.orgName;
+                  out.orgArea = prov.area || out.orgArea;
+                  out.orgType = prov.type || out.orgType;
+                }
                 licenseNo = prov && prov.licenseNo ? prov.licenseNo : null;
                 taxCode = prov && prov.taxCode ? prov.taxCode : null;
                 hasLicenseDocument = Boolean(prov && prov.licenseDocKey);
@@ -206,6 +221,17 @@ function createFakeModels() {
               out.hasLegalInfo = Boolean(licenseNo || taxCode);
               out.hasLicenseDocument = hasLicenseDocument;
               out.licenseDocumentUpdatedAt = licenseDocumentUpdatedAt;
+              if (prov) {
+                out.facility = {
+                  address: prov.address || null,
+                  phone: prov.phone || null,
+                  description: prov.description || null,
+                  licenseNo,
+                  taxCode,
+                  isActive: prov.active !== false && prov.isActive !== false,
+                  updatedAt: prov.updatedAt || null
+                };
+              }
             }
             return out;
           }),
@@ -460,6 +486,33 @@ function createFakeModels() {
           }
         }
       },
+      async getOverview(providerId, { today, weekEnd }) {
+        const bs = s.bookings.filter((b) => b.providerId === providerId);
+        const onToday = bs.filter((b) => b.date === today);
+        const cnt = (st) => onToday.filter((b) => b.status === st).length;
+        const vets = s.users.filter((u) => u.role === 'vet' && u.providerId === providerId);
+        const svs = s.services.filter((x) => x.providerId === providerId);
+        return {
+          bookings: {
+            today: { pending: cnt('pending'), confirmed: cnt('confirmed'), completed: cnt('completed'),
+                     cancelled: cnt('cancelled'), no_show: cnt('no_show'), total: onToday.length },
+            pendingFromToday: bs.filter((b) => b.status === 'pending' && b.date >= today).length,
+            pendingBeforeToday: bs.filter((b) => b.status === 'pending' && b.date < today).length,
+            upcoming7Days: bs.filter((b) => ['pending', 'confirmed'].includes(b.status) && b.date >= today && b.date <= weekEnd).length
+          },
+          vets: { active: vets.filter((u) => u.status === 'active').length, disabled: vets.filter((u) => u.status === 'disabled').length },
+          services: { active: svs.filter((x) => x.active !== false).length, inactive: svs.filter((x) => x.active === false).length }
+        };
+      },
+      async listServiceCategories(providerId) {
+        const map = new Map();
+        for (const x of s.services.filter((v) => v.providerId === providerId && v.active !== false)) {
+          const cur = map.get(x.category) || { category: x.category, categoryLabel: x.categoryLabel, count: 0 };
+          cur.count += 1;
+          map.set(x.category, cur);
+        }
+        return [...map.values()].sort((a, b) => (a.category < b.category ? -1 : 1));
+      },
       async getProviderProfile(providerId) {
         const p = s.providers.find((x) => x.id === providerId);
         if (!p) return null;
@@ -475,7 +528,7 @@ function createFakeModels() {
           taxCode: p.taxCode || null,
           hasLicenseDocument: Boolean(p.licenseDocKey),
           licenseDocumentUpdatedAt: p.licenseDocUpdatedAt || null,
-          isActive: p.active !== false,
+          isActive: p.active !== false && p.isActive !== false,
           isSample: Boolean(p.isSample),
           updatedAt: p.updatedAt || null
         };

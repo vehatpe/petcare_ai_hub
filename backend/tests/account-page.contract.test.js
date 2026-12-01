@@ -149,6 +149,7 @@ function openPage(app, session, { failNetwork = false, overrides = [] } = {}) {
     const entry = { method: opts.method || 'GET', url, headers: opts.headers || {}, body: opts.body };
     fetchLog.push(entry);
     if (control.failNetwork) throw new TypeError('network down');
+    if (entry.method === 'PUT' && control.hold) await control.hold;
     const idx = control.overrides.findIndex((o) => o.method === entry.method && url.endsWith(o.suffix));
     if (idx !== -1) {
       const o = control.overrides.splice(idx, 1)[0];
@@ -380,6 +381,42 @@ test('S31 account page contract', async (t) => {
     await Promise.all([a, b]);
     await page.settle();
     assert.equal(page.puts().length, 1);
+  });
+
+  await t.test('S32 0.3: gõ tiếp trong lúc PUT đang chờ → ô đã gõ tiếp giữ nguyên, ô đã gửi nhận giá trị server, Lưu vẫn bật', async () => {
+    const c = await app.registerCustomer({ fullName: 'Lê Hoa' });
+    const page = openPage(app, asSession(c));
+    await page.boot();
+    let release;
+    page.control.hold = new Promise((r) => { release = r; });
+
+    await page.type('fullName', '  Lê   Hoa Mới ');
+    const pending = page.submit();                       // PUT { fullName } đang chờ máy chủ
+    await new Promise((r) => setTimeout(r, 30));
+    await page.type('phone', '0987 111 222');             // người dùng gõ tiếp sang ô SĐT
+    release();
+    await pending;
+    await page.settle();
+
+    assert.equal(page.puts().length, 1);
+    assert.deepEqual(JSON.parse(page.puts()[0].body), { fullName: 'Lê Hoa Mới' });
+    assert.equal(page.el('fullName').value, 'Lê Hoa Mới', 'ô đã gửi nhận giá trị đã chuẩn hóa từ server');
+    assert.equal(page.el('phone').value, '0987 111 222', 'ô SĐT đang gõ không bị ghi đè');
+    assert.equal(page.el('saveBtn').disabled, false, 'còn thay đổi chưa lưu → nút Lưu vẫn bật');
+    assert.equal(page.el('acctName').textContent, 'Lê Hoa Mới');
+
+    // Gõ tiếp CHÍNH ô vừa gửi trong lúc chờ → cũng được giữ nguyên
+    page.control.hold = new Promise((r) => { release = r; });
+    await page.type('phone', '0987111222');
+    const pending2 = page.submit();
+    await new Promise((r) => setTimeout(r, 30));
+    await page.type('phone', '0987 111 333');
+    release();
+    await pending2;
+    await page.settle();
+    assert.equal(page.el('phone').value, '0987 111 333', 'nội dung gõ thêm không bị server ghi đè');
+    assert.equal(page.el('saveBtn').disabled, false);
+    page.control.hold = null;
   });
 
   await t.test('avatar: GIF / SVG / > 5MB bị chặn ở client, KHÔNG gọi API', async () => {
