@@ -28,7 +28,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderUpcomingItem(b) {
-    const species = b.petSpecies ? ` (${Fmt.speciesLabel(b.petSpecies)})` : '';
+    const species = b.petSpecies ? ` (${PetService.speciesLabel(b.petSpecies)})` : '';
     const statusText = STATUS_LABEL[b.status] || b.status;
     return `
       <li class="booking-item">

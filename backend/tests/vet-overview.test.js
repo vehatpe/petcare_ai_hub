@@ -27,11 +27,11 @@ async function makeProviderAndVet(app, admin, n, orgName) {
     });
     assert.equal(res.status, 201);
     const vLogin1 = await app.call('POST', '/auth/login', {
-      body: { identifier: vEmail, password: res.data.temporaryPassword }
+      body: { identifier: vEmail, password: res.data.tempPassword }
     });
     await app.call('POST', '/auth/change-password', {
       token: vLogin1.data.token,
-      body: { currentPassword: res.data.temporaryPassword, newPassword: 'VetPassword123!' }
+      body: { currentPassword: res.data.tempPassword, newPassword: 'VetPassword123!' }
     });
     const vLogin2 = await app.call('POST', '/auth/login', {
       body: { identifier: vEmail, password: 'VetPassword123!' }
@@ -102,7 +102,7 @@ test('S33 Việc 1+2: GET /vet/overview & record filter', async (t) => {
   const auditBefore = st.auditLogs.length;
   const ov = await app.call('GET', '/vet/overview', { token: vetA1.token });
   assert.equal(ov.status, 200);
-  assert.equal(ov.headers['cache-control'], 'no-store');
+  assert.equal(ov.headers.get('cache-control'), 'no-store');
   assert.equal(st.auditLogs.length, auditBefore, 'GET /vet/overview không ghi AuditLog');
 
   const d = ov.data;
@@ -135,7 +135,7 @@ test('S33 Việc 1+2: GET /vet/overview & record filter', async (t) => {
   const recNone = await app.call('GET', '/vet/bookings?record=none&limit=2', { token: vetA1.token });
   assert.equal(recNone.status, 200);
   assert.ok(recNone.data.items.every((x) => x.hasMedicalRecord === false));
-  assert.equal(recNone.meta.total, 8);
+  assert.equal(recNone.body.meta.total, 8);
 
   const recDone = await app.call('GET', '/vet/bookings?record=done', { token: vetA1.token });
   assert.equal(recDone.status, 200);

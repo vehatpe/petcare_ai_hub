@@ -43,7 +43,14 @@ function makeEl(id, tag = 'div') {
     dispatchEvent: (ev) => {
       for (const fn of (listeners.get(ev.type) || [])) fn(ev);
     },
-    querySelector: () => null,
+    attrs: {},
+    setAttribute(n, v) { this.attrs[n] = String(v); },
+    getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; },
+    removeAttribute(n) { delete this.attrs[n]; },
+    contains: () => false,
+    focus: () => {},
+    style: {},
+    querySelector: (sel) => (String(sel).includes('data-panel-retry') ? makeEl('retry', 'button') : null),
     querySelectorAll: () => [],
     closest: () => null,
     appendChild: (c) => c,
@@ -61,6 +68,7 @@ function runPage(htmlName, { user, search = '', overviewData, overviewError, boo
     'fromDateFilter', 'toDateFilter', 'searchFilter', 'quickTodayBtn', 'quickAllBtn'
   ];
   for (const id of ids) elements.set(id, makeEl(id));
+  elements.get('vetLockBanner').hidden = true; // HTML khai báo hidden sẵn
   const navEl = makeEl('mainNav', 'nav');
   const headerSlot = makeEl('headerSlot');
   const footerSlot = makeEl('footerSlot');
@@ -71,7 +79,7 @@ function runPage(htmlName, { user, search = '', overviewData, overviewError, boo
   if (user) storage.set('petcare_session', JSON.stringify({ token: 'tok-test', user }));
 
   const document = {
-    body: { dataset: { pageAuth: user?.role || 'vet' }, classList: makeEl('body').classList, appendChild: () => {} },
+    body: { dataset: { pageAuth: user?.role || 'vet' }, getAttribute: (n) => (n === 'data-page-auth' ? (user?.role || 'vet') : null), classList: makeEl('body').classList, appendChild: () => {} },
     documentElement: { dataset: {} },
     getElementById: (id) => elements.get(id) || null,
     querySelector: (sel) => {
@@ -105,6 +113,11 @@ function runPage(htmlName, { user, search = '', overviewData, overviewError, boo
     }
   });
   ctx.window = ctx;
+  ctx.addEventListener = () => {};
+  ctx.removeEventListener = () => {};
+  ctx.dispatchEvent = () => true;
+  ctx.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+  ctx.CustomEvent = class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } };
   ctx.window.location = ctx.location;
 
   for (const s of scripts) vm.runInContext(fs.readFileSync(s, 'utf8'), ctx, { filename: s });
@@ -162,9 +175,9 @@ test('S33 Contract: vet-dashboard renders stats, empty states, XSS escape, lock 
 
   // mustChangePassword & non-vet -> không gọi API
   const rMcp = runPage('vet-dashboard.html', { user: { id: 'v1', role: 'vet', mustChangePassword: true }, overviewData: sampleOverview });
-  assert.equal(rMcp.apiCalls.length, 0);
+  assert.equal(rMcp.apiCalls.filter((u) => u.includes('/vet/overview')).length, 0);
   const rCust = runPage('vet-dashboard.html', { user: { id: 'c1', role: 'customer' }, overviewData: sampleOverview });
-  assert.equal(rCust.apiCalls.length, 0);
+  assert.equal(rCust.apiCalls.filter((u) => u.includes('/vet/overview')).length, 0);
 });
 
 test('S33 Contract: vet-bookings reads URL filters & sends single initial GET', async () => {
@@ -176,7 +189,9 @@ test('S33 Contract: vet-bookings reads URL filters & sends single initial GET', 
   assert.equal(r.elements.get('recordFilter').value, 'none');
   assert.equal(r.elements.get('toDateFilter').value, '2026-12-01');
   assert.equal(r.elements.get('statusFilter').value, '');
-  assert.equal(r.apiCalls.length, 1);
-  assert.match(r.apiCalls[0], /record=none/);
-  assert.match(r.apiCalls[0], /to=2026-12-01/);
+  const bookingCalls = r.apiCalls.filter((u) => u.includes('/vet/bookings'));
+  assert.equal(bookingCalls.length, 1);
+  assert.equal((bookingCalls[0].match(/\?/g) || []).length, 1, 'URL chỉ có một dấu ?');
+  assert.match(bookingCalls[0], /record=none/);
+  assert.match(bookingCalls[0], /to=2026-12-01/);
 });

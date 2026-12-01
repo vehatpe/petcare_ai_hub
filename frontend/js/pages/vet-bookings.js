@@ -83,15 +83,14 @@
     }
 
     function buildQuery() {
-      const qs = new URLSearchParams();
-      if (statusEl.value) qs.set('status', statusEl.value);
-      if (recordEl && recordEl.value) qs.set('record', recordEl.value);
-      if (fromEl.value) qs.set('from', fromEl.value);
-      if (toEl.value) qs.set('to', toEl.value);
+      const query = {};
+      if (statusEl.value) query.status = statusEl.value;
+      if (recordEl && recordEl.value) query.record = recordEl.value;
+      if (fromEl.value) query.from = fromEl.value;
+      if (toEl.value) query.to = toEl.value;
       const q = (searchEl.value || '').trim();
-      if (q) qs.set('q', q);
-      const s = qs.toString();
-      return s ? `?${s}` : '';
+      if (q) query.q = q;
+      return query;
     }
 
     function renderItem(b) {
@@ -149,7 +148,7 @@
       updateQuickButtons();
       return Panel.load(
         listEl,
-        () => Api.get(`/vet/bookings${buildQuery()}`, { page: currentPage, limit: 20 }, { withMeta: true }),
+        () => Api.get('/vet/bookings', { ...buildQuery(), page: currentPage, limit: 20 }, { withMeta: true }),
         renderList,
         { loading: 'Đang tải lịch khám…' }
       );

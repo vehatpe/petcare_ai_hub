@@ -28,13 +28,21 @@ async function getCounts(pool) {
 }
 
 async function run() {
-  const config = loadConfig();
-  const pool = await new sql.ConnectionPool(config.db).connect();
-  const models = createSqlModels(pool);
   const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'petcare-smoke-vov-'));
-  const app = createApp({ models, config: { ...config, uploadDir, privateUploadDir: path.join(uploadDir, 'private') } });
+  const config = loadConfig({
+    ...process.env,
+    STORAGE_DRIVER: 'local',
+    UPLOAD_DIR: path.join(uploadDir, 'public'),
+    PRIVATE_UPLOAD_DIR: path.join(uploadDir, 'private')
+  });
+  const { models, pool: appPool } = await createSqlModels(config.db);
+  const app = createApp({ models, config });
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
+  const pool = await new sql.ConnectionPool({
+    server: config.db.server, port: config.db.port, user: config.db.user, password: config.db.password,
+    database: config.db.database, options: { encrypt: config.db.encrypt, trustServerCertificate: config.db.trustServerCertificate }
+  }).connect();
 
   const call = async (method, p, { token, body } = {}) => {
     const res = await fetch(`${baseUrl}${p}`, {
@@ -71,13 +79,15 @@ async function run() {
     await pool.request()
       .input('id', sql.UniqueIdentifier, adminId)
       .input('email', sql.VarChar(255), `smk_adm_${suffix}@test.local`)
+      .input('phone', sql.VarChar(20), `0900${suffix.slice(0, 6)}`)
       .input('hash', sql.VarChar(255), hash)
-      .query(`INSERT INTO dbo.Users (UserId, FullName, Email, PasswordHash, Role, Status, MustChangePassword) VALUES (@id, N'Admin Smoke', @email, @hash, 'admin', 'active', 0)`);
+      .query(`INSERT INTO dbo.Users (UserId, FullName, Email, Phone, PasswordHash, Role, Status, MustChangePassword) VALUES (@id, N'Admin Smoke', @email, @phone, @hash, 'admin', 'active', 0)`);
 
     await pool.request()
       .input('pid', sql.VarChar(50), provId)
       .query(`INSERT INTO dbo.Providers (ProviderId, Name, Type, Area, IsActive, IsSample) VALUES (@pid, N'PK Smoke Vet', 'clinic', N'Q1', 1, 0)`);
 
+    let phoneIdx = 1;
     for (const [uid, role, name, pid] of [
       [provUserId, 'provider', 'Owner Smoke', provId],
       [vetAId, 'vet', 'BS Smoke A', provId],
@@ -88,10 +98,11 @@ async function run() {
         .input('id', sql.UniqueIdentifier, uid)
         .input('name', sql.NVarChar(120), name)
         .input('email', sql.VarChar(255), `smk_${role}_${uid.slice(0, 6)}_${suffix}@test.local`)
+        .input('phone', sql.VarChar(20), `090${phoneIdx++}${suffix.slice(0, 6)}`)
         .input('hash', sql.VarChar(255), hash)
         .input('role', sql.VarChar(20), role)
         .input('pid', sql.VarChar(50), pid)
-        .query(`INSERT INTO dbo.Users (UserId, FullName, Email, PasswordHash, Role, Status, MustChangePassword, ProviderId) VALUES (@id, @name, @email, @hash, @role, 'active', 0, @pid)`);
+        .query(`INSERT INTO dbo.Users (UserId, FullName, Email, Phone, PasswordHash, Role, Status, MustChangePassword, ProviderId) VALUES (@id, @name, @email, @phone, @hash, @role, 'active', 0, @pid)`);
     }
 
     const svcId = `svc-smk-vov-${suffix}`;
@@ -99,14 +110,14 @@ async function run() {
     await pool.request()
       .input('sid', sql.VarChar(50), svcId)
       .input('pid', sql.VarChar(50), provId)
-      .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Name, Category, CategoryLabel, PriceVnd, DurationMin, IsActive) VALUES (@sid, @pid, N'Khám Smoke', 'checkup', N'Khám', 150000, 30, 1)`);
+      .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Name, Category, CategoryLabel, PriceVnd, Unit, IsActive) VALUES (@sid, @pid, N'Khám Smoke', 'grooming', N'Spa', 150000, N'lần', 1)`);
 
     const petId = crypto.randomUUID();
     createdPetIds.push(petId);
     await pool.request()
       .input('petId', sql.UniqueIdentifier, petId)
       .input('uid', sql.UniqueIdentifier, custId)
-      .query(`INSERT INTO dbo.Pets (PetId, UserId, Name, Species) VALUES (@petId, @uid, N'Mimi Smoke', 'cat')`);
+      .query(`INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Sex, BirthDate) VALUES (@petId, @uid, N'Mimi Smoke', 'cat', 'female', '2022-01-01')`);
 
     const today = nowInTz(new Date(), config.timezone).date;
     const bk1 = crypto.randomUUID();
@@ -114,10 +125,10 @@ async function run() {
     const bkB = crypto.randomUUID();
     createdBookingIds.push(bk1, bk2, bkB);
 
-    for (const [bid, vid, dt, st] of [
-      [bk1, vetAId, today, 'confirmed'],
-      [bk2, vetAId, addDays(today, 2), 'pending'],
-      [bkB, vetBId, today, 'confirmed']
+    for (const [bid, vid, dt, tm, st] of [
+      [bk1, vetAId, today, '09:00', 'confirmed'],
+      [bk2, vetAId, addDays(today, 2), '09:00', 'pending'],
+      [bkB, vetBId, today, '10:00', 'confirmed']
     ]) {
       await pool.request()
         .input('bid', sql.UniqueIdentifier, bid)
@@ -128,9 +139,10 @@ async function run() {
         .input('vid', sql.UniqueIdentifier, vid)
         .input('petId', sql.UniqueIdentifier, petId)
         .input('dt', sql.VarChar(10), dt)
+        .input('tm', sql.VarChar(5), tm)
         .input('st', sql.VarChar(20), st)
-        .query(`INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, ProviderId, ServiceId, ServiceName, PriceVnd, VetId, PetId, PetName, BookingDate, BookingTime, Status)
-                VALUES (@bid, @code, @uid, @pid, @sid, N'Khám Smoke', 150000, @vid, @petId, N'Mimi Smoke', CAST(@dt AS DATE), '09:00', @st)`);
+        .query(`INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, ProviderId, ProviderLabel, ServiceId, ServiceName, PriceVnd, VetId, PetId, PetName, BookingDate, BookingTime, Status)
+                VALUES (@bid, @code, @uid, @pid, N'PK Smoke Vet', @sid, N'Khám Smoke', 150000, @vid, @petId, N'Mimi Smoke', CAST(@dt AS DATE), @tm, @st)`);
     }
 
     const mrId = crypto.randomUUID();
@@ -141,7 +153,7 @@ async function run() {
       .input('petId', sql.UniqueIdentifier, petId)
       .input('vid', sql.UniqueIdentifier, vetAId)
       .input('dt', sql.VarChar(10), today)
-      .query(`INSERT INTO dbo.Medical_Records (RecordId, BookingId, PetId, VetId, VisitDate, Subjective, Objective, Assessment, Plan)
+      .query(`INSERT INTO dbo.Medical_Records (RecordId, BookingId, PetId, VetId, VisitDate, Subjective, Objective, Assessment, PlanText)
               VALUES (@mrid, @bid, @petId, @vid, CAST(@dt AS DATE), N'S', N'O', N'A', N'P')`);
 
     const vetALogin = await call('POST', '/auth/login', {
@@ -192,6 +204,7 @@ async function run() {
     }
     await new Promise((r) => server.close(r));
     await pool.close();
+    await appPool.close();
     fs.rmSync(uploadDir, { recursive: true, force: true });
     if (cleanupErr) throw cleanupErr;
   }
