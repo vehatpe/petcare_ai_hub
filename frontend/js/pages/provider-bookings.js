@@ -21,11 +21,38 @@ document.addEventListener('DOMContentLoaded', () => {
   const refreshBtn = document.getElementById('refreshBookingsBtn');
 
   const today = Fmt.todayIso();
-  if (fromInput && !fromInput.value) fromInput.value = today;
-  if (toInput && !toInput.value) toInput.value = today;
+
+  /* Bộ lọc từ URL (link từ Tổng quan): ?status=&date=&from=&to=. Giá trị lạ bị bỏ qua im lặng.
+     Có ít nhất một tham số hợp lệ → khoảng ngày chỉ gồm các ngày được nêu (không mặc định "hôm nay");
+     ?date= tương đương from=to=date (trang này luôn gửi from/to cho API). */
+  function isRealYmd(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '');
+    if (!m) return false;
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+  }
+  function readUrlFilters() {
+    const q = new URLSearchParams(window.location.search);
+    const out = { status: '', from: '', to: '', any: false };
+    const st = q.get('status');
+    if (st && statusTabs && statusTabs.querySelector(`[data-status="${st}"]`)) { out.status = st; out.any = true; }
+    const date = q.get('date');
+    if (isRealYmd(date)) { out.from = date; out.to = date; out.any = true; return out; }
+    if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
+    if (isRealYmd(q.get('to'))) { out.to = q.get('to'); out.any = true; }
+    return out;
+  }
+  const urlFilters = readUrlFilters();
+  if (urlFilters.any) {
+    if (fromInput) fromInput.value = urlFilters.from;
+    if (toInput) toInput.value = urlFilters.to;
+  } else {
+    if (fromInput && !fromInput.value) fromInput.value = today;
+    if (toInput && !toInput.value) toInput.value = today;
+  }
 
   let isLocked = false;
-  let activeStatus = '';
+  let activeStatus = urlFilters.status;
   let activeVets = [];
   let bookings = [];
   let searchTimer = null;
@@ -360,6 +387,14 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
   });
+
+  if (statusTabs && activeStatus) {
+    statusTabs.querySelectorAll('[data-status]').forEach((t) => {
+      const on = (t.dataset.status || '') === activeStatus;
+      t.setAttribute('aria-selected', String(on));
+      t.className = `btn btn-sm ${on ? 'btn-primary' : 'btn-outline'}`;
+    });
+  }
 
   if (statusTabs) {
     statusTabs.addEventListener('click', (e) => {

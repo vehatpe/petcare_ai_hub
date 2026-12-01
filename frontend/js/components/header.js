@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const DASHBOARD_BY_ROLE = { customer: 'customer-dashboard.html' };
+  const DASHBOARD_BY_ROLE = { customer: 'customer-dashboard.html', provider: 'provider-dashboard.html' };
   const ROLE_LABEL = { customer: 'Chủ nuôi', provider: 'Đối tác dịch vụ', vet: 'Bác sĩ thú y', admin: 'Quản trị viên' };
 
   const esc = Fmt.esc;
@@ -135,6 +135,11 @@
         isActive: currentFile === 'admin-users.html'
       });
     } else if (user.role === 'provider') {
+      items.push({
+        href: url('provider-dashboard.html'),
+        text: 'Tổng quan',
+        isActive: currentFile === 'provider-dashboard.html'
+      });
       items.push({
         href: url('provider-bookings.html'),
         text: 'Lịch hẹn',

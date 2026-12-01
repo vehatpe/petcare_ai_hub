@@ -107,7 +107,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <section class="dash-section admin-stat-card" aria-labelledby="pdUpcomingHeading">
           <div class="dash-section-head"><h2 id="pdUpcomingHeading">Sắp tới</h2></div>
           <dl class="admin-stat-dl">
-            ${stat('Chờ xác nhận từ hôm nay', b.pendingFromToday || 0, 'provider-bookings.html?status=pending')}
+            ${stat('Chờ xác nhận từ hôm nay', b.pendingFromToday || 0, `provider-bookings.html?status=pending&from=${today}`)}
             ${stat('Lịch 7 ngày tới', b.upcoming7Days || 0)}
           </dl>
         </section>

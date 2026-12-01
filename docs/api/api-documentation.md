@@ -14,6 +14,7 @@ Base URL: `/api/v1`. Backend (Express) phục vụ cả thư mục `frontend/` �
 ```
 User     { id, role: "customer"|"provider"|"vet"|"admin", status: "active"|"pending"|"disabled"|"rejected",
            fullName, email, phone, providerId?, mustChangePassword?, orgName?, orgType?, orgArea?, licenseNo?, taxCode?, hasLegalInfo?, createdAt }
+           (provider đã duyệt: `orgName`/`orgType`/`orgArea` — kể cả ở `GET /auth/me` — lấy từ `Providers`; chỉ provider, vet/khác vẫn như cũ.)
 Provider { id, name, area, type: "clinic"|"spa"|"hotel"|"emergency", address|null, phone|null, description|null, isSample, updatedAt|null }
 Service  { id, category: "medical"|"grooming"|"hotel"|"emergency", categoryLabel, providerId, providerName,
            providerArea, providerAddress|null, providerPhone|null, providerDescription|null, name, description, priceVnd, unit, isSample }
@@ -85,7 +86,7 @@ Mọi endpoint yêu cầu xác thực (`Authorization: Bearer <jwt>`) và tài k
 
 | Method | Path | Query / Body | Kết quả & Quy tắc |
 |---|---|---|---|
-| GET | `/admin/users?status=&role=&q=&page=&limit=` | Query: `status` (active/pending/disabled/rejected), `role` (customer/provider/vet/admin), `q` (tìm kiếm theo tên, email, SĐT), `page` (số nguyên ≥ 1, mặc định 1), `limit` (số nguyên ≥ 1, mặc định 20, tối đa 50). | 200 `data: { users: User[] }`, `meta: { page, limit, total, totalPages }` ở cấp ngoài. Với dòng provider trả thêm `licenseNo`, `taxCode`, `hasLegalInfo`. Không rò rỉ trường nhạy cảm (`passwordHash`, `tokenVersion`). |
+| GET | `/admin/users?status=&role=&q=&page=&limit=` | Query: `status` (active/pending/disabled/rejected), `role` (customer/provider/vet/admin), `q` (tìm kiếm theo tên, email, SĐT), `page` (số nguyên ≥ 1, mặc định 1), `limit` (số nguyên ≥ 1, mặc định 20, tối đa 50). | 200 `data: { users: User[] }`, `meta: { page, limit, total, totalPages }` ở cấp ngoài. Với dòng provider trả thêm `licenseNo`, `taxCode`, `hasLegalInfo`. Với provider ĐÃ DUYỆT (có `providerId`): `orgName`/`orgType`/`orgArea` lấy từ bảng `Providers` (hồ sơ hiện hành) và có thêm `facility: { address, phone, description, licenseNo, taxCode, isActive, updatedAt }` (trường chưa nhập = `null`; `phone` là SĐT CƠ SỞ, khác `phone` của tài khoản). Provider `pending`/`rejected` không có khóa `facility` và vẫn dùng ảnh chụp lúc đăng ký (`Users.Org*`). `Cache-Control: no-store`. Không rò rỉ trường nhạy cảm (`passwordHash`, `tokenVersion`). |
 | POST | `/admin/users/:id/approve` | Body: `{ area? }` (bắt buộc nếu tài khoản provider chưa có `orgArea`). | 200 `{ id, role, status: "active", providerId, orgArea, approvedBy, approvedAt }`. Chạy trong 1 transaction: tạo dòng `Providers` (slug từ `orgName` duy nhất ≤ 50 ký tự, `isActive=1`), cập nhật `Users.ProviderId`, `Status='active'`, `ApprovedBy/At`, ghi `AuditLog`. Chỉ áp dụng cho `provider` `pending` (duyệt lặp → 409 `conflict`, thiếu area → 422 `validation`). |
 | POST | `/admin/users/:id/reject` | Body: `{ reason }` (bắt buộc, tối đa 200 ký tự). | 200 `{ id, status: "rejected", rejectReason }`. Chỉ áp dụng cho user `pending` (không áp dụng cho `admin`). Ghi `AuditLog`. Từ chối là kết thúc vòng đời. |
 | POST | `/admin/users/:id/disable` | – | 200 `{ id, status: "disabled" }`. Chỉ áp dụng cho tài khoản `active`. Khóa `provider` sẽ cùng transaction khóa toàn bộ `vet` thuộc cơ sở đó và đặt `Providers.IsActive = 0`. Ràng buộc: Admin không tự khóa mình (403); không được khóa Admin `active` cuối cùng (403). Ghi `AuditLog`. |
@@ -96,8 +97,9 @@ Mọi endpoint yêu cầu xác thực (`Authorization: Bearer <jwt>`) và tài k
 
 | Method | Path | Body | Kết quả & Quy tắc |
 |---|---|---|---|
-| GET | `/provider/profile` | – | 200 `{ id, name, area, type, address, phone, description, licenseNo, taxCode, hasLicenseDocument, licenseDocumentUpdatedAt, isActive, isSample, updatedAt }`. 401 nếu chưa đăng nhập, 403 nếu không phải provider. |
-| PUT | `/provider/profile` | `{ address?, phone?, description?, licenseNo?, taxCode? }` | 200 `{ id, name, area, type, address, phone, description, licenseNo, taxCode, hasLicenseDocument, licenseDocumentUpdatedAt, isActive, isSample, updatedAt }`. Khóa vắng mặt giữ nguyên giá trị cũ; `null` hoặc chuỗi rỗng xóa giá trị (về null). Nếu body chứa `name`, `area` hoặc `type` → 422 "Tên, khu vực và loại hình cơ sở do quản trị viên quản lý.". Thực thi trong transaction kèm khóa dòng `UPDLOCK, HOLDLOCK`. Từ chối khi cơ sở `IsActive = 0` hoặc user không `active` (403). Ghi `AuditLog` với `action='provider_profile_updated'` và `Detail` chỉ chứa danh sách tên các trường đã đổi (không ghi giá trị). Dữ liệu mẫu (`IsSample = 1`) bị từ chối sửa (403). |
+| GET | `/provider/overview` | – | 200 xem mục **Tổng quan cơ sở (S32)** bên dưới. `Cache-Control: no-store`. 401 chưa đăng nhập; 403 không phải provider hoặc tài khoản chưa `active`; 404 chưa gắn cơ sở. |
+| GET | `/provider/profile` | – | 200 `{ id, name, area, type, address, phone, description, licenseNo, taxCode, hasLicenseDocument, licenseDocumentUpdatedAt, isActive, isSample, updatedAt }`. `serviceCategories: [{ category, categoryLabel, count }]` gồm các nhóm của dịch vụ ĐANG HOẠT ĐỘNG (`IsActive = 1`), sắp theo `category`, `count` = số dịch vụ đang hoạt động trong nhóm; không có dịch vụ → `[]`. 401 nếu chưa đăng nhập, 403 nếu không phải provider. |
+| PUT | `/provider/profile` | `{ address?, phone?, description?, licenseNo?, taxCode? }` | 200 `{ id, name, area, type, address, phone, description, licenseNo, taxCode, hasLicenseDocument, licenseDocumentUpdatedAt, isActive, isSample, updatedAt }`. `serviceCategories` có ở mọi nhánh phản hồi (kể cả khi không có gì thay đổi), cùng định nghĩa như `GET`. Khóa vắng mặt giữ nguyên giá trị cũ; `null` hoặc chuỗi rỗng xóa giá trị (về null). Nếu body chứa `name`, `area` hoặc `type` → 422 "Tên, khu vực và loại hình cơ sở do quản trị viên quản lý.". Thực thi trong transaction kèm khóa dòng `UPDLOCK, HOLDLOCK`. Từ chối khi cơ sở `IsActive = 0` hoặc user không `active` (403). Ghi `AuditLog` với `action='provider_profile_updated'` và `Detail` chỉ chứa danh sách tên các trường đã đổi (không ghi giá trị). Dữ liệu mẫu (`IsSample = 1`) bị từ chối sửa (403). |
 | PUT | `/provider/profile/license-document` | `multipart/form-data` (`document`: PDF/PNG/JPEG, ≤ 5 MB) | **Chỉ cơ sở đã duyệt** (`Providers`). 200 `{ hasLicenseDocument: true, licenseDocumentUpdatedAt }`. Tệp lưu riêng tư (không URL công khai, không lộ khóa/MIME trong JSON). Ghi/thay tệp: kiểm tra magic bytes, từ chối khi user không `active`, cơ sở `IsActive = 0`, hoặc `IsSample = 1` (403); quá 5 MB → 413; sai định dạng/thiếu/nhiều tệp → 422. Ghi `AuditLog` `license_doc_set`. |
 | DELETE | `/provider/profile/license-document` | – | 200 `{ hasLicenseDocument: false, licenseDocumentUpdatedAt: null }`. Idempotent (chưa có tệp vẫn 200 và không ghi `AuditLog`). Kiểm quyền ghi như `PUT`. Ghi `AuditLog` `license_doc_clear` khi có xóa. |
 | GET | `/provider/profile/license-document` | – | 200 nhị phân tệp giấy phép (không envelope). Header: `Content-Type` theo magic bytes, `Content-Disposition: inline; filename="giay-phep.<ext>"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. Cơ sở bị khóa (`IsActive = 0`) vẫn xem được. Chưa có tệp → 404. |
@@ -523,3 +525,36 @@ Request body:
 - Khi `RAG_REQUIRE_APPROVED=true`, AI chat chỉ dùng chunk có `ReviewStatus = 'approved'`.
 - Kiểm thử smoke F-2 trên SQL Server thật: `node backend/scripts/smoke-knowledge-review.js`.
 - Tài liệu chi tiết về luồng ingest và revision: `docs/knowledge-review.md`.
+
+## Tổng quan cơ sở & nguồn dữ liệu hồ sơ (S32 — F-3)
+
+**`GET /api/v1/provider/overview`** (provider đã duyệt; `Cache-Control: no-store`). Chỉ đếm dữ liệu của cơ sở của chính provider; không trả thông tin cá nhân của khách. `today` và các mốc ngày tính theo `config.timezone` (không theo giờ máy khách).
+
+```json
+{
+  "success": true,
+  "data": {
+    "today": "2026-12-01",
+    "facility": { "id": "pk-minh-an", "name": "Phòng khám Minh An", "isActive": true },
+    "bookings": {
+      "today": { "pending": 2, "confirmed": 1, "completed": 1, "cancelled": 1, "no_show": 1, "total": 6 },
+      "pendingFromToday": 3,
+      "pendingBeforeToday": 1,
+      "upcoming7Days": 4
+    },
+    "vets": { "active": 2, "disabled": 1 },
+    "services": { "active": 3, "inactive": 1 },
+    "profile": { "missing": ["address", "licenseDocument"], "hasLicenseDocument": false }
+  }
+}
+```
+
+- `bookings.today`: lịch có `BookingDate = today`, đếm theo trạng thái; `total` là tổng mọi trạng thái.
+- `pendingFromToday` / `pendingBeforeToday`: lịch `pending` từ hôm nay trở đi / đã quá hạn (ngày < hôm nay).
+- `upcoming7Days`: lịch `pending` + `confirmed` có ngày từ `today` đến `today+6` (gồm cả hai đầu).
+- `vets`: bác sĩ của cơ sở theo `Status` (`active`/`disabled`). `services`: dịch vụ theo `IsActive`.
+- `profile.missing` ⊆ `address, phone, description, licenseNo, taxCode, licenseDocument` (theo thứ tự này); rỗng = hồ sơ đầy đủ.
+- Cơ sở bị khóa (`IsActive = 0`) vẫn trả 200 với `facility.isActive = false` (giao diện hiện chế độ chỉ đọc).
+- Lỗi: 401 chưa đăng nhập; 403 không phải provider hoặc tài khoản chưa `active`; 404 tài khoản chưa gắn cơ sở hoặc không tìm thấy cơ sở.
+
+**Nguồn dữ liệu hồ sơ cơ sở.** `Users.OrgName/OrgType/OrgArea` (và `LicenseNo/TaxCode`) chỉ là ảnh chụp lúc đăng ký. Sau khi Admin duyệt, bảng `Providers` là nguồn sự thật cho tên, khu vực, loại hình, địa chỉ, SĐT cơ sở, mô tả, số giấy phép, mã số thuế; `GET /admin/users` (khối `facility`) và `GET /auth/me` của provider đọc từ đây. `Users.Phone` là SĐT TÀI KHOẢN (đăng nhập/liên hệ chủ tài khoản), khác `Providers.Phone` là SĐT CƠ SỞ hiển thị cho khách; hai số độc lập.

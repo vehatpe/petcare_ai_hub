@@ -69,11 +69,13 @@ document.addEventListener('DOMContentLoaded', () => {
           <a href="pages/admin-partners.html" class="btn btn-outline btn-sm">Duyệt đối tác</a>`;
       } else if (user.role === 'provider') {
         roleSpecificLink = `
-          <a href="pages/provider-services.html" class="btn btn-primary btn-lg">Dịch vụ của tôi</a>
+          <a href="pages/provider-dashboard.html" class="btn btn-primary btn-lg">Tổng quan</a>
+          <a href="pages/provider-services.html" class="btn btn-outline btn-lg">Dịch vụ của tôi</a>
           <a href="pages/provider-profile.html" class="btn btn-outline btn-lg">Hồ sơ cơ sở</a>
           <a href="pages/provider-vets.html" class="btn btn-outline btn-lg">Quản lý bác sĩ</a>`;
         pcardActionLink = `
-          <a href="pages/provider-services.html" class="btn btn-primary btn-sm">Dịch vụ của tôi</a>
+          <a href="pages/provider-dashboard.html" class="btn btn-primary btn-sm">Tổng quan</a>
+          <a href="pages/provider-services.html" class="btn btn-outline btn-sm">Dịch vụ của tôi</a>
           <a href="pages/provider-profile.html" class="btn btn-outline btn-sm">Hồ sơ cơ sở</a>
           <a href="pages/provider-vets.html" class="btn btn-outline btn-sm">Quản lý bác sĩ</a>`;
       } else if (user.role === 'vet' && !user.mustChangePassword) {
