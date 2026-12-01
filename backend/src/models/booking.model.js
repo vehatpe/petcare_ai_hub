@@ -364,6 +364,11 @@ module.exports = (db) => {
       if (filters.date) { where.push('b.BookingDate = CAST(@date AS DATE)'); params.date = [T.ymd, filters.date]; }
       if (filters.from) { where.push('b.BookingDate >= CAST(@from AS DATE)'); params.from = [T.ymd, filters.from]; }
       if (filters.to) { where.push('b.BookingDate <= CAST(@to AS DATE)'); params.to = [T.ymd, filters.to]; }
+      if (filters.record === 'none') {
+        where.push('NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)');
+      } else if (filters.record === 'done') {
+        where.push('EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)');
+      }
       if (filters.q) {
         where.push('(b.BookingCode LIKE @q OR b.PetName LIKE @q OR u.FullName LIKE @q OR b.ServiceName LIKE @q)');
         params.q = [T.str(100), `%${filters.q}%`];
@@ -407,6 +412,87 @@ module.exports = (db) => {
       ))[0];
       if (!r) return null;
       return { ...mapVet(r), providerId: r.ProviderId, providerName: r.ProviderName || null };
+    },
+    async getVetOverview(vetId, { today, weekEnd, thirtyDaysAgo }, runner = db) {
+      const p = {
+        vetId: [T.guid, vetId],
+        today: [T.ymd, today],
+        weekEnd: [T.ymd, weekEnd],
+        thirtyDaysAgo: [T.ymd, thirtyDaysAgo]
+      };
+      const [b] = await runner.query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'pending' THEN 1 ELSE 0 END), 0) AS TPending,
+           COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'confirmed' THEN 1 ELSE 0 END), 0) AS TConfirmed,
+           COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'completed' THEN 1 ELSE 0 END), 0) AS TCompleted,
+           COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'cancelled' THEN 1 ELSE 0 END), 0) AS TCancelled,
+           COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'no_show' THEN 1 ELSE 0 END), 0) AS TNoShow,
+           COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS TTotal,
+           COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming,
+           COALESCE(SUM(CASE WHEN Status IN ('confirmed','completed') AND BookingDate <= CAST(@today AS DATE)
+             AND NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = dbo.Bookings.BookingId) THEN 1 ELSE 0 END), 0) AS NeedsRecord
+         FROM dbo.Bookings WHERE VetId = @vetId`,
+        p
+      );
+      const [mr] = await runner.query(
+        `SELECT
+           COUNT(*) AS Total,
+           COALESCE(SUM(CASE WHEN VisitDate >= CAST(@thirtyDaysAgo AS DATE) THEN 1 ELSE 0 END), 0) AS Last30Days
+         FROM dbo.Medical_Records WHERE VetId = @vetId`,
+        { vetId: p.vetId, thirtyDaysAgo: p.thirtyDaysAgo }
+      );
+      const upcomingRows = await runner.query(
+        `SELECT TOP 5 b.BookingId, b.BookingCode, b.PetName, p.Species AS PetSpecies,
+                b.ServiceName, CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime,
+                b.Status,
+                CASE WHEN EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId) THEN 1 ELSE 0 END AS HasMedicalRecord
+         FROM dbo.Bookings b
+         LEFT JOIN dbo.Pets p ON p.PetId = b.PetId
+         WHERE b.VetId = @vetId AND b.BookingDate >= CAST(@today AS DATE) AND b.Status IN ('pending','confirmed')
+         ORDER BY b.BookingDate ASC, b.BookingTime ASC, b.BookingId ASC`,
+        { vetId: p.vetId, today: p.today }
+      );
+      const [uRow] = await runner.query(
+        `SELECT u.FullName AS VetName, pr.ProviderId, pr.Name AS FacilityName, pr.IsActive AS FacilityIsActive
+         FROM dbo.Users u
+         LEFT JOIN dbo.Providers pr ON pr.ProviderId = u.ProviderId
+         WHERE u.UserId = @vetId`,
+        { vetId: p.vetId }
+      );
+      const n = (x) => Number(x || 0);
+      return {
+        vet: { name: uRow?.VetName || '' },
+        facility: uRow?.ProviderId
+          ? { id: uRow.ProviderId, name: uRow.FacilityName || '', isActive: Boolean(uRow.FacilityIsActive) }
+          : null,
+        bookings: {
+          today: {
+            pending: n(b?.TPending),
+            confirmed: n(b?.TConfirmed),
+            completed: n(b?.TCompleted),
+            cancelled: n(b?.TCancelled),
+            no_show: n(b?.TNoShow),
+            total: n(b?.TTotal)
+          },
+          upcoming7Days: n(b?.Upcoming),
+          needsRecord: n(b?.NeedsRecord)
+        },
+        records: {
+          total: n(mr?.Total),
+          last30Days: n(mr?.Last30Days)
+        },
+        upcoming: upcomingRows.map((r) => ({
+          id: lc(r.BookingId),
+          code: r.BookingCode,
+          date: r.BookingDate,
+          time: r.BookingTime,
+          status: r.Status,
+          serviceName: r.ServiceName,
+          petName: r.PetName,
+          petSpecies: r.PetSpecies || null,
+          hasMedicalRecord: Boolean(r.HasMedicalRecord)
+        }))
+      };
     }
   };
 };

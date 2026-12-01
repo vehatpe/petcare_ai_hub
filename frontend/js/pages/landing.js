@@ -54,9 +54,18 @@ document.addEventListener('DOMContentLoaded', () => {
     // 2. Non-customer roles: provider / vet / admin
     if (user.role !== 'customer') {
       document.documentElement.dataset.authReady = '1';
+      const ROLE_LABEL = (window.HeaderLabels && window.HeaderLabels.ROLE_LABEL) || {};
+      const ROLE_DESC = {
+        admin: 'Theo dõi đối tác, tài khoản và kho tri thức.',
+        provider: 'Theo dõi lịch hẹn, bác sĩ và dịch vụ của cơ sở.',
+        vet: 'Theo dõi lịch khám được phân công và bệnh án cần ghi.',
+      };
+      const roleLabel = ROLE_LABEL[user.role] || 'Bảng điều khiển';
+      const roleDesc = ROLE_DESC[user.role] || 'Theo dõi công việc của bạn trên hệ thống.';
+
       const firstName = Fmt.firstName(user.fullName);
       $('heroTitle').textContent = `Xin chào, ${firstName}.`;
-      $('heroSub').textContent = 'Bảng điều khiển cho vai trò này đang được xây dựng.';
+      $('heroSub').textContent = roleDesc;
 
       let roleSpecificLink = '';
       let pcardActionLink = '';
@@ -80,9 +89,11 @@ document.addEventListener('DOMContentLoaded', () => {
           <a href="pages/provider-vets.html" class="btn btn-outline btn-sm">Quản lý bác sĩ</a>`;
       } else if (user.role === 'vet' && !user.mustChangePassword) {
         roleSpecificLink = `
-          <a href="pages/vet-bookings.html" class="btn btn-primary btn-lg">Lịch khám của tôi</a>`;
+          <a href="pages/vet-dashboard.html" class="btn btn-primary btn-lg">Tổng quan</a>
+          <a href="pages/vet-bookings.html" class="btn btn-outline btn-lg">Lịch khám của tôi</a>`;
         pcardActionLink = `
-          <a href="pages/vet-bookings.html" class="btn btn-primary btn-sm">Lịch khám của tôi</a>`;
+          <a href="pages/vet-dashboard.html" class="btn btn-primary btn-sm">Tổng quan</a>
+          <a href="pages/vet-bookings.html" class="btn btn-outline btn-sm">Lịch khám của tôi</a>`;
       }
 
       $('heroActions').innerHTML = `
@@ -91,9 +102,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       $('pcardContent').innerHTML = `
         <div class="empty-state pcard-empty">
-          <p class="pcard-tag">Bảng điều khiển vai trò</p>
-          <h3>Bảng điều khiển đang được xây dựng</h3>
-          <p>Hệ thống cho vai trò ${esc(user.role)} sẽ sớm ra mắt.</p>
+          <p class="pcard-tag">Bảng điều khiển</p>
+          <h3>${esc(roleLabel)}</h3>
+          <p>${esc(roleDesc)}</p>
           <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 12px;">
             ${pcardActionLink}
             <a href="pages/services.html" class="btn btn-outline btn-sm">Xem dịch vụ</a>

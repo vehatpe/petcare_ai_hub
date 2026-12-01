@@ -198,6 +198,9 @@ jobs:
           JWT_SECRET: 'ci-testing-jwt-secret-at-least-32-chars-long!!' # chỉ để test
           STORAGE_DRIVER: local
         run: node scripts/smoke-provider-overview.js
+      - name: Smoke test vet overview (S33)
+        working-directory: backend
+        run: node scripts/smoke-vet-overview.js
 
       - name: Run tests
         working-directory: backend

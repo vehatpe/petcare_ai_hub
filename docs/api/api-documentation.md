@@ -526,6 +526,43 @@ Request body:
 - Kiểm thử smoke F-2 trên SQL Server thật: `node backend/scripts/smoke-knowledge-review.js`.
 - Tài liệu chi tiết về luồng ingest và revision: `docs/knowledge-review.md`.
 
+### `GET /vet/overview` (S33 — F-3)
+- **Quyền:** `vet` (`Cache-Control: no-store`).
+- **Response `200`:**
+```json
+{
+  "success": true,
+  "data": {
+    "today": "2026-12-01",
+    "vet": { "name": "BS. Minh" },
+    "facility": { "id": "...", "name": "Phòng khám PetCare", "isActive": true },
+    "bookings": {
+      "today": { "pending": 0, "confirmed": 1, "completed": 0, "cancelled": 0, "no_show": 0, "total": 1 },
+      "upcoming7Days": 2,
+      "needsRecord": 1
+    },
+    "records": { "total": 5, "last30Days": 2 },
+    "upcoming": [
+      {
+        "id": "...",
+        "code": "BK-123456",
+        "date": "2026-12-01",
+        "time": "09:00",
+        "status": "confirmed",
+        "serviceName": "Khám tổng quát",
+        "petName": "Mimi",
+        "petSpecies": "cat",
+        "hasMedicalRecord": false
+      }
+    ]
+  }
+}
+```
+- **Lỗi:** `401` (chưa đăng nhập), `403` (không phải `vet` hoặc tài khoản bị khóa/`mustChangePassword`).
+
+### `GET /vet/bookings`
+- **Query bổ sung (S33):** `record=none|done` (`none`: chưa có bệnh án; `done`: đã có bệnh án; giá trị khác trả `422` `errors.record`).
+
 ## Tổng quan cơ sở & nguồn dữ liệu hồ sơ (S32 — F-3)
 
 **`GET /api/v1/provider/overview`** (provider đã duyệt; `Cache-Control: no-store`). Chỉ đếm dữ liệu của cơ sở của chính provider; không trả thông tin cá nhân của khách. `today` và các mốc ngày tính theo `config.timezone` (không theo giờ máy khách).

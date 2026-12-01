@@ -951,6 +951,8 @@ function createFakeModels() {
           if (filters.date && b.date !== filters.date) return false;
           if (filters.from && b.date < filters.from) return false;
           if (filters.to && b.date > filters.to) return false;
+          if (filters.record === 'none' && s.records.some((r) => r.bookingId === b.id)) return false;
+          if (filters.record === 'done' && !s.records.some((r) => r.bookingId === b.id)) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
             const customer = s.users.find((u) => u.id === b.ownerId);
@@ -973,6 +975,58 @@ function createFakeModels() {
           petSpecies: pet ? pet.species : null, customerName: customer ? customer.fullName : null,
           notes: b.notes, hasMedicalRecord: s.records.some((r) => r.bookingId === b.id),
           providerId: b.providerId, providerName: provider ? provider.name : null
+        };
+      },
+      async getVetOverview(vetId, { today, weekEnd, thirtyDaysAgo }) {
+        const myBookings = s.bookings.filter((b) => b.vetId === vetId);
+        const todayBookings = myBookings.filter((b) => b.date === today);
+        const countStatus = (st) => todayBookings.filter((b) => b.status === st).length;
+        const hasMr = (bId) => s.records.some((r) => r.bookingId === bId);
+        const upcomingRows = myBookings
+          .filter((b) => b.date >= today && (b.status === 'pending' || b.status === 'confirmed'))
+          .sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id))
+          .slice(0, 5)
+          .map((b) => {
+            const pet = s.pets.find((p) => p.id === b.petId);
+            return {
+              id: b.id,
+              code: b.code,
+              date: b.date,
+              time: b.time,
+              status: b.status,
+              serviceName: b.serviceName,
+              petName: b.petName,
+              petSpecies: pet ? pet.species : null,
+              hasMedicalRecord: hasMr(b.id)
+            };
+          });
+        const myRecords = s.records.filter((r) => r.vetId === vetId);
+        const u = s.users.find((x) => x.id === vetId);
+        const pr = u && u.providerId ? s.providers.find((p) => p.id === u.providerId) : null;
+        return {
+          vet: { name: u ? u.fullName : '' },
+          facility: pr ? { id: pr.id, name: pr.name, isActive: pr.isActive !== false } : null,
+          bookings: {
+            today: {
+              pending: countStatus('pending'),
+              confirmed: countStatus('confirmed'),
+              completed: countStatus('completed'),
+              cancelled: countStatus('cancelled'),
+              no_show: countStatus('no_show'),
+              total: todayBookings.length
+            },
+            upcoming7Days: myBookings.filter(
+              (b) => (b.status === 'pending' || b.status === 'confirmed') && b.date >= today && b.date <= weekEnd
+            ).length,
+            needsRecord: myBookings.filter(
+              (b) => (b.status === 'confirmed' || b.status === 'completed') && b.date <= today && !hasMr(b.id)
+            ).length
+          },
+          records: {
+            total: myRecords.length,
+            last30Days: myRecords.filter((r) => (r.visitDate || '') >= thirtyDaysAgo).length
+          },
+          upcoming: upcomingRows
         };
       }
     },
