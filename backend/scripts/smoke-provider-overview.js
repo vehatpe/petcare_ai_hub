@@ -78,7 +78,7 @@ async function run() {
       const email = `pv_ov${n}_${runId}@example.com`;
       const reg = await call('POST', '/auth/register', { body: {
         role: 'provider', fullName: `Smoke Overview ${n}`, email, phone: `09${n}${runId.slice(-7)}`, password: pw,
-        orgName: `Smoke Overview Clinic ${n} ${runId}`, orgType: 'clinic', orgArea: 'Quận 1, TP.HCM', licenseNo: `SMK-${n}-${runId}`, taxCode: `03${n}${runId}` } });
+        orgName: `Smoke Overview Clinic ${n} ${runId}`, orgType: 'clinic', orgArea: 'Quận 1, TP.HCM', licenseNo: `SMK-${n}-${runId}`, taxCode: `03${n}${runId.slice(-7)}` } });
       assertOk(reg.status === 201, `register provider ${n}: ${reg.status}`);
       userIds.push(reg.data.user.id);
       const ap = await call('POST', `/admin/users/${reg.data.user.id}/approve`, { token: adminToken });
@@ -132,9 +132,10 @@ async function run() {
     let seq = 0;
     const mkBooking = async (provider, serviceId, date, status) => {
       seq += 1;
-      await q(`INSERT INTO dbo.Bookings (BookingCode, UserId, ServiceId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status, ProviderId)
-               VALUES (@code,@uid,@sid,N'Bi',N'Dịch vụ smoke',N'Smoke',100000,CAST(@d AS DATE),'09:00',@st,@pid)`, {
-        code: [sql.Char(11), `BK-${runId}${String(seq).padStart(3, '0')}`.slice(0, 11)], uid: [sql.UniqueIdentifier, custId],
+      await q(`INSERT INTO dbo.Bookings (BookingCode, UserId, ServiceId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status, ProviderId, CancelledBy, CancelledAt)
+               VALUES (@code,@uid,@sid,N'Bi',N'Dịch vụ smoke',N'Smoke',100000,CAST(@d AS DATE),'09:00',@st,@pid,
+                       CASE WHEN @st = 'cancelled' THEN 'provider' END, CASE WHEN @st = 'cancelled' THEN SYSUTCDATETIME() END)`, {
+        code: [sql.Char(11), `BK-${runId.slice(-5)}${String(seq).padStart(3, '0')}`], uid: [sql.UniqueIdentifier, custId],
         sid: [sql.VarChar(50), serviceId], d: [sql.VarChar(10), date], st: [sql.VarChar(10), status], pid: [sql.VarChar(50), provider] });
     };
     for (const [date, st] of [[today, 'pending'], [today, 'pending'], [today, 'confirmed'], [today, 'completed'], [today, 'cancelled'], [today, 'no_show'],

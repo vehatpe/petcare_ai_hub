@@ -200,11 +200,18 @@
       clearErrors();
       refreshButtons();
       try {
+        const sent = {};
+        Object.keys(changes).forEach((k) => { sent[k] = el[k].value; }); // giá trị ô tại thời điểm gửi
         const user = await AuthService.updateProfile(changes);
         serverUser = user;
         renderAvatar(user);
         renderSummary(user);
-        renderForm(user);
+        // Chỉ nhận giá trị server cho ô đã gửi và chưa bị gõ tiếp; ô đang gõ giữ nguyên.
+        Object.keys(sent).forEach((k) => {
+          if (el[k].value === sent[k]) el[k].value = user[k] || '';
+        });
+        clearErrors();
+        refreshButtons();
         Toast.success('Đã cập nhật thông tin tài khoản.');
       } catch (err) {
         handleError(err);
