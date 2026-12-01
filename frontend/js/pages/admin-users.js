@@ -152,14 +152,20 @@ document.addEventListener('DOMContentLoaded', () => {
     let facilityBlock = '';
     if (u.role === 'provider' && u.facility) {
       const f = u.facility;
-      const rows = [
-        ['Địa chỉ', f.address],
-        ['SĐT cơ sở', f.phone],
-        ['Số GP', f.licenseNo],
-        ['MST', f.taxCode],
-        ['Mô tả', f.description]
-      ];
-      facilityBlock = `<div class="admin-facility">${rows.map((r) => `<p class="pet-summary" style="margin-bottom: 2px;"><strong>${r[0]}:</strong> ${r[1] ? esc(r[1]) : '<em>Chưa cập nhật</em>'}</p>`).join('')}</div>`;
+      const empty = '<span class="admin-facility-empty">Chưa cập nhật</span>';
+      const val = (v) => (v ? esc(v) : empty);
+      const updated = f.updatedAt ? esc(Fmt.dateTime(f.updatedAt)) : empty;
+      const desc = f.description
+        ? `<span class="admin-facility-desc" title="${esc(f.description)}">${esc(f.description)}</span>`
+        : empty;
+      facilityBlock = `<div class="admin-facility">
+        <p><strong>Địa chỉ:</strong> ${val(f.address)}</p>
+        <p><strong>SĐT cơ sở:</strong> ${val(f.phone)}</p>
+        <p><strong>Số GP:</strong> ${val(f.licenseNo)}</p>
+        <p><strong>MST:</strong> ${val(f.taxCode)}</p>
+        <p><strong>Cập nhật hồ sơ:</strong> ${updated}</p>
+        <p><strong>Mô tả:</strong> ${desc}</p>
+      </div>`;
     }
     const phoneLabel = u.role === 'provider' && u.facility ? 'SĐT tài khoản' : 'SĐT';
 

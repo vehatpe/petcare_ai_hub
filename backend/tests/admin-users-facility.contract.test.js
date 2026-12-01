@@ -93,7 +93,7 @@ function openPage(app, { token, user }, handler) {
     vm.runInContext(fs.readFileSync(p, 'utf8'), ctx, { filename: p });
   }
   return {
-    el: (id) => document.getElementById(id), calls,
+    el: (id) => document.getElementById(id), calls, ctx,
     async boot() { for (const fn of dl) fn({}); await new Promise((r) => setTimeout(r, 60)); }
   };
 }
@@ -128,6 +128,7 @@ test('S32 admin-users: khối hồ sơ cơ sở hiện hành', async (t) => {
 
   const page = openPage(app, session);
   await page.boot();
+  const ctxFmt = page.ctx.Fmt;
   const html = page.el('userListContainer')._html;
 
   const card = (name) => {
@@ -158,5 +159,27 @@ test('S32 admin-users: khối hồ sơ cơ sở hiện hành', async (t) => {
 
   await t.test('provider chờ duyệt: không có khối hồ sơ cơ sở', () => {
     assert.ok(!card('Chủ 3').includes('admin-facility'));
+  });
+
+  await t.test('S32.1 F4: khối hồ sơ không còn style=; lớp mới đều có CSS', () => {
+    const blocks = html.split('<div class="admin-facility">').slice(1).map((b) => b.slice(0, b.indexOf('</div>')));
+    assert.equal(blocks.length, 2, 'đúng 2 provider đã duyệt có khối hồ sơ');
+    for (const b of blocks) assert.ok(!/style=/.test(b), 'khối hồ sơ không có style=');
+    const css = fs.readFileSync(path.join(FRONTEND, 'css', 'dashboard.css'), 'utf8') + fs.readFileSync(path.join(FRONTEND, 'css', 'pages.css'), 'utf8');
+    for (const cls of ['admin-facility', 'admin-facility-desc', 'admin-facility-empty']) {
+      assert.ok(new RegExp(`\\.${cls}\\b`).test(css), `thiếu CSS .${cls}`);
+    }
+    assert.match(css, /\.admin-facility-desc\s*\{[^}]*line-clamp:\s*2/);
+  });
+
+  await t.test('S32.1 F4: Mô tả cắt gọn có title đầy đủ; dòng "Cập nhật hồ sơ" đúng giờ; chưa có → "Chưa cập nhật"', () => {
+    const h = card('Chủ 1');
+    assert.match(h, /class="admin-facility-desc" title="[^"]*Mô tả[^"]*"/);
+    assert.ok(!/title="[^"]*<img/.test(h), 'title đã được thoát HTML');
+    assert.ok(h.includes('Cập nhật hồ sơ'));
+    const expected = ctxFmt.dateTime(put.data.updatedAt);
+    assert.ok(expected && h.includes(expected), `hiện ${expected}`);
+    const h2 = card('Chủ 2');
+    assert.match(h2, /Cập nhật hồ sơ:<\/strong> <span class="admin-facility-empty">Chưa cập nhật/);
   });
 });
