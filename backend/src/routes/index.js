@@ -89,6 +89,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/provider/bookings', provider, c.booking.listForProvider);
 
   const vet = [authenticate, requireRole('vet')];
+  r.get('/vet/overview', vet, c.health.getVetOverview);
   r.get('/vet/bookings', vet, c.health.listVetBookings);
   r.get('/vet/bookings/:id', vet, uuidParam('id'), c.health.getVetBookingDetail);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);

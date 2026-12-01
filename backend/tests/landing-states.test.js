@@ -385,6 +385,8 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     assert.match(adminHero, /Tổng quan quản trị/, 'admin hero must include Tổng quan quản trị');
     const adminPcard = envAdmin.dom.getElementById('pcardContent').innerHTML;
     assert.match(adminPcard, /pages\/admin-partners\.html/);
+    assert.doesNotMatch(adminPcard, /đang được xây dựng|sẽ sớm ra mắt/);
+    assert.doesNotMatch(envAdmin.dom.getElementById('heroSub').textContent, /đang được xây dựng/);
 
     // Provider
     const envProvider = setupTestEnvironment({ currentUser: { fullName: 'Phòng khám PetCare', role: 'provider' } });
@@ -398,19 +400,32 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     const providerPcard = envProvider.dom.getElementById('pcardContent').innerHTML;
     assert.match(providerPcard, /pages\/provider-vets\.html/);
     assert.match(providerPcard, /pages\/provider-dashboard\.html/);
+    assert.doesNotMatch(providerPcard, /đang được xây dựng|sẽ sớm ra mắt/);
+    assert.doesNotMatch(providerPcard, /vai trò provider/);
 
-    // Vet: does not have extra link
+    // Vet: has vet-dashboard + vet-bookings, does not have admin/provider links
     const envVet = setupTestEnvironment({ currentUser: { fullName: 'BS. Tiến', role: 'vet' } });
     envVet.triggerDomContentLoaded();
     const vetHero = envVet.dom.getElementById('heroActions').innerHTML;
+    assert.match(vetHero, /pages\/vet-dashboard\.html/);
+    assert.match(vetHero, /btn-primary[^>]*>Tổng quan</);
+    assert.match(vetHero, /pages\/vet-bookings\.html/);
+    assert.match(vetHero, /btn-outline[^>]*>Lịch khám của tôi</);
     assert.doesNotMatch(vetHero, /admin-partners\.html/);
     assert.doesNotMatch(vetHero, /provider-vets\.html/);
+    const vetPcard = envVet.dom.getElementById('pcardContent').innerHTML;
+    assert.match(vetPcard, /pages\/vet-dashboard\.html/);
+    assert.doesNotMatch(vetPcard, /đang được xây dựng|sẽ sớm ra mắt/);
     for (const [who, env] of [['vet', envVet], ['admin', envAdmin]]) {
       assert.doesNotMatch(env.dom.getElementById('heroActions').innerHTML, /provider-dashboard\.html/, `${who} không thấy nút Tổng quan của provider`);
+    }
+    for (const [who, env] of [['provider', envProvider], ['admin', envAdmin]]) {
+      assert.doesNotMatch(env.dom.getElementById('heroActions').innerHTML, /vet-dashboard\.html/, `${who} không thấy nút Tổng quan của vet`);
     }
     const envCustomer = setupTestEnvironment({ currentUser: { fullName: 'Chủ nuôi', role: 'customer' } });
     envCustomer.triggerDomContentLoaded();
     assert.doesNotMatch(envCustomer.dom.getElementById('heroActions').innerHTML, /provider-dashboard\.html/);
+    assert.doesNotMatch(envCustomer.dom.getElementById('heroActions').innerHTML, /vet-dashboard\.html/);
   });
 
   await t.test('landing.js sets authReady in all branches', async (subTest) => {

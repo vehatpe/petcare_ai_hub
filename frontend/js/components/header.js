@@ -6,7 +6,11 @@
 (function () {
   'use strict';
 
-  const DASHBOARD_BY_ROLE = { customer: 'customer-dashboard.html', provider: 'provider-dashboard.html' };
+  const DASHBOARD_BY_ROLE = {
+    customer: 'customer-dashboard.html',
+    provider: 'provider-dashboard.html',
+    vet: 'vet-dashboard.html'
+  };
   const ROLE_LABEL = { customer: 'Chủ nuôi', provider: 'Đối tác dịch vụ', vet: 'Bác sĩ thú y', admin: 'Quản trị viên' };
 
   const esc = Fmt.esc;
@@ -161,6 +165,11 @@
         isActive: currentFile === 'provider-vets.html'
       });
     } else if (user.role === 'vet') {
+      items.push({
+        href: url('vet-dashboard.html'),
+        text: 'Tổng quan',
+        isActive: currentFile === 'vet-dashboard.html'
+      });
       items.push({
         href: url('vet-bookings.html'),
         text: 'Lịch khám của tôi',
