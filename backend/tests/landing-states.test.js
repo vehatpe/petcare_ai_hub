@@ -196,6 +196,7 @@ function setupTestEnvironment({ currentUser = null, petListImpl = async () => []
     dom,
     documentElement,
     context,
+    docListeners,
     AuthService,
     PetService,
     getListCallCount: () => listCallCount,
@@ -1013,7 +1014,7 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
         currentUser: { id: 'u1', role: 'customer', fullName: 'Nguyễn Minh' },
         petListImpl: async () => pets,
       });
-      env.window.sessionStorage = {
+      env.context.window.sessionStorage = {
         getItem: (k) => (store.has(k) ? store.get(k) : null),
         setItem: (k, v) => store.set(k, String(v)),
       };
@@ -1022,7 +1023,7 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
 
     await subTest.test('1 pet: pcardNav is hidden', async () => {
       const { env } = setupWithStorage({ pets: [twoPets[0]] });
-      await env.triggerDomReady();
+      env.triggerDomContentLoaded();
       await new Promise((r) => setTimeout(r, 20));
       const pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
       assert.ok(pcardHtml.includes('id="pcardNav" hidden'), 'pcardNav must have hidden attribute for 1 pet');
@@ -1030,7 +1031,7 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
 
     await subTest.test('2 pets: cycles forward and backward and syncs both columns', async () => {
       const { env } = setupWithStorage({ pets: twoPets });
-      await env.triggerDomReady();
+      env.triggerDomContentLoaded();
       await new Promise((r) => setTimeout(r, 20));
 
       let pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
@@ -1075,7 +1076,7 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
         pets: twoPets,
         initialStorage: { petcare_landing_pet_id: 'pet-2' },
       });
-      await env.triggerDomReady();
+      env.triggerDomContentLoaded();
       await new Promise((r) => setTimeout(r, 20));
       const pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
       assert.ok(pcardHtml.includes('2 / 2') && pcardHtml.includes('Mochi'), 'Restores Mochi from sessionStorage');
