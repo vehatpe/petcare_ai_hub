@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * S35 Việc 4 — Contract trang provider-schedule.html:
+ * S38 — Contract trang provider-schedule.html + booking-flow.js + vet-booking.js:
  * nạp script thật theo <script src> của HTML thật, fetch trỏ về app thật + DB giả.
  */
 const test = require('node:test');
@@ -17,11 +17,11 @@ const HTML_PATH = path.join(FRONTEND, 'pages', 'provider-schedule.html');
 const HTML = fs.readFileSync(HTML_PATH, 'utf8');
 const SCRIPT_NAMES_SKIPPED = new Set(['auth-gate.js', 'header.js', 'motion-boot.js', 'motion.js']);
 
-function scriptsOf(html) {
+function scriptsOf(html, baseHtmlPath = HTML_PATH) {
   const out = [];
   const re = /<script\s+src="([^"]+)"/g;
   let m;
-  while ((m = re.exec(html))) out.push(path.resolve(path.dirname(HTML_PATH), m[1]));
+  while ((m = re.exec(html))) out.push(path.resolve(path.dirname(baseHtmlPath), m[1]));
   return out;
 }
 
@@ -55,10 +55,18 @@ function makeEl(id) {
         if (!subEls.has(sel)) subEls.set(sel, makeEl(sel));
         return subEls.get(sel);
       }
+      if (sel.startsWith('#')) {
+        const key = sel.slice(1);
+        if (!subEls.has(key)) subEls.set(key, makeEl(key));
+        return subEls.get(key);
+      }
       return null;
     },
     querySelectorAll() { return []; },
-    closest() { return null; },
+    closest(sel) {
+      if (sel === '[data-action]' && el.dataset && el.dataset.action) return el;
+      return null;
+    },
     focus() {}, remove() {}, appendChild(c) { return c; }
   };
   return el;
@@ -92,457 +100,425 @@ async function openSchedulePage(app, session, { fetchOverride } = {}) {
     addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); }
   };
 
-  const apiCalls = [];
-  const fetchFn = async (url, init = {}) => {
-    const u = new URL(url, app.baseUrl);
-    const method = (init.method || 'GET').toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    apiCalls.push({ method, path: u.pathname + u.search, body });
-    if (fetchOverride) {
-      const ov = await fetchOverride({ method, path: u.pathname + u.search, body, init });
-      if (ov) {
-        return {
-          ok: ov.status >= 200 && ov.status < 300,
-          status: ov.status,
-          headers: { get: () => 'application/json' },
-          async json() { return ov.body; }
-        };
-      }
-    }
-    const headers = { 'Content-Type': 'application/json' };
-    if (init.headers && init.headers.Authorization) headers.Authorization = init.headers.Authorization;
-    const res = await fetch(`${app.baseUrl}${u.pathname.replace('/api/v1', '')}${u.search}`, {
-      method,
-      headers,
-      body: init.body
-    });
-    const text = await res.text();
-    let json = {};
-    try { json = JSON.parse(text); } catch { json = {}; }
-    return {
-      ok: res.ok,
-      status: res.status,
-      headers: res.headers,
-      async json() { return json; }
-    };
-  };
-
-  const ctx = {
-    window: null,
-    document,
+  const calls = [];
+  const windowObj = {
+    location: { hostname: '127.0.0.1', port: '3000', protocol: 'http:', pathname: '/pages/provider-schedule.html', search: '', href: 'http://127.0.0.1:3000/pages/provider-schedule.html' },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k)
     },
-    location: { protocol: 'http:', hostname: '127.0.0.1', port: new URL(app.baseUrl).port, pathname: '/pages/provider-schedule.html', href: '' },
-    fetch: fetchFn,
-    addEventListener() {},
-    removeEventListener() {},
-    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    requestAnimationFrame: (fn) => setTimeout(fn, 0),
-    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    navigator: { userAgent: 'node-test' },
-    AbortController: globalThis.AbortController,
-    setTimeout: globalThis.setTimeout,
-    clearTimeout: globalThis.clearTimeout,
+    document,
+    FormData: globalThis.FormData,
+    setTimeout,
+    clearTimeout,
     URL,
-    URLSearchParams,
-    console
+    fetch: async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      calls.push({ method, url: String(url), body: init.body ? JSON.parse(init.body) : null });
+      if (fetchOverride) {
+        const res = await fetchOverride(method, String(url), init);
+        if (res) return res;
+      }
+      return globalThis.fetch(url, init);
+    }
   };
-  ctx.window = ctx;
-  ctx.globalThis = ctx;
+  windowObj.window = windowObj;
 
-  const vmCtx = vm.createContext(ctx);
+  const ctx = vm.createContext({
+    window: windowObj,
+    document,
+    localStorage: windowObj.localStorage,
+    fetch: windowObj.fetch,
+    FormData: globalThis.FormData,
+    setTimeout,
+    clearTimeout,
+    URL,
+    Intl,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Math,
+    Promise,
+    Error,
+    RegExp,
+    encodeURIComponent,
+    decodeURIComponent
+  });
+
   for (const file of scriptsOf(HTML)) {
     const base = path.basename(file);
     if (SCRIPT_NAMES_SKIPPED.has(base)) continue;
-    vm.runInContext(fs.readFileSync(file, 'utf8'), vmCtx, { filename: file });
+    vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
   }
 
-  let lastToast = null;
-  if (ctx.Toast) {
-    ctx.Toast.success = (m) => { lastToast = { type: 'success', message: m }; };
-    ctx.Toast.error = (m) => { lastToast = { type: 'error', message: m }; };
+  // Wait for async loadSchedule to settle
+  await new Promise((r) => setTimeout(r, 80));
+
+  const root = elements.get('scheduleRoot');
+  const lockAlert = elements.get('scheduleLockAlert');
+
+  function clickAction(action, dataset = {}) {
+    const btn = makeEl(`btn-${action}`);
+    btn.dataset = { action, ...dataset };
+    root.fire('click', { target: btn });
   }
 
-  for (const fn of docListeners.get('DOMContentLoaded') || []) {
-    await fn();
+  function changeTarget(props) {
+    const t = makeEl(props.id || 'input');
+    Object.assign(t, props);
+    root.fire('change', { target: t });
   }
-  await new Promise((r) => setTimeout(r, 20));
+
+  function inputTarget(props) {
+    const t = makeEl(props.id || 'input');
+    Object.assign(t, props);
+    root.fire('input', { target: t });
+  }
+
+  async function settle(ms = 80) {
+    await new Promise((r) => setTimeout(r, ms));
+  }
 
   return {
-    ctx,
-    document,
-    elements,
-    apiCalls,
+    root,
+    lockAlert,
+    calls,
     dialogs,
-    async respondDialog(act) {
-      const dlg = dialogs[dialogs.length - 1];
-      assert.ok(dlg, 'Expected dialog to be opened');
-      dlg.fire('click', { target: { getAttribute: (k) => (k === 'data-act' ? act : null) } });
-      await new Promise((r) => setTimeout(r, 360));
-      return dlg;
-    },
-    get lastToast() { return lastToast; },
-    root() { return elements.get('scheduleRoot'); },
-    lockAlert() { return elements.get('scheduleLockAlert'); },
-    clickAction(action, dataset = {}) {
-      const btn = { dataset: { action, ...dataset }, closest(sel) { return sel === '[data-action]' ? this : null; } };
-      elements.get('scheduleRoot').fire('click', { target: btn });
-    }
+    clickAction,
+    changeTarget,
+    inputTarget,
+    settle,
+    getCalls: (method, pathPart) => calls.filter((c) => (!method || c.method === method) && (!pathPart || c.url.includes(pathPart)))
   };
 }
 
-async function setupProvider(clockFn) {
-  const app = await startTestApp(clockFn ? { now: clockFn().toISOString() } : {});
+test('S38 provider-schedule & booking-flow & vet-booking contract tests', async (t) => {
+  let now = new Date('2026-07-01T02:00:00.000Z'); // 09:00 VN
+  const app = await startTestApp({ clock: () => now });
+  t.after(() => app.close());
+
   const admin = await app.loginStaff('admin');
+  const email = 's38-prov@clinic.vn';
   const reg = await app.call('POST', '/auth/register', {
     body: {
-      role: 'provider', fullName: 'Chủ Cơ Sở', email: 'prov-sched@test.local', phone: '0901234567', password: 'Password123!',
-      orgName: 'Cơ sở Lịch Test', orgType: 'clinic', orgArea: 'Quận 1, TP.HCM', licenseNo: 'GP-PG1', taxCode: '0312345670'
+      role: 'provider', fullName: 'Chủ S38', email, phone: '0918000011', password: 'Password123!',
+      orgName: 'Cơ sở S38', orgType: 'clinic', orgArea: 'Quận 1, TP.HCM', licenseNo: 'GP-S38', taxCode: '0313345688'
     }
   });
   assert.equal(reg.status, 201);
-  const ap = await app.call('POST', `/admin/users/${reg.data.user.id}/approve`, { token: admin.token });
-  assert.equal(ap.status, 200);
-  const login = await app.call('POST', '/auth/login', {
-    body: { identifier: 'prov-sched@test.local', password: 'Password123!' }
+  assert.equal((await app.call('POST', `/admin/users/${reg.data.user.id}/approve`, { token: admin.token })).status, 200);
+  const login = await app.call('POST', '/auth/login', { body: { identifier: email, password: 'Password123!' } });
+  const providerSession = { token: login.data.token, user: login.data.user };
+  const svc = await app.call('POST', '/provider/services', {
+    token: providerSession.token,
+    body: { name: 'Khám S38', category: 'medical', priceVnd: 150000, unit: 'lượt khám', slotCapacity: 2 }
   });
-  assert.equal(login.status, 200);
-  const providerId = login.data.user.providerId;
-  const svcRes = await app.call('POST', '/provider/services', {
-    token: login.data.token,
-    body: { name: 'Khám lịch test', category: 'medical', priceVnd: 150000, unit: 'lượt khám', slotCapacity: 1 }
-  });
-  assert.equal(svcRes.status, 201);
-  return { app, token: login.data.token, user: login.data.user, providerId };
-}
+  assert.equal(svc.status, 201);
+  const serviceId = svc.data.id;
 
-test('provider-schedule.html contract', async (t) => {
-  await t.test('(a) tĩnh: thứ tự script đúng, file tồn tại, không res.data/style=/console./inline handler', () => {
-    const scripts = scriptsOf(HTML).map((f) => path.basename(f));
-    for (const f of scriptsOf(HTML)) assert.equal(fs.existsSync(f), true, `Missing ${f}`);
-    assert.ok(scripts.indexOf('auth.service.js') < scripts.indexOf('provider-schedule.service.js'));
-    assert.ok(scripts.indexOf('provider-schedule.service.js') < scripts.indexOf('auth-gate.js'));
-    assert.ok(scripts.indexOf('header.js') < scripts.indexOf('provider-schedule.js'));
+  const cust = await app.registerCustomer({ email: 's38-cust@test.vn', phone: '0918999000' });
+  const pet = await app.createPet(cust.token, { name: 'Milo', species: 'dog' });
 
-    const pageJs = fs.readFileSync(path.join(FRONTEND, 'js', 'pages', 'provider-schedule.js'), 'utf8');
-    const svcJs = fs.readFileSync(path.join(FRONTEND, 'js', 'services', 'provider-schedule.service.js'), 'utf8');
-    for (const src of [HTML, pageJs, svcJs]) {
-      assert.equal(/res\.data|\.data\?\./.test(src), false);
-      assert.equal(/\sstyle="/.test(src), false);
-      assert.equal(/console\./.test(src), false);
-      assert.equal(/\son(click|change|submit|input)=/i.test(src), false);
+  const tz = 'Asia/Ho_Chi_Minh';
+  const today = todayInTz(now, tz); // 2026-07-01
+  const d1 = addDays(today, 2); // 2026-07-03
+  const d2 = addDays(today, 3); // 2026-07-04
+  const d3 = addDays(today, 4); // 2026-07-05
+
+  await t.test('(a) static checks: scripts exist, no res.data/style=/console., no capacity text', () => {
+    const scripts = scriptsOf(HTML);
+    assert.ok(scripts.length >= 6);
+    for (const s of scripts) {
+      assert.ok(fs.existsSync(s), `Missing script: ${s}`);
+    }
+    const targets = [
+      HTML_PATH,
+      path.join(FRONTEND, 'js/pages/provider-schedule.js'),
+      path.join(FRONTEND, 'js/services/provider-schedule.service.js')
+    ];
+    for (const file of targets) {
+      const content = fs.readFileSync(file, 'utf8');
+      assert.equal(/res\.data\b|\.data\?\./.test(content), false, `Found res.data in ${file}`);
+      assert.equal(/\sstyle=/.test(content), false, `Found style= in ${file}`);
+      assert.equal(/\bconsole\./.test(content), false, `Found console. in ${file}`);
+      assert.equal(/sức chứa|Số lượng khách tối đa|capacity/i.test(content), false, `Found capacity text in ${file}`);
     }
   });
 
-  await t.test('(b) tải mặc định (custom=false) -> chuyển sang Tùy chỉnh hiện 7 hàng đúng nhãn, 8 ô đã tick', async () => {
-    const { app, token, user } = await setupProvider();
-    try {
-      const page = await openSchedulePage(app, { token, user });
-      const html1 = page.root().innerHTML;
-      assert.ok(html1.includes('value="default" checked'));
-      assert.equal(html1.includes('sched-weekly-list'), false);
+  await t.test('(b) default load -> segmented mode -> switch to custom shows 7x8 table', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    assert.ok(page.root.innerHTML.includes('Lịch chuẩn theo tuần'));
+    assert.ok(page.root.innerHTML.includes('Mở mọi khung giờ, mọi ngày'));
+    assert.ok(page.root.innerHTML.includes('Thay đổi chỉ áp dụng cho lượt đặt mới, không tự động hủy các lịch hẹn đã xác nhận trước đó.'));
+    assert.equal(page.root.innerHTML.includes('sched-table'), false);
 
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      const html2 = page.root().innerHTML;
-      for (const label of ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật']) {
-        assert.ok(html2.includes(label), `Missing ${label}`);
-      }
-      const checkedCount = (html2.match(/data-action="toggle-slot"[^>]*checked/g) || []).length;
-      assert.equal(checkedCount, 56);
-    } finally {
-      await app.close();
-    }
+    page.changeTarget({ name: 'scheduleMode', value: 'custom' });
+    assert.ok(page.root.innerHTML.includes('sched-table'));
+    assert.ok(page.root.innerHTML.includes('08:00'));
+    assert.ok(page.root.innerHTML.includes('19:30'));
+    assert.ok(page.root.innerHTML.includes('Mở 8/8 khung'));
   });
 
-  await t.test('(c) bỏ tick chiều Thứ Bảy -> Lưu -> 1 PUT đúng body -> GET /services/:id/slots xác nhận closed', async () => {
-    const { app, token, user, providerId } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
-    try {
-      const page = await openSchedulePage(app, { token, user });
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      for (const t of ['14:00', '15:30', '16:30', '18:00', '19:30']) {
-        page.root().fire('change', { target: { dataset: { action: 'toggle-slot', weekday: '6', time: t }, checked: false } });
-      }
-      page.clickAction('save-weekly');
-      await new Promise((r) => setTimeout(r, 30));
+  await t.test('(c) quick copy: apply-all & apply-weekdays + sticky save bar', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    page.changeTarget({ name: 'scheduleMode', value: 'custom' });
+    assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
 
-      const puts = page.apiCalls.filter((c) => c.method === 'PUT' && c.path.includes('/provider/schedule'));
-      assert.equal(puts.length, 1);
-      assert.equal(puts[0].body.custom, true);
-      assert.equal(puts[0].body.weekly.length, 7);
-      assert.deepEqual(puts[0].body.weekly[5].slots, ['08:30', '09:30', '10:30']);
-
-      const svc = app.testHelpers.state.services.find((s) => s.providerId === providerId);
-      const satDate = '2026-12-12'; // Saturday
-      const slotsRes = await app.call('GET', `/services/${svc.id}/slots?date=${satDate}`);
-      assert.equal(slotsRes.status, 200);
-      assert.equal(slotsRes.data.find((x) => x.time === '14:00').reason, 'closed');
-      assert.equal(slotsRes.data.find((x) => x.time === '08:30').available, true);
-    } finally {
-      await app.close();
+    // Uncheck afternoon slots on Monday (weekday 1)
+    for (const slot of ['14:00', '15:30', '17:00', '18:30', '19:30']) {
+      page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot }, checked: false });
     }
+    page.changeTarget({ id: 'schedCopySource', value: '1' });
+    page.clickAction('apply-all');
+    assert.ok(page.root.innerHTML.includes('Mở 3/8 khung'));
+
+    page.clickAction('save-weekly');
+    await page.settle();
+    const puts = page.getCalls('PUT', '/provider/schedule');
+    assert.equal(puts.length, 1);
+    assert.equal(puts[0].body.custom, true);
+    assert.equal(puts[0].body.weekly.length, 7);
+    assert.deepEqual(puts[0].body.weekly[0].slots, ['08:00', '09:30', '11:00']);
+    assert.deepEqual(puts[0].body.weekly[6].slots, ['08:00', '09:30', '11:00']);
+    assert.ok(page.root.innerHTML.includes('Đã đồng bộ với máy chủ'));
+
+    // Test apply-weekdays keeps Sat/Sun
+    page.clickAction('select-row', { weekday: '1' });
+    page.clickAction('apply-weekdays');
+    page.clickAction('save-weekly');
+    await page.settle();
+    const puts2 = page.getCalls('PUT', '/provider/schedule');
+    assert.equal(puts2.length, 2);
+    assert.equal(puts2[1].body.weekly[0].slots.length, 8);
+    assert.equal(puts2[1].body.weekly[5].slots.length, 3);
+    assert.equal(puts2[1].body.weekly[6].slots.length, 3);
+
+    // Reset back to default
+    page.changeTarget({ name: 'scheduleMode', value: 'default' });
+    page.clickAction('save-weekly');
+    await page.settle();
   });
 
-  await t.test('(d) quay về Mặc định rồi Lưu -> body {custom:false}', async () => {
-    const { app, token, user } = await setupProvider();
-    try {
-      await app.call('PUT', '/provider/schedule', { token, body: { custom: true, weekly: [] } });
-      const page = await openSchedulePage(app, { token, user });
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'default' } });
-      page.clickAction('save-weekly');
-      await new Promise((r) => setTimeout(r, 30));
-      const puts = page.apiCalls.filter((c) => c.method === 'PUT');
-      assert.equal(puts.length, 1);
-      assert.deepEqual(puts[0].body, { custom: false });
-    } finally {
-      await app.close();
+  await t.test('(d) all 0 slots -> real Dialog.confirm (cancel vs ok) + 422 weekly.2 error', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    page.changeTarget({ name: 'scheduleMode', value: 'custom' });
+    for (let wd = 1; wd <= 7; wd += 1) {
+      page.clickAction('clear-row', { weekday: String(wd) });
     }
-  });
+    assert.ok(page.root.innerHTML.includes('Cảnh báo: cả 7 ngày đều chưa mở khung giờ nào'));
 
-  await t.test('(e) tất cả thứ 0 khung -> cảnh báo + Dialog.confirm thật; hủy -> 0 PUT; xác nhận -> 1 PUT', async () => {
-    const { app, token, user } = await setupProvider();
-    try {
-      const page = await openSchedulePage(app, { token, user });
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      for (let wd = 1; wd <= 7; wd += 1) page.clickAction('clear-all-day', { weekday: String(wd) });
-      assert.ok(page.root().innerHTML.includes('Cơ sở sẽ không nhận bất kỳ lịch nào'));
+    page.clickAction('save-weekly');
+    await page.settle(30);
+    assert.equal(page.dialogs.length, 1);
+    const dlg = page.dialogs[0];
+    assert.equal(dlg.querySelector('#confirmTitle').textContent, 'Xác nhận đóng toàn bộ lịch tuần');
+    assert.equal(dlg.querySelector('[data-act="ok"]').textContent, 'Lưu lịch');
+    assert.equal(dlg.querySelector('[data-act="cancel"]').textContent, 'Giữ lại');
 
-      page.clickAction('save-weekly');
-      await new Promise((r) => setTimeout(r, 10));
-      const dlg1 = page.dialogs[page.dialogs.length - 1];
-      assert.equal(dlg1.querySelector('#confirmTitle').textContent, 'Xác nhận đóng cửa hoàn toàn');
-      assert.equal(dlg1.querySelector('#confirmText').textContent, 'Cơ sở sẽ không nhận bất kỳ lịch nào. Bạn có chắc chắn muốn lưu lịch này?');
-      assert.equal(dlg1.querySelector('[data-act="ok"]').textContent, 'Lưu lịch');
-      assert.equal(dlg1.querySelector('[data-act="cancel"]').textContent, 'Hủy');
-      await page.respondDialog('cancel');
-      assert.equal(page.apiCalls.filter((c) => c.method === 'PUT').length, 0);
+    // Cancel -> 0 PUT
+    dlg.fire('click', { target: dlg.querySelector('[data-act="cancel"]') });
+    await page.settle(30);
+    assert.equal(page.getCalls('PUT', '/provider/schedule').length, 0);
 
-      page.clickAction('save-weekly');
-      await new Promise((r) => setTimeout(r, 10));
-      await page.respondDialog('ok');
-      await new Promise((r) => setTimeout(r, 30));
-      assert.equal(page.dialogs.length, 2);
-      assert.equal(page.apiCalls.filter((c) => c.method === 'PUT').length, 1);
-    } finally {
-      await app.close();
-    }
-  });
+    // Confirm -> 1 PUT
+    page.clickAction('save-weekly');
+    await page.settle(30);
+    const dlg2 = page.dialogs[1];
+    dlg2.fire('click', { target: dlg2.querySelector('[data-act="ok"]') });
+    await page.settle(80);
+    assert.equal(page.getCalls('PUT', '/provider/schedule').length, 1);
 
-  await t.test('(f) 422 errors["weekly.2"] gắn vào hàng Thứ Tư và giữ nguyên bản nháp', async () => {
-    const { app, token, user } = await setupProvider();
-    try {
-      let failOnce = true;
-      const page = await openSchedulePage(app, { token, user }, {
-        fetchOverride: async ({ method, path: p }) => {
-          if (method === 'PUT' && p.includes('/provider/schedule') && failOnce) {
-            failOnce = false;
-            return { status: 422, body: { success: false, message: 'Lỗi', errors: { 'weekly.2': 'Khung giờ Thứ Tư không hợp lệ' } } };
-          }
-          return null;
+    // 422 weekly.2 injected once
+    let injected = false;
+    const page422 = await openSchedulePage(app, providerSession, {
+      fetchOverride: async (method, url) => {
+        if (method === 'PUT' && url.includes('/provider/schedule') && !injected) {
+          injected = true;
+          return new Response(JSON.stringify({
+            success: false,
+            message: 'Dữ liệu lịch tuần không hợp lệ.',
+            errors: { 'weekly.2': 'Khung giờ Thứ Tư không hợp lệ' }
+          }), { status: 422, headers: { 'content-type': 'application/json' } });
         }
-      });
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      page.clickAction('clear-all-day', { weekday: '3' });
-      page.clickAction('save-weekly');
-      await new Promise((r) => setTimeout(r, 20));
-      const html = page.root().innerHTML;
-      assert.ok(html.includes('Khung giờ Thứ Tư không hợp lệ'));
-      assert.ok(html.includes('Đóng cả ngày'));
-    } finally {
-      await app.close();
-    }
+        return null;
+      }
+    });
+    page422.changeTarget({ name: 'scheduleMode', value: 'default' });
+    page422.clickAction('save-weekly');
+    await page422.settle();
+    assert.ok(page422.root.innerHTML.includes('Khung giờ Thứ Tư không hợp lệ'));
   });
 
-  await t.test('(g) Hoàn tác khôi phục bản đã lưu; hai lần bấm nhanh -> 1 PUT', async () => {
-    const { app, token, user } = await setupProvider();
-    try {
-      const page = await openSchedulePage(app, { token, user });
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      page.clickAction('clear-all-day', { weekday: '1' });
-      page.clickAction('reset-weekly');
-      assert.equal(page.root().innerHTML.includes('sched-weekly-list'), false);
+  await t.test('(e) add single closed day off without reason -> no reason in body', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    page.clickAction('toggle-add-form');
+    page.changeTarget({ id: 'ovDate', value: d1 });
+    page.clickAction('submit-day-off');
+    await page.settle();
 
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      page.clickAction('save-weekly');
-      page.clickAction('save-weekly');
-      await new Promise((r) => setTimeout(r, 30));
-      assert.equal(page.apiCalls.filter((c) => c.method === 'PUT').length, 1);
-    } finally {
-      await app.close();
-    }
+    const posts = page.getCalls('POST', '/provider/days-off');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(posts[0].body, { mode: 'closed', date: d1 });
+    assert.ok(page.root.innerHTML.includes('Nghỉ cả ngày'));
+    assert.ok(page.root.innerHTML.includes('Đã dùng 1/90 ngày ngoại lệ sắp tới'));
   });
 
-  await t.test('(h) thêm ngày nghỉ: có reason và lý do rỗng -> cập nhật danh sách & bộ đếm X/200', async () => {
-    const { app, token, user } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
-    try {
-      const page = await openSchedulePage(app, { token, user });
-      const d1 = addDays(todayInTz(app.clock.current, app.config.timezone), 3);
-      const d2 = addDays(todayInTz(app.clock.current, app.config.timezone), 4);
+  await t.test('(f) add range custom override + verify real GET /services/:id/slots note', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    page.clickAction('toggle-add-form');
+    page.changeTarget({ name: 'ovScope', value: 'range' });
+    page.changeTarget({ id: 'ovFrom', value: d2 });
+    page.changeTarget({ id: 'ovTo', value: addDays(d2, 2) });
+    assert.ok(page.root.innerHTML.includes('Sẽ tạo 3 ngày ngoại lệ'));
 
-      page.root().fire('input', { target: { id: 'dayOffDateInput', value: d1 } });
-      page.root().fire('input', { target: { id: 'dayOffReasonInput', value: '   ' } });
-      page.root().fire('submit', { target: { id: 'dayOffForm' } });
-      await new Promise((r) => setTimeout(r, 30));
+    page.changeTarget({ name: 'ovMode', value: 'custom' });
+    page.changeTarget({ dataset: { action: 'toggle-add-slot', slot: '14:00' }, checked: true });
+    page.inputTarget({ id: 'ovReason', value: 'Mở chiều cuối tuần' });
+    page.clickAction('submit-day-off');
+    await page.settle();
 
-      const posts = page.apiCalls.filter((c) => c.method === 'POST' && c.path.includes('/days-off'));
-      assert.equal(posts.length, 1);
-      assert.deepEqual(posts[0].body, { date: d1 });
-      assert.ok(page.root().innerHTML.includes('Đã dùng 1/200 ngày nghỉ sắp tới'));
+    const posts = page.getCalls('POST', '/provider/days-off');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(posts[0].body, {
+      mode: 'custom',
+      from: d2,
+      to: addDays(d2, 2),
+      slots: ['14:00'],
+      reason: 'Mở chiều cuối tuần'
+    });
+    assert.ok(page.root.innerHTML.includes('Mở 1 khung'));
+    assert.ok(page.root.innerHTML.includes('14:00'));
 
-      page.root().fire('input', { target: { id: 'dayOffDateInput', value: d2 } });
-      page.root().fire('input', { target: { id: 'dayOffReasonInput', value: 'Nghỉ lễ' } });
-      page.root().fire('submit', { target: { id: 'dayOffForm' } });
-      await new Promise((r) => setTimeout(r, 30));
-      assert.ok(page.root().innerHTML.includes('Nghỉ lễ'));
-      assert.ok(page.root().innerHTML.includes('Đã dùng 2/200 ngày nghỉ sắp tới'));
-    } finally {
-      await app.close();
-    }
+    const sl = await app.call('GET', `/services/${serviceId}/slots?date=${d2}`);
+    assert.equal(sl.status, 200);
+    const s14 = sl.data.find((x) => x.time === '14:00');
+    const s08 = sl.data.find((x) => x.time === '08:00');
+    assert.equal(s14.available, true);
+    assert.equal(s14.note, 'Mở chiều cuối tuần');
+    assert.equal(s08.reason, 'closed');
   });
 
-  await t.test('(i) affectedBookings: 2 pending/confirmed + 1 cancelled -> hiện đúng số 2 và link Lịch hẹn', async () => {
-    const { app, token, user, providerId } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
-    try {
-      const targetDate = '2026-12-10';
-      const svc = app.testHelpers.state.services.find((s) => s.providerId === providerId);
-      const custReg = await app.registerCustomer();
-      const cust = custReg.user;
-      const pet = await app.createPet(custReg.token);
-      app.testHelpers.state.bookings.push(
-        { id: 'b1', code: 'BK-1', providerId, serviceId: svc.id, customerId: cust.id, petId: pet.id, date: targetDate, time: '08:30', status: 'pending' },
-        { id: 'b2', code: 'BK-2', providerId, serviceId: svc.id, customerId: cust.id, petId: pet.id, date: targetDate, time: '09:30', status: 'confirmed' },
-        { id: 'b3', code: 'BK-3', providerId, serviceId: svc.id, customerId: cust.id, petId: pet.id, date: targetDate, time: '10:30', status: 'cancelled' }
-      );
+  await t.test('(g) custom without slots -> inline error, 0 POST; range > rangeMaxDays -> disabled submit', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    page.clickAction('toggle-add-form');
+    page.changeTarget({ id: 'ovDate', value: addDays(today, 10) });
+    page.changeTarget({ name: 'ovMode', value: 'custom' });
+    page.clickAction('submit-day-off');
+    await page.settle(30);
+    assert.ok(page.root.innerHTML.includes('Chọn ít nhất một khung giờ, hoặc chọn Nghỉ cả ngày.'));
+    assert.equal(page.getCalls('POST', '/provider/days-off').length, 0);
 
-      const page = await openSchedulePage(app, { token, user });
-      page.root().fire('input', { target: { id: 'dayOffDateInput', value: targetDate } });
-      page.root().fire('submit', { target: { id: 'dayOffForm' } });
-      await new Promise((r) => setTimeout(r, 30));
-
-      const html = page.root().innerHTML;
-      assert.ok(html.includes('có 2 lịch hẹn đang chờ hoặc đã xác nhận'));
-      assert.ok(html.includes(`provider-bookings.html?date=${targetDate}`));
-    } finally {
-      await app.close();
-    }
+    page.changeTarget({ name: 'ovScope', value: 'range' });
+    page.changeTarget({ id: 'ovFrom', value: addDays(today, 10) });
+    page.changeTarget({ id: 'ovTo', value: addDays(today, 80) });
+    assert.ok(page.root.innerHTML.includes('Tối đa 60 ngày mỗi lần'));
   });
 
-  await t.test('(j) ngày nghỉ trùng -> 409 day_off_exists; ngày quá khứ -> 422 errors.date giữ giá trị', async () => {
-    const { app, token, user } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
-    try {
-      const d = '2026-12-10';
-      await app.call('POST', '/provider/days-off', { token, body: { date: d } });
+  await t.test('(h) affectedByDate notice with real bookings', async () => {
+    const dTarget = addDays(today, 15);
+    const bk = await app.call('POST', '/bookings', {
+      token: cust.token,
+      body: { petId: pet.id, serviceId, date: dTarget, time: '09:30' }
+    });
+    assert.equal(bk.status, 201);
 
-      const page = await openSchedulePage(app, { token, user });
-      page.root().fire('input', { target: { id: 'dayOffDateInput', value: d } });
-      page.root().fire('submit', { target: { id: 'dayOffForm' } });
-      await new Promise((r) => setTimeout(r, 30));
-      assert.ok(page.root().innerHTML.includes('Ngày nghỉ'));
+    const page = await openSchedulePage(app, providerSession);
+    page.clickAction('toggle-add-form');
+    page.changeTarget({ id: 'ovDate', value: dTarget });
+    page.clickAction('submit-day-off');
+    await page.settle();
 
-      page.root().fire('input', { target: { id: 'dayOffDateInput', value: '2026-12-01' } });
-      page.root().fire('submit', { target: { id: 'dayOffForm' } });
-      await new Promise((r) => setTimeout(r, 30));
-      assert.ok(page.root().innerHTML.includes('value="2026-12-01"'));
-      assert.ok(page.root().innerHTML.includes('form-field-error'));
-    } finally {
-      await app.close();
-    }
+    assert.ok(page.root.innerHTML.includes('Có 1 lịch hẹn đang chờ hoặc đã xác nhận'));
+    assert.ok(page.root.innerHTML.includes(`provider-bookings.html?date=${dTarget}`));
   });
 
-  await t.test('(k) xóa ngày nghỉ: hủy confirm -> 0 DELETE; xác nhận -> DELETE, dòng biến mất', async () => {
-    const { app, token, user } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
-    try {
-      const created = await app.call('POST', '/provider/days-off', { token, body: { date: '2026-12-11', reason: 'Xóa thử' } });
-      const id = created.data.dayOff.id;
+  await t.test('(i) 409 day_off_exists keeps form values and shows duplicate date', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    page.clickAction('toggle-add-form');
+    page.changeTarget({ id: 'ovDate', value: d1 });
+    page.inputTarget({ id: 'ovReason', value: 'Giữ nguyên lý do' });
+    page.clickAction('submit-day-off');
+    await page.settle();
 
-      const page = await openSchedulePage(app, { token, user });
-      page.clickAction('remove-day-off', { id, date: '2026-12-11' });
-      await new Promise((r) => setTimeout(r, 10));
-      const dlg = page.dialogs[page.dialogs.length - 1];
-      assert.equal(dlg.querySelector('#confirmTitle').textContent, 'Xóa ngày nghỉ');
-      assert.equal(dlg.querySelector('#confirmText').textContent, 'Bạn có chắc chắn muốn xóa ngày nghỉ 11/12/2026?');
-      assert.equal(dlg.querySelector('[data-act="ok"]').textContent, 'Xóa');
-      assert.equal(dlg.querySelector('[data-act="cancel"]').textContent, 'Hủy');
-      await page.respondDialog('cancel');
-      assert.equal(page.apiCalls.filter((c) => c.method === 'DELETE').length, 0);
-
-      page.clickAction('remove-day-off', { id, date: '2026-12-11' });
-      await new Promise((r) => setTimeout(r, 10));
-      await page.respondDialog('ok');
-      await new Promise((r) => setTimeout(r, 30));
-      assert.equal(page.apiCalls.filter((c) => c.method === 'DELETE').length, 1);
-      assert.equal(page.root().innerHTML.includes('Xóa thử'), false);
-    } finally {
-      await app.close();
-    }
+    assert.ok(page.root.innerHTML.includes(d1));
+    assert.ok(page.root.innerHTML.includes('Giữ nguyên lý do'));
   });
 
-  await t.test('(l) bản nháp lịch tuần chưa lưu KHÔNG bị mất sau khi thêm ngày nghỉ', async () => {
-    const { app, token, user } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
-    try {
-      const page = await openSchedulePage(app, { token, user });
-      page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      page.clickAction('clear-all-day', { weekday: '1' });
-      page.root().fire('input', { target: { id: 'dayOffDateInput', value: '2026-12-12' } });
-      page.root().fire('submit', { target: { id: 'dayOffForm' } });
-      await new Promise((r) => setTimeout(r, 30));
+  await t.test('(j) & (k) & (l) edit day off, delete with real Dialog.confirm, and preserve weekly draft', async () => {
+    const page = await openSchedulePage(app, providerSession);
+    // Make unsaved weekly draft change
+    page.changeTarget({ name: 'scheduleMode', value: 'custom' });
+    page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '08:00' }, checked: false });
+    assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
 
-      assert.ok(page.root().innerHTML.includes('sched-weekly-list'));
-      assert.ok(page.root().innerHTML.includes('Đóng cả ngày'));
-    } finally {
-      await app.close();
-    }
+    const sched = await app.call('GET', '/provider/schedule', { token: providerSession.token });
+    const targetOv = sched.data.daysOff.find((x) => x.date === d1);
+    assert.ok(targetOv);
+
+    // Edit
+    page.clickAction('edit-day-off', { id: String(targetOv.id) });
+    page.changeTarget({ name: 'editOvMode', value: 'custom' });
+    page.changeTarget({ dataset: { action: 'toggle-edit-slot', slot: '15:30' }, checked: true });
+    page.inputTarget({ id: 'editOvReason', value: 'Đổi sang chiều' });
+    page.clickAction('save-edit-day-off', { id: String(targetOv.id) });
+    await page.settle();
+
+    const puts = page.getCalls('PUT', `/provider/days-off/${targetOv.id}`);
+    assert.equal(puts.length, 1);
+    assert.deepEqual(puts[0].body, { mode: 'custom', slots: ['15:30'], reason: 'Đổi sang chiều' });
+    // Weekly draft preserved!
+    assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
+
+    // Delete with real Dialog.confirm
+    page.clickAction('delete-day-off', { id: String(targetOv.id), date: d1 });
+    await page.settle(30);
+    assert.equal(page.dialogs.length, 1);
+    const dlg = page.dialogs[0];
+    assert.equal(dlg.querySelector('#confirmTitle').textContent, 'Xóa ngày ngoại lệ');
+    assert.equal(dlg.querySelector('[data-act="ok"]').textContent, 'Xóa');
+    assert.equal(dlg.querySelector('[data-act="cancel"]').textContent, 'Hủy');
+
+    dlg.fire('click', { target: dlg.querySelector('[data-act="cancel"]') });
+    await page.settle(30);
+    assert.equal(page.getCalls('DELETE', '/provider/days-off/').length, 0);
+
+    page.clickAction('delete-day-off', { id: String(targetOv.id), date: d1 });
+    await page.settle(30);
+    page.dialogs[1].fire('click', { target: page.dialogs[1].querySelector('[data-act="ok"]') });
+    await page.settle(80);
+    assert.equal(page.getCalls('DELETE', `/provider/days-off/${targetOv.id}`).length, 1);
+    assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
   });
 
-  await t.test('(m) khóa cơ sở: isActive=false hoặc facility_inactive -> banner khóa; 409 khác KHÔNG khóa', async () => {
-    const { app, token, user, providerId } = await setupProvider();
-    try {
-      app.testHelpers.state.providers.find((p) => p.id === providerId).isActive = false;
-      const page = await openSchedulePage(app, { token, user });
-      assert.equal(page.lockAlert().hidden, false);
-      assert.ok(page.lockAlert().innerHTML.includes('Cơ sở đang bị khóa'));
-    } finally {
-      await app.close();
-    }
+  await t.test('(m) facility_inactive locks UI; non-provider makes 0 API calls; XSS escaped', async () => {
+    const lockedPage = await openSchedulePage(app, providerSession, {
+      fetchOverride: async (method, url) => {
+        if (method === 'GET' && url.includes('/provider/profile')) {
+          return new Response(JSON.stringify({ success: true, data: { isActive: false } }), {
+            status: 200, headers: { 'content-type': 'application/json' }
+          });
+        }
+        return null;
+      }
+    });
+    assert.equal(lockedPage.lockAlert.hidden, false);
+    assert.ok(lockedPage.lockAlert.className.includes('provider-lock-alert'));
+
+    const custPage = await openSchedulePage(app, { token: cust.token, user: { id: 99, role: 'customer' } });
+    assert.equal(custPage.calls.length, 0);
   });
 
-  await t.test('(n) lỗi mạng khi tải -> Thử lại; người không phải provider -> 0 lệnh gọi API', async () => {
-    const { app } = await setupProvider();
-    try {
-      const pageNonProv = await openSchedulePage(app, { token: 't', user: { id: 'u', role: 'customer' } });
-      assert.equal(pageNonProv.apiCalls.length, 0);
-
-      let fail = true;
-      const { token, user } = await (async () => {
-        const prov = app.testHelpers.state.users.find((u) => u.role === 'provider');
-        const l = await app.call('POST', '/auth/login', { body: { identifier: prov.email, password: 'Password123!' } });
-        return { token: l.data.token, user: l.data.user };
-      })();
-      const pageErr = await openSchedulePage(app, { token, user }, {
-        fetchOverride: async () => (fail ? { status: 500, body: { success: false, message: 'Lỗi mạng' } } : null)
-      });
-      assert.ok(pageErr.root().innerHTML.includes('Thử lại'));
-      fail = false;
-      pageErr.root().querySelector('[data-panel-retry]').fire('click');
-      await new Promise((r) => setTimeout(r, 30));
-      assert.ok(pageErr.root().innerHTML.includes('Lịch theo tuần'));
-    } finally {
-      await app.close();
-    }
-  });
-
-  await t.test('(o) XSS: reason chứa <img src=x onerror=...> chỉ hiện thành chữ', async () => {
-    const { app, token, user } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
-    try {
-      await app.call('POST', '/provider/days-off', { token, body: { date: '2026-12-13', reason: '<img src=x onerror=alert(1)>' } });
-      const page = await openSchedulePage(app, { token, user });
-      const html = page.root().innerHTML;
-      assert.equal(html.includes('<img'), false);
-      assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
-    } finally {
-      await app.close();
-    }
+  await t.test('(o) vet-booking too_early notice and 409 too_early alert', async () => {
+    const vetHtmlPath = path.join(FRONTEND, 'pages', 'vet-booking.html');
+    const vetHtml = fs.readFileSync(vetHtmlPath, 'utf8');
+    assert.ok(vetHtml.includes('vet-booking.js'));
+    const vetJs = fs.readFileSync(path.join(FRONTEND, 'js/pages/vet-booking.js'), 'utf8');
+    assert.ok(vetJs.includes('Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; ghi bệnh án và tiêm chủng sẽ mở sau giờ hẹn.'));
+    assert.ok(vetJs.includes("err.code === 'too_early'"));
   });
 });

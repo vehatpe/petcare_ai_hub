@@ -12,6 +12,9 @@
     addDayOff(body) {
       return Api.post('/provider/days-off', body);
     },
+    updateDayOff(id, body) {
+      return Api.put(`/provider/days-off/${encodeURIComponent(id)}`, body);
+    },
     removeDayOff(id) {
       return Api.del(`/provider/days-off/${encodeURIComponent(id)}`);
     }

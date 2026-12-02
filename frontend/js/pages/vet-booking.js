@@ -167,6 +167,7 @@
           <div class="panel-header"><h2>Ghi bệnh án</h2></div>
           <div class="panel-body">
             <form id="medicalRecordForm" novalidate>
+              <div class="form-alert form-alert-error" id="mrFormAlert" role="alert" hidden></div>
               ${fields.map((f) => `
                 <div class="form-group">
                   <label for="mr_${f.name}">${esc(f.label)} <span class="required">*</span></label>
@@ -190,6 +191,7 @@
           <div class="panel-header"><h2>Ghi nhận tiêm chủng</h2></div>
           <div class="panel-body">
             <form id="vaccinationForm" novalidate>
+              <div class="form-alert form-alert-error" id="vacFormAlert" role="alert" hidden></div>
               <div class="form-group">
                 <label for="vac_vaccineName">Tên vắc-xin <span class="required">*</span></label>
                 <input type="text" id="vac_vaccineName" name="vaccineName" class="form-control" maxlength="80" required>
@@ -227,6 +229,27 @@
           countEl.textContent = `${input.value.length} / ${maxMap[name]}`;
         });
       });
+    }
+
+    function isBookingInFuture(booking) {
+      if (!booking || booking.status !== 'confirmed' || !booking.date || !booking.time) return false;
+      const d = Fmt.parseDate(booking.date);
+      const m = /^(\d{2}):(\d{2})/.exec(String(booking.time));
+      if (!d || !m) return false;
+      d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+      return d.getTime() > Date.now();
+    }
+
+    function showFormAlert(id, message) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (message) {
+        el.textContent = message;
+        el.hidden = false;
+      } else {
+        el.textContent = '';
+        el.hidden = true;
+      }
     }
 
     function showFieldErrors(prefix, errors) {
@@ -268,6 +291,7 @@
           <div class="panel-body">${renderPetProfile(pet, petDeleted)}</div>
         </section>
 
+        ${isBookingInFuture(booking) ? '<div class="form-alert" role="status" id="vetTooEarlyNotice">Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; ghi bệnh án và tiêm chủng sẽ mở sau giờ hẹn.</div>' : ''}
         ${renderMedicalRecordSection(booking, existingMr, petDeleted)}
         ${renderVaccinationSection(booking, petDeleted)}
 
@@ -300,6 +324,7 @@
           const btn = document.getElementById('mrSubmitBtn');
           btn.disabled = true;
           showFieldErrors('mr', null);
+          showFormAlert('mrFormAlert', '');
 
           const payload = {
             subjective: mrForm.subjective.value.trim(),
@@ -317,6 +342,10 @@
             if (err && err.status === 422 && err.errors) {
               showFieldErrors('mr', err.errors);
               Toast.show({ title: 'Dữ liệu chưa hợp lệ', message: err.message, type: 'danger' });
+              return;
+            }
+            if (err && err.status === 409 && err.code === 'too_early') {
+              showFormAlert('mrFormAlert', err.message || 'Chưa đến giờ hẹn.');
               return;
             }
             if (err && err.status === 409) {
@@ -337,6 +366,7 @@
           const btn = document.getElementById('vacSubmitBtn');
           btn.disabled = true;
           showFieldErrors('vac', null);
+          showFormAlert('vacFormAlert', '');
 
           const payload = {
             vaccineName: vacForm.vaccineName.value.trim(),
@@ -354,6 +384,10 @@
             if (err && err.status === 422 && err.errors) {
               showFieldErrors('vac', err.errors);
               Toast.show({ title: 'Dữ liệu chưa hợp lệ', message: err.message, type: 'danger' });
+              return;
+            }
+            if (err && err.status === 409 && err.code === 'too_early') {
+              showFormAlert('vacFormAlert', err.message || 'Chưa đến giờ hẹn.');
               return;
             }
             Toast.show({ title: 'Lỗi ghi tiêm chủng', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });
