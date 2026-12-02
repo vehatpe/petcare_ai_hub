@@ -153,9 +153,17 @@ document.addEventListener('DOMContentLoaded', () => {
     return SLOT_REASON_LABELS[t.reason] || 'kín';
   }
 
+  function getSlotsNote() {
+    const found = slots.find((t) => t && typeof t.note === 'string' && t.note.trim());
+    return found ? found.note.trim() : '';
+  }
+
   function noFreeSlotsMessage() {
+    const note = getSlotsNote();
     if (slots.every((t) => t.reason === 'day_off')) {
-      return 'Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.';
+      return note
+        ? `Cơ sở nghỉ vào ngày này (${note}). Vui lòng chọn ngày khác.`
+        : 'Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.';
     }
     if (slots.every((t) => t.reason === 'closed')) {
       return 'Cơ sở không nhận lịch vào ngày này. Vui lòng chọn ngày khác.';
@@ -172,7 +180,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!slots.length) { slotsEl.innerHTML = '<p class="form-hint">Dịch vụ này chưa mở khung giờ cho ngày đã chọn.</p>'; return; }
     if (state.time && !slots.some((t) => t.time === state.time && t.available)) state.time = null;
     const anyFree = slots.some((t) => t.available);
-    slotsEl.innerHTML = slots.map((t) => `
+    const note = getSlotsNote();
+    const noteBanner = note ? `<p class="form-alert" role="status">Ghi chú của cơ sở: ${esc(note)}</p>` : '';
+    slotsEl.innerHTML = noteBanner + slots.map((t) => `
       <label class="time-slot-chip${t.time === state.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
         <input type="radio" name="time" value="${esc(t.time)}" class="visually-hidden"${t.time === state.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
         ${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}

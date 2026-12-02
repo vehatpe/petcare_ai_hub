@@ -10,7 +10,9 @@ const CSS_DIR = path.join(ROOT, 'frontend/css');
 const TARGET_JS = [
   'frontend/js/pages/vet-bookings.js',
   'frontend/js/pages/vet-booking.js',
-  'frontend/js/pages/provider-bookings.js'
+  'frontend/js/pages/provider-bookings.js',
+  'frontend/js/pages/provider-schedule.js',
+  'frontend/js/pages/booking-flow.js'
 ];
 
 function loadAllCss() {

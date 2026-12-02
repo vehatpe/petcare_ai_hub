@@ -1199,3 +1199,427 @@
 .history-item { padding: 12px 0; border-bottom: var(--border-hairline); }
 .history-item:last-child { border-bottom: 0; }
 .history-date { font-size: 0.8125rem; color: var(--text-muted); margin: 0 0 4px; }
+
+/* ---------- S38 Provider Schedule (Meadow-glass ledger) ---------- */
+
+.sched-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-muted);
+  border: var(--border-hairline);
+  margin-bottom: 14px;
+}
+
+.sched-segmented-sm {
+  margin-bottom: 8px;
+}
+
+.sched-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: var(--radius-control);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.sched-seg-btn.is-active {
+  background: var(--color-hero-lime);
+  color: var(--color-dark-forest);
+  border: 1px solid var(--color-dark-forest);
+}
+
+.sched-seg-btn:focus-within {
+  outline: 2px solid var(--color-dark-forest);
+  outline-offset: 2px;
+}
+
+.sched-policy-note {
+  margin-bottom: 16px;
+}
+
+.sched-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-muted);
+  border: var(--border-hairline);
+}
+
+.sched-quick-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sched-quick-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-dark-forest);
+  white-space: nowrap;
+}
+
+.sched-copy-select {
+  min-width: 140px;
+}
+
+.sched-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sched-table-wrap {
+  overflow-x: auto;
+  border: var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-white);
+}
+
+.sched-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.sched-table th,
+.sched-table td {
+  padding: 10px 8px;
+  border-bottom: var(--border-hairline);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.sched-table thead th {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+  background: var(--color-surface-muted);
+}
+
+.sched-day-col,
+.sched-day-cell {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-surface-white);
+  text-align: left;
+  min-width: 130px;
+}
+
+.sched-table thead .sched-day-col {
+  background: var(--color-surface-muted);
+}
+
+.sched-day-name {
+  display: block;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+}
+
+.sched-day-count {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.sched-slot-cell {
+  padding: 6px 4px;
+}
+
+.sched-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  min-width: 64px;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  border: var(--border-hairline);
+  background: var(--color-surface-muted);
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: line-through;
+}
+
+.sched-chip.is-on {
+  background: var(--color-hero-lime);
+  border-color: var(--color-dark-forest);
+  color: var(--color-dark-forest);
+  text-decoration: none;
+}
+
+.sched-chip:focus-within {
+  outline: 2px solid var(--color-dark-forest);
+  outline-offset: 2px;
+}
+
+.sched-row-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.sched-save-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-white);
+  border: var(--border-hairline);
+}
+
+.sched-save-bar.is-dirty {
+  background: var(--color-hero-lime-soft);
+  border-color: var(--color-dark-forest);
+}
+
+.sched-save-status {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-dark-forest);
+}
+
+.sched-save-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.sched-override-form-card {
+  padding: 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-card);
+  border: var(--border-hairline);
+  background: var(--color-surface-muted);
+}
+
+.sched-override-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.sched-override-form-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--color-dark-forest);
+}
+
+.sched-date-range-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sched-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sched-reason-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sched-reason-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sched-form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sched-affected-alert {
+  margin-bottom: 16px;
+}
+
+.sched-affected-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sched-affected-head p {
+  margin: 0;
+}
+
+.sched-affected-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 6px;
+}
+
+.sched-affected-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sched-empty-state {
+  padding: 20px;
+  text-align: center;
+  border-radius: var(--radius-card);
+  border: var(--border-hairline);
+  background: var(--color-surface-muted);
+}
+
+.sched-ov-group {
+  margin-top: 16px;
+}
+
+.sched-ov-month {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+  margin: 0 0 8px;
+}
+
+.sched-ov-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.sched-ov-item {
+  border: var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-white);
+  padding: 12px 14px;
+}
+
+.sched-ov-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.2fr) minmax(160px, 1.3fr) minmax(140px, 1.5fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.sched-ov-date {
+  font-weight: 600;
+  color: var(--color-dark-forest);
+}
+
+.sched-ov-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sched-ov-slots {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.sched-ov-reason {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.sched-ov-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.sched-edit-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: var(--border-hairline);
+}
+
+@media (max-width: 767px) {
+  .sched-table-wrap {
+    overflow-x: visible;
+    border: 0;
+    background: transparent;
+  }
+  .sched-table thead {
+    display: none;
+  }
+  .sched-table,
+  .sched-table tbody {
+    display: block;
+  }
+  .sched-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 12px;
+    margin-bottom: 10px;
+    border: var(--border-hairline);
+    border-radius: var(--radius-card);
+    background: var(--color-surface-white);
+  }
+  .sched-day-cell {
+    position: static;
+    width: 100%;
+    border-bottom: 0;
+    padding: 0 0 6px;
+  }
+  .sched-slot-cell {
+    flex: 1 1 calc(25% - 6px);
+    min-width: 68px;
+    border-bottom: 0;
+    padding: 0;
+  }
+  .sched-chip {
+    width: 100%;
+    min-width: 0;
+  }
+  .sched-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+    border-bottom: 0;
+    padding: 6px 0 0;
+  }
+  .sched-date-range-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sched-ov-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .sched-ov-actions {
+    justify-content: flex-start;
+  }
+}

@@ -16,15 +16,34 @@
 
   let savedData = null;
   let draftCustom = false;
-  let draftWeekly = []; // [{ weekday, label, slots: [...] }]
+  let draftWeekly = [];
+  let copySourceWeekday = 1;
   let isLocked = false;
   let lockReason = '';
   let savingWeekly = false;
   let addingDayOff = false;
-  let weeklyErrors = {}; // { _global, 'weekly.0', ... }
-  let dayOffErrors = {}; // { _global, date, reason }
-  let dayOffFormDraft = { date: '', reason: '' };
-  let affectedNotice = null; // { date, count }
+  let savingEditId = null;
+
+  let weeklyErrors = {};
+  let addFormOpen = false;
+  let addForm = createEmptyAddForm();
+  let addErrors = {};
+  let editingId = null;
+  let editForm = null;
+  let editErrors = {};
+  let affectedNotice = null;
+
+  function createEmptyAddForm() {
+    return {
+      scope: 'single',
+      date: '',
+      from: '',
+      to: '',
+      mode: 'closed',
+      slots: [],
+      reason: ''
+    };
+  }
 
   function addDaysIso(isoDate, days) {
     const d = Fmt.parseDate(isoDate);
@@ -34,6 +53,14 @@
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}-${m}-${day}`;
+  }
+
+  function countDaysInclusive(fromIso, toIso) {
+    const a = Fmt.parseDate(fromIso);
+    const b = Fmt.parseDate(toIso);
+    if (!a || !b) return 0;
+    const diff = Math.round((b.getTime() - a.getTime()) / 86400000);
+    return diff >= 0 ? diff + 1 : 0;
   }
 
   function cloneWeekly(weekly, slotTimes, useAllSlots) {
@@ -61,448 +88,804 @@
     return false;
   }
 
-  function isAllDaysClosed() {
-    return draftCustom && draftWeekly.every((w) => !w.slots || w.slots.length === 0);
+  function renderLockBanner() {
+    if (!lockAlertEl) return;
+    if (!isLocked) {
+      lockAlertEl.hidden = true;
+      lockAlertEl.innerHTML = '';
+      return;
+    }
+    lockAlertEl.hidden = false;
+    lockAlertEl.className = 'form-alert form-alert-error provider-lock-alert';
+    lockAlertEl.setAttribute('role', 'alert');
+    lockAlertEl.textContent = lockReason || 'Cơ sở hiện đang bị khóa. Bạn chỉ có thể xem thông tin, không thể thay đổi lịch.';
   }
 
-  function setLockState(locked, reason = '') {
-    isLocked = Boolean(locked);
-    lockReason = reason || 'Cơ sở đã bị tạm khóa hoặc ngừng hoạt động. Bạn chỉ có thể xem thông tin.';
-    if (!lockAlertEl) return;
-    if (isLocked) {
-      lockAlertEl.hidden = false;
-      lockAlertEl.className = 'form-alert form-alert-error provider-lock-alert';
-      lockAlertEl.innerHTML = `<strong>Cơ sở đang bị khóa:</strong> ${esc(lockReason)}`;
-    } else {
-      lockAlertEl.hidden = true;
-      lockAlertEl.textContent = '';
-    }
+  function syncDraftFromServer(data) {
+    savedData = data;
+    draftCustom = Boolean(data.custom);
+    draftWeekly = cloneWeekly(data.weekly, data.slotTimes, !data.custom);
+    weeklyErrors = {};
+  }
+
+  function formatShortDate(isoDate) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || '');
+    return m ? `${m[3]}/${m[2]}` : isoDate;
+  }
+
+  function groupDaysOffByMonth(daysOff) {
+    const sorted = [...(daysOff || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const groups = [];
+    let currentKey = '';
+    sorted.forEach((item) => {
+      const m = /^(\d{4})-(\d{2})-/.exec(item.date || '');
+      const key = m ? `${m[2]}/${m[1]}` : 'Khác';
+      if (key !== currentKey) {
+        currentKey = key;
+        groups.push({ label: m ? `Tháng ${m[2]}/${m[1]}` : 'Khác', items: [] });
+      }
+      groups[groups.length - 1].items.push(item);
+    });
+    return groups;
   }
 
   function renderWeeklySection() {
-    if (!savedData) return '';
     const slotTimes = savedData.slotTimes || [];
     const dirty = isWeeklyDirty();
-    const allClosed = isAllDaysClosed();
-    const globalErr = weeklyErrors._global || '';
-
-    const rowsHtml = draftWeekly.map((day, idx) => {
-      const count = day.slots.length;
-      const summary = count === 0 ? 'Đóng cả ngày' : `Mở ${count}/${slotTimes.length} khung`;
-      const rowErr = weeklyErrors[`weekly.${idx}`] || '';
-      const checkboxesHtml = slotTimes.map((time) => {
-        const checked = day.slots.includes(time);
-        const inputId = `slot-${day.weekday}-${time.replace(':', '')}`;
-        return `
-          <label class="sched-slot-chip" for="${esc(inputId)}">
-            <input
-              type="checkbox"
-              id="${esc(inputId)}"
-              data-action="toggle-slot"
-              data-weekday="${esc(day.weekday)}"
-              data-time="${esc(time)}"
-              aria-label="${esc(`${day.label} ${time}`)}"
-              ${checked ? 'checked' : ''}
-              ${isLocked || savingWeekly ? 'disabled' : ''}
-            >
-            <span>${esc(time)}</span>
-          </label>`;
-      }).join('');
-
-      return `
-        <div class="sched-day-card ${rowErr ? 'sched-day-error' : ''}" data-weekday-row="${esc(day.weekday)}">
-          <div class="sched-day-head">
-            <div>
-              <strong>${esc(day.label)}</strong>
-              <span class="sched-day-summary" data-day-summary="${esc(day.weekday)}">${esc(summary)}</span>
-            </div>
-            <div class="sched-day-actions">
-              <button type="button" class="btn btn-outline btn-sm" data-action="select-all-day" data-weekday="${esc(day.weekday)}" ${isLocked || savingWeekly ? 'disabled' : ''}>Chọn hết</button>
-              <button type="button" class="btn btn-outline btn-sm" data-action="clear-all-day" data-weekday="${esc(day.weekday)}" ${isLocked || savingWeekly ? 'disabled' : ''}>Bỏ hết</button>
-            </div>
-          </div>
-          <div class="sched-slot-grid">${checkboxesHtml}</div>
-          ${rowErr ? `<p class="form-field-error" role="alert">${esc(rowErr)}</p>` : ''}
-        </div>`;
-    }).join('');
+    const allZero = draftCustom && draftWeekly.every((w) => !w.slots || w.slots.length === 0);
 
     return `
       <section class="dash-section" aria-labelledby="weeklyHeading">
         <div class="dash-section-head">
-          <h2 id="weeklyHeading">Lịch theo tuần</h2>
+          <div>
+            <h2 id="weeklyHeading" class="dash-section-title">Lịch chuẩn theo tuần</h2>
+            <p class="dash-section-desc">Thiết lập khung giờ tiếp nhận mặc định cho từng thứ trong tuần.</p>
+          </div>
         </div>
 
-        <p class="form-alert form-alert-info">
-          Đổi lịch không hủy hay dời các lịch hẹn đã có; chỉ áp dụng cho các lượt đặt mới.
-        </p>
+        <div class="sched-segmented" role="radiogroup" aria-label="Chế độ lịch làm việc">
+          <label class="sched-seg-btn${!draftCustom ? ' is-active' : ''}">
+            <input type="radio" name="scheduleMode" value="default" class="visually-hidden"${!draftCustom ? ' checked' : ''}${isLocked ? ' disabled' : ''}>
+            <span>Mở mọi khung giờ, mọi ngày</span>
+          </label>
+          <label class="sched-seg-btn${draftCustom ? ' is-active' : ''}">
+            <input type="radio" name="scheduleMode" value="custom" class="visually-hidden"${draftCustom ? ' checked' : ''}${isLocked ? ' disabled' : ''}>
+            <span>Tùy chỉnh theo từng thứ</span>
+          </label>
+        </div>
 
-        ${globalErr ? `<div class="form-alert form-alert-error" role="alert">${esc(globalErr)}</div>` : ''}
+        <p class="form-alert sched-policy-note" role="status">Thay đổi chỉ áp dụng cho lượt đặt mới, không tự động hủy các lịch hẹn đã xác nhận trước đó.</p>
 
-        <fieldset class="sched-mode-fieldset">
-          <legend>Chế độ hoạt động</legend>
-          <div class="sched-mode-options">
-            <label class="sched-mode-option">
-              <input type="radio" name="scheduleMode" value="default" ${!draftCustom ? 'checked' : ''} ${isLocked || savingWeekly ? 'disabled' : ''}>
-              <span>Mặc định: mở mọi khung giờ, mọi ngày</span>
-            </label>
-            <label class="sched-mode-option">
-              <input type="radio" name="scheduleMode" value="custom" ${draftCustom ? 'checked' : ''} ${isLocked || savingWeekly ? 'disabled' : ''}>
-              <span>Tùy chỉnh theo từng thứ</span>
-            </label>
+        ${weeklyErrors._global ? `<div class="form-alert form-alert-error" role="alert">${esc(weeklyErrors._global)}</div>` : ''}
+        ${allZero ? '<div class="form-alert form-alert-error" role="alert">Cảnh báo: cả 7 ngày đều chưa mở khung giờ nào. Khách sẽ không thể đặt lịch mới.</div>' : ''}
+
+        ${draftCustom ? `
+          <div class="sched-quick-bar">
+            <div class="sched-quick-source">
+              <label for="schedCopySource" class="sched-quick-label">Lấy mẫu từ</label>
+              <select id="schedCopySource" class="form-control sched-copy-select"${isLocked ? ' disabled' : ''}>
+                ${draftWeekly.map((w) => `<option value="${esc(w.weekday)}"${Number(copySourceWeekday) === Number(w.weekday) ? ' selected' : ''}>${esc(w.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="sched-quick-actions">
+              <button type="button" class="btn btn-outline btn-sm" data-action="apply-all"${isLocked ? ' disabled' : ''}>Áp dụng cho tất cả các ngày</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="apply-weekdays"${isLocked ? ' disabled' : ''}>Áp dụng cho Thứ Hai–Thứ Sáu</button>
+            </div>
           </div>
-        </fieldset>
 
-        ${draftCustom ? `<div class="sched-weekly-list">${rowsHtml}</div>` : ''}
+          <div class="sched-table-wrap">
+            <table class="sched-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="sched-day-col">Thứ</th>
+                  ${slotTimes.map((s) => `<th scope="col">${esc(s)}</th>`).join('')}
+                  <th scope="col">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${draftWeekly.map((w, idx) => {
+                  const rowErr = weeklyErrors[`weekly.${idx}`] || '';
+                  const count = (w.slots || []).length;
+                  return `
+                    <tr data-weekday="${esc(w.weekday)}">
+                      <th scope="row" class="sched-day-cell">
+                        <span class="sched-day-name">${esc(w.label)}</span>
+                        <span class="sched-day-count">Mở ${count}/${slotTimes.length} khung</span>
+                        ${rowErr ? `<span class="form-error">${esc(rowErr)}</span>` : ''}
+                      </th>
+                      ${slotTimes.map((slot) => {
+                        const checked = (w.slots || []).includes(slot);
+                        return `
+                          <td class="sched-slot-cell">
+                            <label class="sched-chip${checked ? ' is-on' : ''}">
+                              <input type="checkbox" class="visually-hidden" data-action="toggle-slot" data-weekday="${esc(w.weekday)}" data-slot="${esc(slot)}" aria-label="${esc(`${w.label} ${slot}`)}"${checked ? ' checked' : ''}${isLocked ? ' disabled' : ''}>
+                              <span>${esc(slot)}</span>
+                            </label>
+                          </td>`;
+                      }).join('')}
+                      <td class="sched-row-actions">
+                        <button type="button" class="btn btn-outline btn-xs" data-action="select-row" data-weekday="${esc(w.weekday)}"${isLocked ? ' disabled' : ''}>Chọn hết</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-action="clear-row" data-weekday="${esc(w.weekday)}"${isLocked ? ' disabled' : ''}>Bỏ hết</button>
+                      </td>
+                    </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
 
-        ${allClosed ? '<div class="form-alert form-alert-error" role="alert">Cơ sở sẽ không nhận bất kỳ lịch nào</div>' : ''}
-
-        <div class="sched-form-actions">
-          <button type="button" class="btn btn-primary" id="saveWeeklyBtn" data-action="save-weekly" ${!dirty || isLocked || savingWeekly ? 'disabled' : ''}>
-            ${savingWeekly ? 'Đang lưu...' : 'Lưu lịch'}
-          </button>
-          <button type="button" class="btn btn-outline" id="resetWeeklyBtn" data-action="reset-weekly" ${!dirty || isLocked || savingWeekly ? 'disabled' : ''}>
-            Hoàn tác
-          </button>
+        <div class="sched-save-bar${dirty ? ' is-dirty' : ''}">
+          <span class="sched-save-status">${dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ với máy chủ'}</span>
+          <div class="sched-save-actions">
+            <button type="button" class="btn btn-outline btn-sm" data-action="reset-weekly"${!dirty || savingWeekly || isLocked ? ' disabled' : ''}>Hoàn tác</button>
+            <button type="button" class="btn btn-primary" data-action="save-weekly"${!dirty || savingWeekly || isLocked ? ' disabled' : ''}>${savingWeekly ? 'Đang lưu…' : 'Lưu lịch'}</button>
+          </div>
         </div>
       </section>`;
   }
 
-  function renderDaysOffSection() {
-    if (!savedData) return '';
+  function renderAddOverrideForm() {
+    if (!addFormOpen) return '';
+    const limits = savedData.limits || { reasonMax: 120, daysOffMax: 90, horizonDays: 365, rangeMaxDays: 60 };
+    const slotTimes = savedData.slotTimes || [];
     const daysOff = savedData.daysOff || [];
-    const limits = savedData.limits || { reasonMax: 200, daysOffMax: 200, horizonDays: 365 };
     const today = Fmt.todayIso();
-    const maxDate = addDaysIso(today, limits.horizonDays);
-    const reasonLen = (dayOffFormDraft.reason || '').length;
+    const maxDate = addDaysIso(today, limits.horizonDays || 365);
 
-    const affectedHtml = affectedNotice && affectedNotice.count > 0
-      ? `<div class="form-alert form-alert-info sched-affected-alert" role="status">
-          <div>
-            Ngày ${esc(Fmt.dateShort(affectedNotice.date).slice(0, 5))} có ${esc(affectedNotice.count)} lịch hẹn đang chờ hoặc đã xác nhận. Hệ thống không tự hủy; vui lòng xử lý tại Lịch hẹn.
-            <a href="provider-bookings.html?date=${esc(affectedNotice.date)}">Xem lịch hẹn</a>
-          </div>
-          <button type="button" class="btn btn-outline btn-sm" data-action="dismiss-affected" aria-label="Đóng thông báo">Đóng</button>
-        </div>`
-      : '';
-
-    const listHtml = daysOff.length === 0
-      ? '<p class="empty-state-text">Chưa có ngày nghỉ sắp tới.</p>'
-      : `<ul class="pet-list sched-dayoff-list">${daysOff.map((d) => `
-          <li class="pet-row">
-            <div class="pet-info">
-              <strong>${esc(Fmt.dateLong(d.date))}</strong>
-              <span class="pet-meta">${esc(d.reason ? d.reason : 'Không ghi lý do')}</span>
-            </div>
-            <button type="button" class="btn btn-outline btn-sm" data-action="remove-day-off" data-id="${esc(d.id)}" data-date="${esc(d.date)}" ${isLocked ? 'disabled' : ''}>Xóa</button>
-          </li>`).join('')}</ul>`;
+    const previewCount = addForm.scope === 'single'
+      ? (addForm.date ? 1 : 0)
+      : countDaysInclusive(addForm.from, addForm.to);
+    const remaining = Math.max(0, (limits.daysOffMax || 90) - daysOff.length);
+    const overRange = addForm.scope === 'range' && previewCount > (limits.rangeMaxDays || 60);
+    const overLimit = previewCount > remaining;
 
     return `
-      <section class="dash-section" aria-labelledby="daysOffHeading">
-        <div class="dash-section-head">
-          <h2 id="daysOffHeading">Ngày nghỉ</h2>
-          <span class="sched-limit-badge">Đã dùng ${esc(daysOff.length)}/${esc(limits.daysOffMax)} ngày nghỉ sắp tới</span>
+      <div class="sched-override-form-card" id="addOverrideCard">
+        <div class="sched-override-form-head">
+          <h3>Thêm ngày ngoại lệ mới</h3>
+          <button type="button" class="btn btn-outline btn-sm" data-action="close-add-form">Đóng</button>
         </div>
 
-        ${affectedHtml}
-        ${dayOffErrors._global ? `<div class="form-alert form-alert-error" role="alert">${esc(dayOffErrors._global)}</div>` : ''}
+        ${addErrors._global ? `<div class="form-alert form-alert-error" role="alert">${esc(addErrors._global)}</div>` : ''}
 
-        <form id="dayOffForm" class="sched-dayoff-form" novalidate>
-          <div class="form-group">
-            <label for="dayOffDateInput">Ngày nghỉ</label>
-            <input
-              type="date"
-              id="dayOffDateInput"
-              name="date"
-              min="${esc(today)}"
-              max="${esc(maxDate)}"
-              value="${esc(dayOffFormDraft.date)}"
-              ${isLocked || addingDayOff ? 'disabled' : ''}
-              required
-            >
-            ${dayOffErrors.date ? `<p class="form-field-error" role="alert">${esc(dayOffErrors.date)}</p>` : ''}
+        <div class="form-group">
+          <span class="form-label">Phạm vi</span>
+          <div class="sched-segmented sched-segmented-sm" role="radiogroup" aria-label="Phạm vi ngày ngoại lệ">
+            <label class="sched-seg-btn${addForm.scope === 'single' ? ' is-active' : ''}">
+              <input type="radio" name="ovScope" value="single" class="visually-hidden"${addForm.scope === 'single' ? ' checked' : ''}>
+              <span>Một ngày</span>
+            </label>
+            <label class="sched-seg-btn${addForm.scope === 'range' ? ' is-active' : ''}">
+              <input type="radio" name="ovScope" value="range" class="visually-hidden"${addForm.scope === 'range' ? ' checked' : ''}>
+              <span>Khoảng ngày</span>
+            </label>
           </div>
+        </div>
+
+        ${addForm.scope === 'single' ? `
           <div class="form-group">
-            <label for="dayOffReasonInput">Lý do (không bắt buộc)</label>
-            <input
-              type="text"
-              id="dayOffReasonInput"
-              name="reason"
-              maxlength="${esc(limits.reasonMax)}"
-              value="${esc(dayOffFormDraft.reason)}"
-              placeholder="Ví dụ: Nghỉ lễ, bảo trì thiết bị..."
-              ${isLocked || addingDayOff ? 'disabled' : ''}
-            >
-            <div class="sched-field-meta">
-              <span id="dayOffReasonCount">${esc(reasonLen)}/${esc(limits.reasonMax)}</span>
+            <label for="ovDate">Ngày <span class="required">*</span></label>
+            <input type="date" id="ovDate" class="form-control" value="${esc(addForm.date)}" min="${esc(today)}" max="${esc(maxDate)}"${isLocked ? ' disabled' : ''}>
+            ${addErrors.date ? `<div class="form-error">${esc(addErrors.date)}</div>` : ''}
+          </div>
+        ` : `
+          <div class="sched-date-range-row">
+            <div class="form-group">
+              <label for="ovFrom">Từ ngày <span class="required">*</span></label>
+              <input type="date" id="ovFrom" class="form-control" value="${esc(addForm.from)}" min="${esc(today)}" max="${esc(maxDate)}"${isLocked ? ' disabled' : ''}>
+              ${addErrors.from ? `<div class="form-error">${esc(addErrors.from)}</div>` : ''}
             </div>
-            ${dayOffErrors.reason ? `<p class="form-field-error" role="alert">${esc(dayOffErrors.reason)}</p>` : ''}
+            <div class="form-group">
+              <label for="ovTo">Đến ngày <span class="required">*</span></label>
+              <input type="date" id="ovTo" class="form-control" value="${esc(addForm.to)}" min="${esc(today)}" max="${esc(maxDate)}"${isLocked ? ' disabled' : ''}>
+              ${addErrors.to ? `<div class="form-error">${esc(addErrors.to)}</div>` : ''}
+            </div>
           </div>
-          <div class="sched-form-actions">
-            <button type="submit" class="btn btn-primary" id="addDayOffBtn" ${isLocked || addingDayOff ? 'disabled' : ''}>
-              ${addingDayOff ? 'Đang thêm...' : 'Thêm ngày nghỉ'}
-            </button>
-          </div>
-        </form>
+        `}
 
-        <div class="sched-dayoff-list-wrap">${listHtml}</div>
+        ${previewCount > 0 ? `<p class="form-hint" id="ovPreviewCount">Sẽ tạo ${previewCount} ngày ngoại lệ</p>` : ''}
+        ${overRange ? `<p class="form-error" role="alert">Tối đa ${limits.rangeMaxDays} ngày mỗi lần</p>` : ''}
+        ${!overRange && overLimit ? `<p class="form-error" role="alert">Chỉ còn thêm được tối đa ${remaining} ngày ngoại lệ.</p>` : ''}
+
+        <div class="form-group">
+          <span class="form-label">Chế độ</span>
+          <div class="sched-segmented sched-segmented-sm" role="radiogroup" aria-label="Chế độ ngày ngoại lệ">
+            <label class="sched-seg-btn${addForm.mode === 'closed' ? ' is-active' : ''}">
+              <input type="radio" name="ovMode" value="closed" class="visually-hidden"${addForm.mode === 'closed' ? ' checked' : ''}>
+              <span>Nghỉ cả ngày</span>
+            </label>
+            <label class="sched-seg-btn${addForm.mode === 'custom' ? ' is-active' : ''}">
+              <input type="radio" name="ovMode" value="custom" class="visually-hidden"${addForm.mode === 'custom' ? ' checked' : ''}>
+              <span>Chỉ mở một số khung giờ</span>
+            </label>
+          </div>
+          ${addErrors.mode ? `<div class="form-error">${esc(addErrors.mode)}</div>` : ''}
+        </div>
+
+        ${addForm.mode === 'custom' ? `
+          <div class="form-group">
+            <span class="form-label">Khung giờ mở</span>
+            <div class="sched-chip-list">
+              ${slotTimes.map((slot) => {
+                const on = addForm.slots.includes(slot);
+                return `
+                  <label class="sched-chip${on ? ' is-on' : ''}">
+                    <input type="checkbox" class="visually-hidden" data-action="toggle-add-slot" data-slot="${esc(slot)}" aria-label="${esc(`Mở khung ${slot}`)}"${on ? ' checked' : ''}>
+                    <span>${esc(slot)}</span>
+                  </label>`;
+              }).join('')}
+            </div>
+            ${addErrors.slots ? `<div class="form-error">${esc(addErrors.slots)}</div>` : ''}
+          </div>
+        ` : ''}
+
+        <div class="form-group">
+          <label for="ovReason">Lý do (tùy chọn)</label>
+          <input type="text" id="ovReason" class="form-control" maxlength="${esc(limits.reasonMax || 120)}" value="${esc(addForm.reason)}" placeholder="Ví dụ: Nghỉ lễ, Bảo trì…"${isLocked ? ' disabled' : ''}>
+          <div class="sched-reason-meta">
+            <span class="form-hint" id="ovReasonCount">${addForm.reason.length} / ${limits.reasonMax || 120}</span>
+            <div class="sched-reason-presets">
+              <button type="button" class="btn btn-outline btn-xs" data-action="fill-reason" data-value="Nghỉ lễ">Nghỉ lễ</button>
+              <button type="button" class="btn btn-outline btn-xs" data-action="fill-reason" data-value="Bảo trì">Bảo trì</button>
+              <button type="button" class="btn btn-outline btn-xs" data-action="fill-reason" data-value="Việc riêng">Việc riêng</button>
+            </div>
+          </div>
+          <p class="form-hint">Lý do này hiển thị công khai cho khách khi đặt lịch.</p>
+          ${addErrors.reason ? `<div class="form-error">${esc(addErrors.reason)}</div>` : ''}
+        </div>
+
+        <div class="sched-form-actions">
+          <button type="button" class="btn btn-primary" data-action="submit-day-off"${addingDayOff || isLocked || overRange || overLimit ? ' disabled' : ''}>${addingDayOff ? 'Đang thêm…' : 'Thêm'}</button>
+        </div>
+      </div>`;
+  }
+
+  function renderAffectedNotice() {
+    if (!affectedNotice || !affectedNotice.affectedBookings) return '';
+    const list = affectedNotice.affectedByDate || [];
+    return `
+      <div class="form-alert alert-warning sched-affected-alert" role="alert">
+        <div class="sched-affected-head">
+          <p>Có ${affectedNotice.affectedBookings} lịch hẹn đang chờ hoặc đã xác nhận rơi vào ngày/khung giờ này. Hệ thống không tự hủy; vui lòng xử lý tại Lịch hẹn.</p>
+          <button type="button" class="btn btn-outline btn-xs" data-action="dismiss-affected" aria-label="Đóng thông báo">Đóng</button>
+        </div>
+        ${list.length ? `
+          <ul class="sched-affected-list">
+            ${list.map((item) => `
+              <li>
+                <span>${esc(formatShortDate(item.date))}: ${esc(item.count)} lịch</span>
+                <a href="provider-bookings.html?date=${esc(item.date)}" class="btn btn-outline btn-xs">Xem lịch hẹn</a>
+              </li>`).join('')}
+          </ul>` : ''}
+      </div>`;
+  }
+
+  function renderEditPanel(item) {
+    if (String(editingId) !== String(item.id) || !editForm) return '';
+    const limits = savedData.limits || { reasonMax: 120 };
+    const slotTimes = savedData.slotTimes || [];
+    return `
+      <div class="sched-edit-panel">
+        <p class="form-hint">Ngày: <strong>${esc(Fmt.dateLong(item.date))}</strong> (Muốn đổi ngày: xóa rồi thêm lại)</p>
+        ${editErrors._global ? `<div class="form-alert form-alert-error" role="alert">${esc(editErrors._global)}</div>` : ''}
+
+        <div class="form-group">
+          <span class="form-label">Chế độ</span>
+          <div class="sched-segmented sched-segmented-sm" role="radiogroup" aria-label="Chế độ sửa ngoại lệ">
+            <label class="sched-seg-btn${editForm.mode === 'closed' ? ' is-active' : ''}">
+              <input type="radio" name="editOvMode" value="closed" class="visually-hidden"${editForm.mode === 'closed' ? ' checked' : ''}>
+              <span>Nghỉ cả ngày</span>
+            </label>
+            <label class="sched-seg-btn${editForm.mode === 'custom' ? ' is-active' : ''}">
+              <input type="radio" name="editOvMode" value="custom" class="visually-hidden"${editForm.mode === 'custom' ? ' checked' : ''}>
+              <span>Chỉ mở một số khung giờ</span>
+            </label>
+          </div>
+        </div>
+
+        ${editForm.mode === 'custom' ? `
+          <div class="form-group">
+            <div class="sched-chip-list">
+              ${slotTimes.map((slot) => {
+                const on = editForm.slots.includes(slot);
+                return `
+                  <label class="sched-chip${on ? ' is-on' : ''}">
+                    <input type="checkbox" class="visually-hidden" data-action="toggle-edit-slot" data-slot="${esc(slot)}" aria-label="${esc(`Sửa khung ${slot}`)}"${on ? ' checked' : ''}>
+                    <span>${esc(slot)}</span>
+                  </label>`;
+              }).join('')}
+            </div>
+            ${editErrors.slots ? `<div class="form-error">${esc(editErrors.slots)}</div>` : ''}
+          </div>
+        ` : ''}
+
+        <div class="form-group">
+          <label for="editOvReason">Lý do</label>
+          <input type="text" id="editOvReason" class="form-control" maxlength="${esc(limits.reasonMax || 120)}" value="${esc(editForm.reason)}">
+          ${editErrors.reason ? `<div class="form-error">${esc(editErrors.reason)}</div>` : ''}
+        </div>
+
+        <div class="sched-form-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-action="save-edit-day-off" data-id="${esc(item.id)}"${String(savingEditId) === String(item.id) || isLocked ? ' disabled' : ''}>${String(savingEditId) === String(item.id) ? 'Đang lưu…' : 'Lưu'}</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="cancel-edit-day-off">Hủy</button>
+        </div>
+      </div>`;
+  }
+
+  function renderOverridesSection() {
+    const limits = savedData.limits || { reasonMax: 120, daysOffMax: 90, horizonDays: 365, rangeMaxDays: 60 };
+    const daysOff = savedData.daysOff || [];
+    const groups = groupDaysOffByMonth(daysOff);
+
+    return `
+      <section class="dash-section" aria-labelledby="overridesHeading">
+        <div class="dash-section-head">
+          <div>
+            <h2 id="overridesHeading" class="dash-section-title">Ngày ngoại lệ &amp; ngày nghỉ lễ</h2>
+            <p class="dash-section-desc">Đã dùng ${daysOff.length}/${limits.daysOffMax} ngày ngoại lệ sắp tới. Ngoại lệ luôn ghi đè lịch tuần cho đúng ngày đó.</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" data-action="toggle-add-form"${isLocked ? ' disabled' : ''}>Thêm ngày ngoại lệ</button>
+        </div>
+
+        ${renderAddOverrideForm()}
+        ${renderAffectedNotice()}
+
+        ${!daysOff.length ? `
+          <div class="sched-empty-state">
+            <p>Chưa có ngày ngoại lệ sắp tới.</p>
+            <button type="button" class="btn btn-outline btn-sm" data-action="toggle-add-form"${isLocked ? ' disabled' : ''}>Thêm ngày ngoại lệ</button>
+          </div>
+        ` : groups.map((g) => `
+          <div class="sched-ov-group">
+            <h3 class="sched-ov-month">${esc(g.label)}</h3>
+            <ul class="sched-ov-list">
+              ${g.items.map((item) => {
+                const isCustom = item.mode === 'custom';
+                const modeLabel = isCustom
+                  ? `Mở ${(item.slots || []).length} khung`
+                  : 'Nghỉ cả ngày';
+                const slotsText = isCustom && item.slots && item.slots.length ? item.slots.join(', ') : '';
+                return `
+                  <li class="sched-ov-item" data-day-off-id="${esc(item.id)}">
+                    <div class="sched-ov-row">
+                      <div class="sched-ov-date">${esc(Fmt.dateLong(item.date))}</div>
+                      <div class="sched-ov-mode">
+                        <span class="badge ${isCustom ? 'badge-info' : 'badge-warning'}">${esc(modeLabel)}</span>
+                        ${slotsText ? `<span class="sched-ov-slots">${esc(slotsText)}</span>` : ''}
+                      </div>
+                      <div class="sched-ov-reason">${item.reason ? esc(item.reason) : '<span class="text-muted">Không ghi lý do</span>'}</div>
+                      <div class="sched-ov-actions">
+                        <button type="button" class="btn btn-outline btn-sm" data-action="edit-day-off" data-id="${esc(item.id)}"${isLocked ? ' disabled' : ''}>Sửa</button>
+                        <button type="button" class="btn btn-outline btn-sm" data-action="delete-day-off" data-id="${esc(item.id)}" data-date="${esc(item.date)}"${isLocked ? ' disabled' : ''}>Xóa</button>
+                      </div>
+                    </div>
+                    ${renderEditPanel(item)}
+                  </li>`;
+              }).join('')}
+            </ul>
+          </div>
+        `).join('')}
       </section>`;
   }
 
-  function renderPage() {
-    if (!rootEl || !savedData) return;
-    rootEl.innerHTML = `${renderWeeklySection()}${renderDaysOffSection()}`;
+  function render() {
+    if (!savedData) return;
+    renderLockBanner();
+    rootEl.innerHTML = renderWeeklySection() + renderOverridesSection();
   }
 
-  async function refreshDaysOffOnly() {
+  async function refreshOverridesOnly() {
     const fresh = await ProviderScheduleService.get();
-    savedData = {
-      ...savedData,
-      daysOff: fresh.daysOff || [],
-      limits: fresh.limits || savedData.limits
-    };
-    renderPage();
+    savedData.daysOff = fresh.daysOff || [];
+    savedData.limits = fresh.limits || savedData.limits;
+    savedData.slotTimes = fresh.slotTimes || savedData.slotTimes;
+    render();
   }
 
-  async function loadAll() {
-    if (!rootEl) return;
-    const user = AuthService.currentUser();
-    if (!user || user.role !== 'provider') return;
-
-    await Panel.load(rootEl, async () => {
-      const [schedRes, profRes] = await Promise.allSettled([
-        ProviderScheduleService.get(),
-        Api.get('/provider/profile')
-      ]);
-
-      if (schedRes.status === 'rejected') {
-        throw schedRes.reason;
+  async function checkFacilityActive() {
+    try {
+      const prof = await Api.get('/provider/profile');
+      if (prof && prof.isActive === false) {
+        isLocked = true;
+        lockReason = 'Cơ sở hiện đang bị khóa. Bạn chỉ có thể xem thông tin, không thể thay đổi lịch.';
       }
-
-      savedData = schedRes.value;
-      draftCustom = Boolean(savedData.custom);
-      draftWeekly = cloneWeekly(savedData.weekly, savedData.slotTimes, false);
-      weeklyErrors = {};
-      dayOffErrors = {};
-
-      if (profRes.status === 'fulfilled' && profRes.value && profRes.value.isActive === false) {
-        setLockState(true, 'Cơ sở đã bị tạm khóa hoặc ngừng hoạt động.');
-      } else {
-        setLockState(false);
-      }
-      return savedData;
-    }, () => renderPage(), { loading: 'Đang tải lịch làm việc…' });
+    } catch {
+      // ignore profile check failure
+    }
   }
 
   async function handleSaveWeekly() {
-    if (savingWeekly || isLocked || !isWeeklyDirty()) return;
-
-    if (isAllDaysClosed()) {
-      const confirmed = await Dialog.confirm({
-        title: 'Xác nhận đóng cửa hoàn toàn',
-        text: 'Cơ sở sẽ không nhận bất kỳ lịch nào. Bạn có chắc chắn muốn lưu lịch này?',
+    if (savingWeekly || isLocked) return;
+    weeklyErrors = {};
+    if (draftCustom && draftWeekly.every((w) => !w.slots || w.slots.length === 0)) {
+      const ok = await Dialog.confirm({
+        title: 'Xác nhận đóng toàn bộ lịch tuần',
+        text: 'Bạn đang tắt tất cả khung giờ của cả 7 ngày. Khách sẽ không thể đặt lịch mới trừ khi có ngày ngoại lệ mở riêng. Tiếp tục lưu?',
         confirmLabel: 'Lưu lịch',
-        cancelLabel: 'Hủy',
+        cancelLabel: 'Giữ lại',
         danger: true
       });
-      if (!confirmed) return;
+      if (!ok) return;
     }
 
     savingWeekly = true;
-    weeklyErrors = {};
-    renderPage();
-
-    const body = draftCustom
-      ? {
-          custom: true,
-          weekly: draftWeekly.map((w) => ({
-            weekday: w.weekday,
-            slots: (savedData.slotTimes || []).filter((t) => w.slots.includes(t))
-          }))
-        }
-      : { custom: false };
-
+    render();
     try {
+      const body = draftCustom
+        ? { custom: true, weekly: draftWeekly.map((w) => ({ weekday: w.weekday, slots: [...(w.slots || [])] })) }
+        : { custom: false };
       const updated = await ProviderScheduleService.update(body);
-      savedData = updated;
-      draftCustom = Boolean(updated.custom);
-      draftWeekly = cloneWeekly(updated.weekly, updated.slotTimes, false);
-      Toast.success('Đã lưu lịch làm việc.');
+      syncDraftFromServer(updated);
+      Toast.show({ title: 'Đã lưu lịch làm việc', message: 'Lịch chuẩn theo tuần đã được cập nhật.', type: 'success' });
     } catch (err) {
       if (err && err.code === 'facility_inactive') {
-        setLockState(true, err.message);
+        isLocked = true;
+        lockReason = err.message;
       } else if (err && err.status === 422 && err.errors) {
-        weeklyErrors = { ...err.errors };
-        if (err.errors.weekly || err.errors.custom) {
-          weeklyErrors._global = err.errors.weekly || err.errors.custom;
-        }
+        weeklyErrors = err.errors;
+        weeklyErrors._global = err.message;
       } else {
-        weeklyErrors._global = (err && err.message) || 'Không thể lưu lịch làm việc.';
-        Toast.error(weeklyErrors._global);
+        weeklyErrors = { _global: (err && err.message) || 'Không thể lưu lịch làm việc.' };
       }
     } finally {
       savingWeekly = false;
-      renderPage();
+      render();
     }
   }
 
-  async function handleAddDayOff(formEl) {
+  async function handleSubmitAddDayOff() {
     if (addingDayOff || isLocked) return;
-    const dateVal = (dayOffFormDraft.date || '').trim();
-    const reasonVal = (dayOffFormDraft.reason || '').trim();
+    addErrors = {};
+    affectedNotice = null;
+
+    if (addForm.mode === 'custom' && (!addForm.slots || !addForm.slots.length)) {
+      addErrors.slots = 'Chọn ít nhất một khung giờ, hoặc chọn Nghỉ cả ngày.';
+      render();
+      return;
+    }
+
+    const body = { mode: addForm.mode };
+    if (addForm.scope === 'single') {
+      body.date = addForm.date;
+    } else {
+      body.from = addForm.from;
+      body.to = addForm.to;
+    }
+    if (addForm.mode === 'custom') {
+      body.slots = [...addForm.slots];
+    }
+    const trimmedReason = String(addForm.reason || '').trim();
+    if (trimmedReason) {
+      body.reason = trimmedReason;
+    }
 
     addingDayOff = true;
-    dayOffErrors = {};
-    affectedNotice = null;
-    renderPage();
-
-    const body = { date: dateVal };
-    if (reasonVal) body.reason = reasonVal;
-
+    render();
     try {
       const res = await ProviderScheduleService.addDayOff(body);
-      dayOffFormDraft = { date: '', reason: '' };
-      if (res && Number(res.affectedBookings) > 0) {
-        affectedNotice = { date: dateVal, count: Number(res.affectedBookings) };
+      addForm = createEmptyAddForm();
+      addFormOpen = false;
+      if (res && res.affectedBookings > 0) {
+        affectedNotice = {
+          affectedBookings: res.affectedBookings,
+          affectedByDate: res.affectedByDate || []
+        };
+      } else {
+        Toast.show({ title: 'Đã thêm ngày ngoại lệ', message: 'Ngày ngoại lệ đã được lưu.', type: 'success' });
       }
-      Toast.success('Đã thêm ngày nghỉ.');
-      await refreshDaysOffOnly();
+      await refreshOverridesOnly();
     } catch (err) {
       if (err && err.code === 'facility_inactive') {
-        setLockState(true, err.message);
-      } else if (err && err.status === 422 && err.errors) {
-        dayOffErrors = { ...err.errors };
+        isLocked = true;
+        lockReason = err.message;
       } else if (err && err.status === 409 && err.code === 'day_off_exists') {
-        dayOffErrors._global = err.message || 'Ngày nghỉ đã tồn tại.';
-        await refreshDaysOffOnly().catch(() => {});
-      } else if (err && err.status === 409 && err.code === 'limit_reached') {
-        dayOffErrors._global = err.message || 'Đã đạt giới hạn ngày nghỉ.';
+        const dup = err.errors && err.errors.date ? ` (${err.errors.date})` : '';
+        addErrors = { _global: `${err.message || 'Ngày ngoại lệ đã tồn tại.'}${dup}` };
+        try { await refreshOverridesOnly(); } catch { /* ignore */ }
+      } else if (err && err.status === 422 && err.errors) {
+        addErrors = { ...err.errors, _global: err.message };
       } else {
-        dayOffErrors._global = (err && err.message) || 'Không thể thêm ngày nghỉ.';
-        Toast.error(dayOffErrors._global);
+        addErrors = { _global: (err && err.message) || 'Không thể thêm ngày ngoại lệ.' };
       }
     } finally {
       addingDayOff = false;
-      renderPage();
+      render();
     }
   }
 
-  async function handleRemoveDayOff(id, dateIso) {
-    if (isLocked || !id) return;
-    const confirmed = await Dialog.confirm({
-      title: 'Xóa ngày nghỉ',
-      text: `Bạn có chắc chắn muốn xóa ngày nghỉ ${Fmt.dateShort(dateIso)}?`,
+  async function handleSaveEditDayOff(id) {
+    if (savingEditId || isLocked || !editForm) return;
+    editErrors = {};
+    affectedNotice = null;
+
+    if (editForm.mode === 'custom' && (!editForm.slots || !editForm.slots.length)) {
+      editErrors.slots = 'Chọn ít nhất một khung giờ, hoặc chọn Nghỉ cả ngày.';
+      render();
+      return;
+    }
+
+    const body = { mode: editForm.mode };
+    if (editForm.mode === 'custom') {
+      body.slots = [...editForm.slots];
+    }
+    const trimmedReason = String(editForm.reason || '').trim();
+    if (trimmedReason) {
+      body.reason = trimmedReason;
+    } else {
+      body.reason = '';
+    }
+
+    savingEditId = id;
+    render();
+    try {
+      const res = await ProviderScheduleService.updateDayOff(id, body);
+      editingId = null;
+      editForm = null;
+      if (res && res.affectedBookings > 0) {
+        affectedNotice = {
+          affectedBookings: res.affectedBookings,
+          affectedByDate: res.affectedByDate || []
+        };
+      } else {
+        Toast.show({ title: 'Đã cập nhật ngoại lệ', message: 'Thay đổi đã được lưu.', type: 'success' });
+      }
+      await refreshOverridesOnly();
+    } catch (err) {
+      if (err && err.code === 'facility_inactive') {
+        isLocked = true;
+        lockReason = err.message;
+      } else if (err && err.status === 404) {
+        Toast.show({ title: 'Không tìm thấy', message: err.message || 'Ngày ngoại lệ không còn tồn tại.', type: 'warning' });
+        editingId = null;
+        editForm = null;
+        try { await refreshOverridesOnly(); } catch { /* ignore */ }
+      } else if (err && err.status === 422 && err.errors) {
+        editErrors = { ...err.errors, _global: err.message };
+      } else {
+        editErrors = { _global: (err && err.message) || 'Không thể cập nhật ngày ngoại lệ.' };
+      }
+    } finally {
+      savingEditId = null;
+      render();
+    }
+  }
+
+  async function handleDeleteDayOff(id, isoDate) {
+    if (isLocked) return;
+    const ok = await Dialog.confirm({
+      title: 'Xóa ngày ngoại lệ',
+      text: `Bạn có chắc muốn xóa ngày ngoại lệ ${Fmt.dateLong(isoDate) || isoDate}?`,
       confirmLabel: 'Xóa',
       cancelLabel: 'Hủy',
       danger: true
     });
-    if (!confirmed) return;
+    if (!ok) return;
 
     try {
       await ProviderScheduleService.removeDayOff(id);
-      Toast.success('Đã xóa ngày nghỉ.');
-      await refreshDaysOffOnly();
+      if (String(editingId) === String(id)) {
+        editingId = null;
+        editForm = null;
+      }
+      Toast.show({ title: 'Đã xóa ngày ngoại lệ', message: 'Danh sách ngoại lệ đã được cập nhật.', type: 'success' });
+      await refreshOverridesOnly();
     } catch (err) {
       if (err && err.code === 'facility_inactive') {
-        setLockState(true, err.message);
-        renderPage();
+        isLocked = true;
+        lockReason = err.message;
+        render();
       } else if (err && err.status === 404) {
-        Toast.error((err && err.message) || 'Ngày nghỉ không còn tồn tại.');
-        await refreshDaysOffOnly().catch(() => {});
+        Toast.show({ title: 'Không tìm thấy', message: err.message || 'Ngày ngoại lệ không còn tồn tại.', type: 'warning' });
+        try { await refreshOverridesOnly(); } catch { /* ignore */ }
       } else {
-        Toast.error((err && err.message) || 'Không thể xóa ngày nghỉ.');
+        Toast.show({ title: 'Lỗi xóa ngoại lệ', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });
       }
     }
   }
 
-  if (rootEl) {
-    rootEl.addEventListener('change', (e) => {
-      const target = e.target;
-      if (!target) return;
-      if (target.name === 'scheduleMode') {
-        const nextCustom = target.value === 'custom';
-        if (nextCustom !== draftCustom) {
-          draftCustom = nextCustom;
-          if (draftCustom && savedData && !savedData.custom) {
-            draftWeekly = cloneWeekly(savedData.weekly, savedData.slotTimes, true);
-          }
-          weeklyErrors = {};
-          renderPage();
-        }
-        return;
-      }
-      if (target.dataset && target.dataset.action === 'toggle-slot') {
-        const wd = Number(target.dataset.weekday);
-        const time = target.dataset.time;
-        const day = draftWeekly.find((w) => w.weekday === wd);
-        if (!day) return;
-        if (target.checked) {
-          if (!day.slots.includes(time)) day.slots.push(time);
-        } else {
-          day.slots = day.slots.filter((t) => t !== time);
-        }
-        renderPage();
-      }
+  function applyQuickCopy(weekdaysOnly) {
+    const source = draftWeekly.find((w) => Number(w.weekday) === Number(copySourceWeekday));
+    if (!source) return;
+    const copiedSlots = [...(source.slots || [])];
+    draftWeekly = draftWeekly.map((w) => {
+      if (weekdaysOnly && Number(w.weekday) > 5) return w;
+      return { ...w, slots: [...copiedSlots] };
     });
+    Toast.show({ title: 'Đã áp dụng vào bản nháp', message: 'Đã áp dụng vào bản nháp, nhớ bấm Lưu lịch.', type: 'info' });
+    render();
+  }
 
-    rootEl.addEventListener('input', (e) => {
-      const target = e.target;
-      if (!target) return;
-      if (target.id === 'dayOffDateInput') {
-        dayOffFormDraft.date = target.value;
-      } else if (target.id === 'dayOffReasonInput') {
-        dayOffFormDraft.reason = target.value;
-        const counter = document.getElementById('dayOffReasonCount');
-        const max = (savedData && savedData.limits && savedData.limits.reasonMax) || 200;
-        if (counter) counter.textContent = `${target.value.length}/${max}`;
-      }
-    });
+  rootEl.addEventListener('change', (e) => {
+    const target = e.target;
+    if (!target) return;
 
-    rootEl.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-action]');
-      if (!btn) return;
-      const action = btn.dataset.action;
-      if (action === 'select-all-day') {
-        const wd = Number(btn.dataset.weekday);
-        const day = draftWeekly.find((w) => w.weekday === wd);
-        if (day && savedData) {
-          day.slots = [...(savedData.slotTimes || [])];
-          renderPage();
-        }
-      } else if (action === 'clear-all-day') {
-        const wd = Number(btn.dataset.weekday);
-        const day = draftWeekly.find((w) => w.weekday === wd);
-        if (day) {
-          day.slots = [];
-          renderPage();
-        }
-      } else if (action === 'save-weekly') {
-        handleSaveWeekly();
-      } else if (action === 'reset-weekly') {
-        if (savedData) {
-          draftCustom = Boolean(savedData.custom);
-          draftWeekly = cloneWeekly(savedData.weekly, savedData.slotTimes, false);
-          weeklyErrors = {};
-          renderPage();
-        }
-      } else if (action === 'remove-day-off') {
-        handleRemoveDayOff(btn.dataset.id, btn.dataset.date);
-      } else if (action === 'dismiss-affected') {
-        affectedNotice = null;
-        renderPage();
-      }
-    });
+    if (target.name === 'scheduleMode') {
+      draftCustom = target.value === 'custom';
+      weeklyErrors = {};
+      render();
+      return;
+    }
 
-    rootEl.addEventListener('submit', (e) => {
-      if (e.target && e.target.id === 'dayOffForm') {
-        e.preventDefault();
-        handleAddDayOff(e.target);
+    if (target.id === 'schedCopySource') {
+      copySourceWeekday = Number(target.value) || 1;
+      return;
+    }
+
+    if (target.dataset.action === 'toggle-slot') {
+      const wd = Number(target.dataset.weekday);
+      const slot = target.dataset.slot;
+      const row = draftWeekly.find((w) => Number(w.weekday) === wd);
+      if (!row) return;
+      if (target.checked) {
+        if (!row.slots.includes(slot)) row.slots.push(slot);
+      } else {
+        row.slots = row.slots.filter((s) => s !== slot);
       }
+      render();
+      return;
+    }
+
+    if (target.name === 'ovScope') {
+      addForm.scope = target.value;
+      addErrors = {};
+      render();
+      return;
+    }
+
+    if (target.name === 'ovMode') {
+      addForm.mode = target.value;
+      addErrors = {};
+      render();
+      return;
+    }
+
+    if (target.id === 'ovDate') { addForm.date = target.value; render(); return; }
+    if (target.id === 'ovFrom') { addForm.from = target.value; render(); return; }
+    if (target.id === 'ovTo') { addForm.to = target.value; render(); return; }
+
+    if (target.dataset.action === 'toggle-add-slot') {
+      const slot = target.dataset.slot;
+      if (target.checked) {
+        if (!addForm.slots.includes(slot)) addForm.slots.push(slot);
+      } else {
+        addForm.slots = addForm.slots.filter((s) => s !== slot);
+      }
+      render();
+      return;
+    }
+
+    if (target.name === 'editOvMode' && editForm) {
+      editForm.mode = target.value;
+      editErrors = {};
+      render();
+      return;
+    }
+
+    if (target.dataset.action === 'toggle-edit-slot' && editForm) {
+      const slot = target.dataset.slot;
+      if (target.checked) {
+        if (!editForm.slots.includes(slot)) editForm.slots.push(slot);
+      } else {
+        editForm.slots = editForm.slots.filter((s) => s !== slot);
+      }
+      render();
+    }
+  });
+
+  rootEl.addEventListener('input', (e) => {
+    const target = e.target;
+    if (!target) return;
+    if (target.id === 'ovReason') {
+      addForm.reason = target.value;
+      const countEl = document.getElementById('ovReasonCount');
+      const max = (savedData && savedData.limits && savedData.limits.reasonMax) || 120;
+      if (countEl) countEl.textContent = `${addForm.reason.length} / ${max}`;
+      return;
+    }
+    if (target.id === 'editOvReason' && editForm) {
+      editForm.reason = target.value;
+    }
+  });
+
+  rootEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+
+    if (action === 'apply-all') { applyQuickCopy(false); return; }
+    if (action === 'apply-weekdays') { applyQuickCopy(true); return; }
+    if (action === 'select-row') {
+      const wd = Number(btn.dataset.weekday);
+      const row = draftWeekly.find((w) => Number(w.weekday) === wd);
+      if (row) { row.slots = [...(savedData.slotTimes || [])]; render(); }
+      return;
+    }
+    if (action === 'clear-row') {
+      const wd = Number(btn.dataset.weekday);
+      const row = draftWeekly.find((w) => Number(w.weekday) === wd);
+      if (row) { row.slots = []; render(); }
+      return;
+    }
+    if (action === 'reset-weekly') {
+      syncDraftFromServer(savedData);
+      render();
+      return;
+    }
+    if (action === 'save-weekly') { handleSaveWeekly(); return; }
+
+    if (action === 'toggle-add-form') {
+      addFormOpen = !addFormOpen;
+      addErrors = {};
+      render();
+      return;
+    }
+    if (action === 'close-add-form') {
+      addFormOpen = false;
+      addErrors = {};
+      render();
+      return;
+    }
+    if (action === 'fill-reason') {
+      addForm.reason = btn.dataset.value || '';
+      render();
+      return;
+    }
+    if (action === 'submit-day-off') { handleSubmitAddDayOff(); return; }
+    if (action === 'dismiss-affected') { affectedNotice = null; render(); return; }
+
+    if (action === 'edit-day-off') {
+      const id = btn.dataset.id;
+      const item = (savedData.daysOff || []).find((d) => String(d.id) === String(id));
+      if (!item) return;
+      editingId = item.id;
+      editForm = {
+        mode: item.mode === 'custom' ? 'custom' : 'closed',
+        slots: [...(item.slots || [])],
+        reason: item.reason || ''
+      };
+      editErrors = {};
+      render();
+      return;
+    }
+    if (action === 'cancel-edit-day-off') {
+      editingId = null;
+      editForm = null;
+      editErrors = {};
+      render();
+      return;
+    }
+    if (action === 'save-edit-day-off') {
+      handleSaveEditDayOff(btn.dataset.id);
+      return;
+    }
+    if (action === 'delete-day-off') {
+      handleDeleteDayOff(btn.dataset.id, btn.dataset.date);
+    }
+  });
+
+  async function loadSchedule() {
+    await Panel.load(rootEl, async () => {
+      const [data] = await Promise.all([
+        ProviderScheduleService.get(),
+        checkFacilityActive()
+      ]);
+      syncDraftFromServer(data);
+      render();
+    }, {
+      loadingText: 'Đang tải lịch làm việc…',
+      errorText: 'Không tải được lịch làm việc.',
+      onRetry: loadSchedule
     });
   }
 
   if (refreshBtn) {
-    refreshBtn.addEventListener('click', loadAll);
+    refreshBtn.addEventListener('click', loadSchedule);
   }
 
-  document.addEventListener('DOMContentLoaded', loadAll);
+  if (AuthService && typeof AuthService.getUser === 'function') {
+    const user = AuthService.getUser();
+    if (!user || user.role !== 'provider') return;
+  }
+
+  loadSchedule();
 })();
