@@ -183,4 +183,37 @@ test('S32.1 F3: provider-bookings đọc status/date/from/to từ URL', async (t
     assert.equal(page.el('filterFromDate').value, '2026-06-12');
     assert.equal(page.el('filterToDate').value, '2026-06-12');
   });
+
+  await t.test('S36.1: loài hiện tiếng Việt và dòng khách không có "·" treo khi thiếu SĐT', async () => {
+    const page = await open('', async (apiPath) => {
+      if (apiPath.startsWith('/provider/bookings')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              items: [{
+                id: 'b-s36-1',
+                code: 'BK-S361',
+                status: 'pending',
+                scheduledDate: '2026-06-12',
+                scheduledTime: '09:00',
+                serviceName: 'Khám tổng quát',
+                pet: { name: 'Milo', species: 'dog', breed: 'Poodle' },
+                customer: { fullName: 'Nguyễn Văn A', phone: null }
+              }],
+              summary: { total: 1, pending: 1, confirmed: 0, completed: 0, cancelled: 0, noShow: 0 },
+              pagination: { page: 1, limit: 20, total: 1, totalPages: 1 }
+            }
+          })
+        };
+      }
+      return null;
+    });
+    const html = page.el('providerBookingList')._html;
+    assert.match(html, /Chó/, 'provider-bookings phải hiển thị loài tiếng Việt');
+    assert.ok(!/\bdog\b/.test(html), 'provider-bookings không được hiển thị "dog" thô');
+    assert.ok(!/Nguyễn Văn A\s*·/.test(html), 'không được có dấu "·" treo sau tên khách khi thiếu SĐT');
+  });
 });
