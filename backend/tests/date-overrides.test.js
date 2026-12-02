@@ -388,7 +388,7 @@ test('S37 date overrides & vet too_early', async (t) => {
 
     const vacEarly = await app.call('POST', `/vet/bookings/${bk.id}/vaccinations`, {
       token: vetLogin.data.token,
-      body: { vaccineName: 'Rabies', dateGiven: futDate }
+      body: { vaccineName: 'Rabies', administeredOn: today }
     });
     assert.equal(vacEarly.status, 409);
     assert.equal(vacEarly.body.code, 'too_early');
