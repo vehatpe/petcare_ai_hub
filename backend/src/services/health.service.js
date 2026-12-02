@@ -1,8 +1,8 @@
 'use strict';
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
-const { validateWeight, validateVaccination, validateMedicalRecord, isUuid, isValidYmd } = require('../utils/validators');
-const { todayInTz } = require('../utils/time');
+const { validateWeight, validateVaccination, validateMedicalRecord, isUuid } = require('../utils/validators');
+const { todayInTz, isValidYmd } = require('../utils/time');
 const { evaluateVaccinations } = require('../utils/health');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { VALID_BOOKING_STATUSES } = require('../utils/booking-state');
@@ -120,10 +120,12 @@ function createHealthService({ models, config, clock = () => new Date() }) {
         else if (q.length > 0) filters.q = q;
       }
       if (query.record !== undefined && query.record !== '') {
-        if (query.record !== 'none' && query.record !== 'done') {
-          errors.record = 'Giá trị lọc bệnh án không hợp lệ (none hoặc done).';
+        if (query.record !== 'none' && query.record !== 'done' && query.record !== 'needed') {
+          errors.record = 'Giá trị lọc bệnh án không hợp lệ (none, done hoặc needed).';
         } else {
           filters.record = query.record;
+          // `needed` do server tự áp điều kiện ngày (hôm nay theo config.timezone).
+          if (query.record === 'needed') filters.today = today();
         }
       }
       if (Object.keys(errors).length) fail(errors);

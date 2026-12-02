@@ -10,6 +10,10 @@ const SELECT = `
   FROM dbo.Bookings b
   LEFT JOIN dbo.Providers p ON b.ProviderId = p.ProviderId`;
 
+// Điều kiện dùng chung (alias `b`, tham số `@today`): thẻ "Cần ghi bệnh án" của /vet/overview và `record=needed`.
+const NO_RECORD_SQL = 'NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)';
+const NEEDS_RECORD_SQL = `b.Status IN ('confirmed','completed') AND b.BookingDate <= CAST(@today AS DATE) AND ${NO_RECORD_SQL}`;
+
 const mapCustomer = (r) => r && ({
   id: lc(r.BookingId),
   code: r.BookingCode,
@@ -365,7 +369,10 @@ module.exports = (db) => {
       if (filters.from) { where.push('b.BookingDate >= CAST(@from AS DATE)'); params.from = [T.ymd, filters.from]; }
       if (filters.to) { where.push('b.BookingDate <= CAST(@to AS DATE)'); params.to = [T.ymd, filters.to]; }
       if (filters.record === 'none') {
-        where.push('NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)');
+        where.push(NO_RECORD_SQL);
+      } else if (filters.record === 'needed') {
+                where.push(NEEDS_RECORD_SQL);
+        params.today = [T.ymd, filters.today];
       } else if (filters.record === 'done') {
         where.push('EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)');
       }
@@ -435,8 +442,7 @@ module.exports = (db) => {
       const [nr] = await runner.query(
         `SELECT COUNT(*) AS NeedsRecord
          FROM dbo.Bookings b
-         WHERE b.VetId = @vetId AND b.Status IN ('confirmed','completed') AND b.BookingDate <= CAST(@today AS DATE)
-           AND NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)`,
+         WHERE b.VetId = @vetId AND ${NEEDS_RECORD_SQL}`,
         { vetId: p.vetId, today: p.today }
       );
       const [mr] = await runner.query(

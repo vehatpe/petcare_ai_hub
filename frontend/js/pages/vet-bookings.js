@@ -33,7 +33,7 @@
     }
 
     const VALID_STATUSES = new Set(['pending', 'confirmed', 'completed', 'cancelled', 'no_show']);
-    const VALID_RECORDS = new Set(['none', 'done']);
+    const VALID_RECORDS = new Set(['none', 'done', 'needed']);
     function isRealYmd(s) {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
       if (!m) return false;

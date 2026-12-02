@@ -100,13 +100,13 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="dash-section-head">
             <h2 id="vdNeedsRecordHeading">Cần ghi bệnh án</h2>
             ${needsRecord > 0
-              ? `<a href="vet-bookings.html?record=none&amp;to=${esc(today)}" class="btn btn-primary btn-sm">Ghi bệnh án</a>`
+              ? `<a href="vet-bookings.html?record=needed" class="btn btn-primary btn-sm">Ghi bệnh án</a>`
               : ''}
           </div>
           ${needsRecord === 0
             ? '<p class="admin-empty-note">Không có hồ sơ nào đang chờ</p>'
             : `<dl class="admin-stat-dl">
-                ${stat('Hồ sơ chờ ghi', needsRecord, `vet-bookings.html?record=none&to=${today}`)}
+                ${stat('Hồ sơ chờ ghi', needsRecord, 'vet-bookings.html?record=needed')}
               </dl>`}
         </section>
 

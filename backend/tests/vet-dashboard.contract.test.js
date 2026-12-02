@@ -140,7 +140,10 @@ test('S33 Contract: vet-dashboard renders stats, empty states, XSS escape, lock 
   await new Promise((res) => setTimeout(res, 20));
   const html = r.elements.get('vetOverviewContainer').innerHTML;
   assert.match(html, /Hôm nay/);
-  assert.match(html, /vet-bookings\.html\?record=none&amp;to=2026-12-01/);
+  // S33.1: nút + số trong thẻ "Cần ghi bệnh án" trỏ tới record=needed (server tự áp ngày), không còn record=none
+  assert.match(html, /href="vet-bookings\.html\?record=needed"/);
+  assert.ok(!html.includes('record=none'), 'không dùng record=none cho thẻ Cần ghi bệnh án');
+  assert.ok(!/record=needed[^"]*to=/.test(html), 'không gắn &to= vào link needed');
   assert.match(html, /vet-booking\.html\?id=b1/);
   assert.ok(!html.includes('<img onerror=alert(1)>'), 'XSS phải được escape');
   assert.equal(r.elements.get('vetLockBanner').hidden, true);
@@ -194,4 +197,26 @@ test('S33 Contract: vet-bookings reads URL filters & sends single initial GET', 
   assert.equal((bookingCalls[0].match(/\?/g) || []).length, 1, 'URL chỉ có một dấu ?');
   assert.match(bookingCalls[0], /record=none/);
   assert.match(bookingCalls[0], /to=2026-12-01/);
+});
+
+test('S33.1 Contract: vet-bookings?record=needed chọn đúng bộ lọc, ô ngày trống, một GET', async () => {
+  const html = fs.readFileSync(path.join(PAGES_DIR, 'vet-bookings.html'), 'utf8');
+  const opts = [...html.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map((m) => m[1]);
+  const iNeeded = opts.indexOf('needed');
+  assert.ok(iNeeded > 0, 'có option needed');
+  assert.ok(iNeeded < opts.indexOf('none'), 'needed đặt trước "Chưa có bệnh án"');
+  assert.match(html, /<option value="needed">Cần ghi bệnh án<\/option>/);
+
+  const r = runPage('vet-bookings.html', {
+    user: { id: 'v1', role: 'vet', fullName: 'BS. Minh' },
+    search: '?record=needed'
+  });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r.elements.get('recordFilter').value, 'needed');
+  assert.equal(r.elements.get('fromDateFilter').value, '');
+  assert.equal(r.elements.get('toDateFilter').value, '');
+  const calls = r.apiCalls.filter((u) => u.includes('/vet/bookings'));
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /record=needed/);
+  assert.ok(!/[?&](from|to)=/.test(calls[0]), 'không gửi from/to');
 });

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * S33 smoke — GET /vet/overview & GET /vet/bookings?record=none|done trên SQL Server THẬT.
+ * S33 smoke — GET /vet/overview & GET /vet/bookings?record=none|done|needed trên SQL Server THẬT.
  * So từng con số của API với COUNT trực tiếp bằng SQL; kiểm cô lập giữa 2 bác sĩ; dọn dữ liệu và kiểm baseline.
  * Usage: node scripts/smoke-vet-overview.js
  */
@@ -123,12 +123,19 @@ async function run() {
     const bk1 = crypto.randomUUID();
     const bk2 = crypto.randomUUID();
     const bkB = crypto.randomUUID();
-    createdBookingIds.push(bk1, bk2, bkB);
+    const bkNeed = crypto.randomUUID();   // confirmed, quá khứ, chưa có bệnh án -> "needed"
+    const bkPend = crypto.randomUUID();   // pending, quá khứ, chưa có bệnh án -> KHÔNG thuộc needed
+    const bkCanc = crypto.randomUUID();   // cancelled, quá khứ, chưa có bệnh án -> KHÔNG thuộc needed
+    createdBookingIds.push(bk1, bk2, bkB, bkNeed, bkPend, bkCanc);
+    const yesterday = addDays(today, -1);
 
     for (const [bid, vid, dt, tm, st] of [
       [bk1, vetAId, today, '09:00', 'confirmed'],
       [bk2, vetAId, addDays(today, 2), '09:00', 'pending'],
-      [bkB, vetBId, today, '10:00', 'confirmed']
+      [bkB, vetBId, today, '10:00', 'confirmed'],
+      [bkNeed, vetAId, yesterday, '09:00', 'confirmed'],
+      [bkPend, vetAId, yesterday, '10:00', 'pending'],
+      [bkCanc, vetAId, yesterday, '11:00', 'cancelled']
     ]) {
       await pool.request()
         .input('bid', sql.UniqueIdentifier, bid)
@@ -141,8 +148,9 @@ async function run() {
         .input('dt', sql.VarChar(10), dt)
         .input('tm', sql.VarChar(5), tm)
         .input('st', sql.VarChar(20), st)
-        .query(`INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, ProviderId, ProviderLabel, ServiceId, ServiceName, PriceVnd, VetId, PetId, PetName, BookingDate, BookingTime, Status)
-                VALUES (@bid, @code, @uid, @pid, N'PK Smoke Vet', @sid, N'Khám Smoke', 150000, @vid, @petId, N'Mimi Smoke', CAST(@dt AS DATE), @tm, @st)`);
+        .query(`INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, ProviderId, ProviderLabel, ServiceId, ServiceName, PriceVnd, VetId, PetId, PetName, BookingDate, BookingTime, Status, CancelledBy, CancelledAt)
+                VALUES (@bid, @code, @uid, @pid, N'PK Smoke Vet', @sid, N'Khám Smoke', 150000, @vid, @petId, N'Mimi Smoke', CAST(@dt AS DATE), @tm, @st,
+                        CASE WHEN @st = 'cancelled' THEN 'customer' END, CASE WHEN @st = 'cancelled' THEN SYSUTCDATETIME() END)`);
     }
 
     const mrId = crypto.randomUUID();
@@ -167,13 +175,36 @@ async function run() {
     eq(ov.data.bookings.today.confirmed, 1, 'today.confirmed');
     eq(ov.data.bookings.today.total, 1, 'today.total');
     eq(ov.data.bookings.upcoming7Days, 2, 'upcoming7Days');
-    eq(ov.data.bookings.needsRecord, 0, 'needsRecord (bk1 đã có bệnh án)');
+    eq(ov.data.bookings.needsRecord, 1, 'needsRecord (chỉ bkNeed; bk1 đã có bệnh án, pending/cancelled không tính)');
     eq(ov.data.records.total, 1, 'records.total');
 
     const recDone = await call('GET', '/vet/bookings?record=done', { token: tokenA });
     assertOk(recDone.status === 200 && recDone.data.items.length === 1, 'record=done');
     const recNone = await call('GET', '/vet/bookings?record=none', { token: tokenA });
-    assertOk(recNone.status === 200 && recNone.data.items.length === 1, 'record=none');
+    assertOk(recNone.status === 200 && recNone.data.items.length === 4, 'record=none (bk2, bkNeed, bkPend, bkCanc)');
+
+    // G1 — record=needed: khớp COUNT SQL trực tiếp theo đúng định nghĩa và khớp needsRecord
+    const sqlNeeded = (await pool.request()
+      .input('vid', sql.UniqueIdentifier, vetAId)
+      .input('today', sql.VarChar(10), today)
+      .query(`SELECT COUNT(*) AS n FROM dbo.Bookings b
+              WHERE b.VetId = @vid AND b.Status IN ('confirmed','completed') AND b.BookingDate <= CAST(@today AS DATE)
+                AND NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)`)).recordset[0].n;
+    const recNeeded = await call('GET', '/vet/bookings?record=needed', { token: tokenA });
+    assertOk(recNeeded.status === 200, 'record=needed 200');
+    eq(recNeeded.meta.total, sqlNeeded, 'record=needed meta.total khớp COUNT SQL');
+    eq(recNeeded.meta.total, ov.data.bookings.needsRecord, 'record=needed khớp needsRecord của overview');
+    eq(recNeeded.data.items.map((x) => x.id), [bkNeed], 'needed chỉ gồm bkNeed');
+    const neededIds = new Set(recNeeded.data.items.map((x) => x.id));
+    assertOk(!neededIds.has(bkPend) && !neededIds.has(bkCanc) && !neededIds.has(bk2) && !neededIds.has(bk1), 'pending/cancelled/tương lai/đã ghi không thuộc needed');
+    const neededPaged = await call('GET', '/vet/bookings?record=needed&limit=1', { token: tokenA });
+    eq(neededPaged.meta.total, 1, 'needed + limit=1 vẫn đúng total');
+    const neededDone = await call('GET', '/vet/bookings?record=needed&status=completed', { token: tokenA });
+    eq(neededDone.meta.total, 0, 'needed ∩ status=completed = 0');
+    const statusOnly = await call('GET', '/vet/bookings?status=confirmed', { token: tokenA });
+    assertOk(statusOnly.status === 200, 'status=confirmed 200 (không 500)');
+    const ranged = await call('GET', `/vet/bookings?from=${yesterday}&to=${today}`, { token: tokenA });
+    assertOk(ranged.status === 200, 'from/to 200 (không 500)');
 
     console.log('smoke-vet-overview: PASS');
   } finally {

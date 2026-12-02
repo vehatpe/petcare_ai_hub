@@ -953,6 +953,10 @@ function createFakeModels() {
           if (filters.to && b.date > filters.to) return false;
           if (filters.record === 'none' && s.records.some((r) => r.bookingId === b.id)) return false;
           if (filters.record === 'done' && !s.records.some((r) => r.bookingId === b.id)) return false;
+          if (filters.record === 'needed' && !(
+            (b.status === 'confirmed' || b.status === 'completed') && b.date <= filters.today &&
+            !s.records.some((r) => r.bookingId === b.id)
+          )) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
             const customer = s.users.find((u) => u.id === b.ownerId);
