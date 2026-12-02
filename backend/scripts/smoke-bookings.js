@@ -269,11 +269,10 @@ async function run() {
 
     // 15. Vet API: list, detail (no photo), medical-record (201 then 409), cross-vet 404, vaccination (201), customer reads back,
     //     concurrent medical-record (Promise.all -> 201 + 409), pending -> 409 invalid_transition, SQL AuditLog check
-    // Đưa bk1 và bkConc về ngày quá khứ để ghi bệnh án/tiêm chủng không bị chặn too_early
+    // Đưa bk1 về ngày quá khứ để ghi bệnh án/tiêm chủng không bị chặn too_early
     await pool.request()
       .input('b1', sql.UniqueIdentifier, bk1.id)
-      .input('b2', sql.UniqueIdentifier, bkConc.id)
-      .query('UPDATE dbo.Bookings SET BookingDate = CONVERT(DATE, DATEADD(DAY, -2, SYSUTCDATETIME())) WHERE BookingId IN (@b1, @b2);');
+      .query('UPDATE dbo.Bookings SET BookingDate = CONVERT(DATE, DATEADD(DAY, -2, SYSUTCDATETIME())) WHERE BookingId = @b1;');
     const tokenVetA = (await api('POST', '/auth/login', { body: { identifier: vetAEmail, password: 'SmokePass123!' } })).data.token;
     const tokenVetB = (await api('POST', '/auth/login', { body: { identifier: vetBEmail, password: 'SmokePass123!' } })).data.token;
     const vetListRes = await api('GET', '/vet/bookings', { token: tokenVetA });
@@ -303,6 +302,9 @@ async function run() {
     })).data;
     await api('PATCH', `/bookings/${bkConc.id}/confirm`, { token: tokenPA });
     await api('PATCH', `/bookings/${bkConc.id}/vet`, { token: tokenPA, body: { vetId: vetAUserId } });
+    await pool.request()
+      .input('b2', sql.UniqueIdentifier, bkConc.id)
+      .query('UPDATE dbo.Bookings SET BookingDate = CONVERT(DATE, DATEADD(DAY, -2, SYSUTCDATETIME())) WHERE BookingId = @b2;');
     const [conc1, conc2] = await Promise.all([
       api('POST', `/vet/bookings/${bkConc.id}/medical-record`, {
         token: tokenVetA,

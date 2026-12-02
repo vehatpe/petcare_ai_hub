@@ -273,6 +273,9 @@ async function run() {
   } finally {
     // Cleanup: Bookings -> AuditLog -> Pets -> Users -> Providers (CASCADE cleans ProviderSchedules & ProviderDaysOff) -> Services
     await pool.request().input('pid', sql.VarChar(50), providerId).query('DELETE FROM dbo.Bookings WHERE ProviderId = @pid;');
+    await pool.request().input('pid', sql.VarChar(50), providerId)
+      .query('DELETE FROM dbo.AuditLog WHERE ActorUserId IN (SELECT UserId FROM dbo.Users WHERE ProviderId = @pid);');
+    await pool.request().input('pid', sql.VarChar(50), providerId).query('DELETE FROM dbo.Users WHERE ProviderId = @pid;');
     await pool.request()
       .input('u1', sql.UniqueIdentifier, providerUserId)
       .input('u2', sql.UniqueIdentifier, custUserId)
