@@ -9,10 +9,116 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const esc = Fmt.esc;
   const AUTH_REASON = 'Đặt lịch gắn với hồ sơ thú cưng của bạn nên cần có tài khoản. Đăng ký miễn phí chỉ mất một phút.';
+  const PET_STORAGE_KEY = 'petcare_landing_pet_id';
   const $ = (id) => document.getElementById(id);
 
   let renderVersion = 0;
+  let petSwitchVersion = 0;
   let pcardPhotoFallbackBound = false;
+  let activePets = [];
+  let activePetIndex = 0;
+  let activeFirstName = '';
+
+  function readStoredPetId() {
+    try {
+      return window.sessionStorage ? window.sessionStorage.getItem(PET_STORAGE_KEY) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeStoredPetId(id) {
+    try {
+      if (window.sessionStorage && id != null) {
+        window.sessionStorage.setItem(PET_STORAGE_KEY, String(id));
+      }
+    } catch (_) {
+      // Ignore storage errors (e.g. private browsing)
+    }
+  }
+
+  async function renderSelectedPet() {
+    if (!activePets.length) return;
+    const pet = activePets[activePetIndex] || activePets[0];
+    const thisRender = renderVersion;
+    const thisSwitch = ++petSwitchVersion;
+    writeStoredPetId(pet.id);
+
+    $('heroTitle').textContent = `Xin chào, ${activeFirstName}.`;
+    $('heroSub').textContent = `Hồ sơ của bé ${pet.name} và các dịch vụ thú y sẵn sàng hỗ trợ bạn.`;
+    $('heroActions').innerHTML = `
+      <a href="pages/booking.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-primary btn-lg" id="heroPrimaryBtn">Đặt lịch cho ${esc(pet.name)}</a>
+      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở sổ sức khỏe</a>`;
+
+    const avatarHtml = pet.photo
+      ? `<img src="${esc(pet.photo)}" alt="">`
+      : esc(pet.name.charAt(0).toUpperCase());
+
+    const showNav = activePets.length >= 2;
+    const navHiddenAttr = showNav ? '' : ' hidden';
+    const navCountText = `${activePetIndex + 1} / ${activePets.length}`;
+
+    $('pcardContent').innerHTML = `
+      <div class="pcard-top">
+        <p class="pcard-tag" id="pcardTag">Hồ sơ của bạn</p>
+        <div class="pcard-nav" id="pcardNav"${navHiddenAttr}>
+          <button type="button" class="pcard-nav-btn" data-action="prev-pet" aria-label="Thú cưng trước">‹</button>
+          <span class="pcard-nav-count" id="pcardNavCount">${esc(navCountText)}</span>
+          <button type="button" class="pcard-nav-btn" data-action="next-pet" aria-label="Thú cưng tiếp theo">›</button>
+        </div>
+      </div>
+      <div class="pcard-head">
+        <div class="pet-avatar" id="pcardAvatar" data-pet-initial="${esc(pet.name.charAt(0).toUpperCase())}" aria-hidden="true">${avatarHtml}</div>
+        <div>
+          <h2 class="pcard-name" id="pcardName">${esc(pet.name)}</h2>
+          <p class="pcard-specs" id="pcardSpecs">${esc(PetService.summary(pet))}</p>
+        </div>
+      </div>
+      <dl class="pcard-facts" id="pcardFacts">
+        <div><dt>Cân nặng gần nhất</dt><dd id="pcardWeight">${pet.weightKg ? esc(Fmt.kg(pet.weightKg)) : 'Chưa có'}</dd></div>
+        <div><dt>Tiêm chủng</dt><dd id="pcardVax">Đang tải…</dd></div>
+        <div><dt>Lịch hẹn sắp tới</dt><dd id="pcardBooking">Đang tải…</dd></div>
+      </dl>
+      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-secondary btn-sm" id="pcardCta">Mở sổ sức khỏe</a>`;
+
+    const pcard = $('pcardContent');
+    if (pcard && !pcardPhotoFallbackBound) {
+      pcardPhotoFallbackBound = true;
+      pcard.addEventListener('error', (e) => {
+        const img = e.target;
+        if (!img || img.tagName !== 'IMG') return;
+        const box = img.closest('.pet-avatar');
+        if (box) box.textContent = box.getAttribute('data-pet-initial') || '?';
+      }, true);
+    }
+
+    try {
+      const [health, bookings] = await Promise.all([
+        HealthService.get(pet.id),
+        BookingService.list({ scope: 'upcoming', petId: pet.id, limit: 1 })
+      ]);
+      if (thisRender !== renderVersion || thisSwitch !== petSwitchVersion) return;
+      const v = health.vaccineSummary;
+      const vaxEl = $('pcardVax');
+      if (vaxEl) {
+        vaxEl.textContent = !v.total ? 'Chưa ghi nhận mũi tiêm nào'
+          : v.overdue ? `${v.overdue} quá hạn · ${v.upToDate}/${v.total} còn hạn`
+          : v.dueSoon ? `${v.dueSoon} sắp đến hạn · ${v.upToDate}/${v.total} còn hạn`
+          : `${v.upToDate}/${v.total} loại còn hạn hoặc đã ghi nhận`;
+      }
+      const next = (bookings.items && bookings.items[0]) || null;
+      const bookEl = $('pcardBooking');
+      if (bookEl) {
+        bookEl.textContent = next ? `${next.serviceName}, ${Fmt.dateShort(next.date)} ${next.time}` : 'Chưa có';
+      }
+    } catch (_) {
+      if (thisRender !== renderVersion || thisSwitch !== petSwitchVersion) return;
+      const vaxEl = $('pcardVax');
+      const bookEl = $('pcardBooking');
+      if (vaxEl) vaxEl.textContent = 'Chưa tải được';
+      if (bookEl) bookEl.textContent = 'Chưa tải được';
+    }
+  }
 
   async function renderForAuth() {
     const thisVersion = ++renderVersion;
@@ -20,6 +126,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 1. Guest state
     if (!user) {
+      activePets = [];
+      activePetIndex = 0;
+      ++petSwitchVersion;
       document.documentElement.dataset.authReady = '1';
       $('heroTitle').textContent = 'Hồ sơ sức khỏe, lịch hẹn và Trợ lý AI cho từng bé.';
       $('heroSub').textContent = 'Lưu cân nặng, mũi tiêm và bệnh án của thú cưng ở một nơi. Đặt lịch với cơ sở thú y trong bốn bước và hỏi Trợ lý AI khi cần tham khảo.';
@@ -53,6 +162,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 2. Non-customer roles: provider / vet / admin
     if (user.role !== 'customer') {
+      activePets = [];
+      activePetIndex = 0;
+      ++petSwitchVersion;
       document.documentElement.dataset.authReady = '1';
       const ROLE_LABEL = (window.HeaderLabels && window.HeaderLabels.ROLE_LABEL) || {};
       const ROLE_DESC = {
@@ -191,19 +303,42 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 3d. Trạng thái Có bé
-    const pet = pets[0];
+    customerPets = pets;
+    const savedId = readSavedPetId();
+    const savedIdx = savedId ? customerPets.findIndex((p) => String(p.id) === String(savedId)) : -1;
+    selectedPetIndex = savedIdx >= 0 ? savedIdx : 0;
+    await renderSelectedPet(firstName, thisVersion);
+  }
+
+  async function renderSelectedPet(firstName, thisVersion) {
+    const pet = customerPets[selectedPetIndex];
+    if (!pet) return;
+    savePetId(pet.id);
+
+    const thisDetailVersion = ++petDetailVersion;
+    const total = customerPets.length;
+    const navHiddenAttr = total < 2 ? ' hidden' : '';
+    const navCountText = `${selectedPetIndex + 1} / ${total}`;
+
     $('heroTitle').textContent = `Xin chào, ${firstName}.`;
     $('heroSub').textContent = `Hồ sơ của bé ${pet.name} và các dịch vụ thú y sẵn sàng hỗ trợ bạn.`;
     $('heroActions').innerHTML = `
       <a href="pages/booking.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-primary btn-lg" id="heroPrimaryBtn">Đặt lịch cho ${esc(pet.name)}</a>
-      <a href="pages/health-records.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở sổ sức khỏe</a>`;
+      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở sổ sức khỏe</a>`;
 
     const avatarHtml = pet.photo
       ? `<img src="${esc(pet.photo)}" alt="">`
       : esc(pet.name.charAt(0).toUpperCase());
 
     $('pcardContent').innerHTML = `
-      <p class="pcard-tag" id="pcardTag">Hồ sơ của bạn</p>
+      <div class="pcard-top">
+        <p class="pcard-tag" id="pcardTag">Hồ sơ của bạn</p>
+        <div class="pcard-nav" id="pcardNav"${navHiddenAttr}>
+          <button type="button" class="pcard-nav-btn" data-action="prev-pet" aria-label="Thú cưng trước">&#8249;</button>
+          <span class="pcard-nav-count" id="pcardNavCount">${esc(navCountText)}</span>
+          <button type="button" class="pcard-nav-btn" data-action="next-pet" aria-label="Thú cưng tiếp theo">&#8250;</button>
+        </div>
+      </div>
       <div class="pcard-head">
         <div class="pet-avatar" id="pcardAvatar" data-pet-initial="${esc(pet.name.charAt(0).toUpperCase())}" aria-hidden="true">${avatarHtml}</div>
         <div>
@@ -216,7 +351,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div><dt>Tiêm chủng</dt><dd id="pcardVax">Đang tải…</dd></div>
         <div><dt>Lịch hẹn sắp tới</dt><dd id="pcardBooking">Đang tải…</dd></div>
       </dl>
-      <a href="pages/health-records.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-secondary btn-sm" id="pcardCta">Mở sổ sức khỏe</a>`;
+      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-secondary btn-sm" id="pcardCta">Mở sổ sức khỏe</a>`;
 
     const pcard = $('pcardContent');
     if (pcard && !pcardPhotoFallbackBound) {
@@ -234,7 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
         HealthService.get(pet.id),
         BookingService.list({ scope: 'upcoming', petId: pet.id, limit: 1 })
       ]);
-      if (thisVersion !== renderVersion) return;
+      if (thisVersion !== renderVersion || thisDetailVersion !== petDetailVersion) return;
       const v = health.vaccineSummary;
       const vaxEl = $('pcardVax');
       if (vaxEl) {
@@ -249,7 +384,7 @@ document.addEventListener('DOMContentLoaded', () => {
         bookEl.textContent = next ? `${next.serviceName}, ${Fmt.dateShort(next.date)} ${next.time}` : 'Chưa có';
       }
     } catch (_) {
-      if (thisVersion !== renderVersion) return;
+      if (thisVersion !== renderVersion || thisDetailVersion !== petDetailVersion) return;
       const vaxEl = $('pcardVax');
       const bookEl = $('pcardBooking');
       if (vaxEl) vaxEl.textContent = 'Chưa tải được';
@@ -294,6 +429,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.closest('[data-action="reload-profile"]')) {
       e.preventDefault();
       renderForAuth();
+      return;
+    }
+    if (e.target.closest('[data-action="prev-pet"]')) {
+      e.preventDefault();
+      if (customerPets.length < 2) return;
+      selectedPetIndex = (selectedPetIndex - 1 + customerPets.length) % customerPets.length;
+      const u = AuthService.currentUser();
+      renderSelectedPet(u ? Fmt.firstName(u.fullName) : '', renderVersion);
+      return;
+    }
+    if (e.target.closest('[data-action="next-pet"]')) {
+      e.preventDefault();
+      if (customerPets.length < 2) return;
+      selectedPetIndex = (selectedPetIndex + 1) % customerPets.length;
+      const u = AuthService.currentUser();
+      renderSelectedPet(u ? Fmt.firstName(u.fullName) : '', renderVersion);
     }
   });
 });
