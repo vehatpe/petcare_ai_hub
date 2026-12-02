@@ -1156,16 +1156,22 @@
 .tel-link { color: var(--color-dark-forest); font-weight: 600; text-decoration: underline; }
 .booking-code { font-size: 0.8125rem; color: var(--text-muted); font-family: monospace; }
 
-.filter-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: end; }
+.filter-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: end; margin-bottom: 16px; }
 .filter-bar .form-group { margin: 0; }
 .filter-bar label { display: block; margin-bottom: 6px; font-size: 0.875rem; font-weight: 600; }
+.filter-tabs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.filter-controls { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.filter-field { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.filter-field span { font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); }
 .filter-actions { display: flex; align-items: flex-end; }
 .filter-actions .btn { min-height: 40px; width: auto; }
 @media (min-width: 768px) {
   .filter-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .filter-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 1024px) {
   .filter-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .filter-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
@@ -1565,6 +1571,30 @@
   margin-top: 12px;
   padding-top: 12px;
   border-top: var(--border-hairline);
+}
+
+/* ---------- Provider Overview Bento Grid polish ---------- */
+@media (min-width: 768px) {
+  .admin-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+
+.admin-stat-card .today-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 12px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.admin-stat-card .today-stat {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-muted);
+  border: var(--border-hairline);
 }
 
 @media (max-width: 767px) {

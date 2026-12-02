@@ -869,12 +869,12 @@
         ProviderScheduleService.get(),
         checkFacilityActive()
       ]);
+      return data;
+    }, (data) => {
       syncDraftFromServer(data);
       render();
     }, {
-      loadingText: 'Đang tải lịch làm việc…',
-      errorText: 'Không tải được lịch làm việc.',
-      onRetry: loadSchedule
+      loading: 'Đang tải lịch làm việc…'
     });
   }
 
