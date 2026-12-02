@@ -604,7 +604,7 @@ Request body:
 
 ## Lịch làm việc & Ngày nghỉ cơ sở (S34 — Giai đoạn F-4)
 
-- `GET /provider/schedule` *(role: `provider`)*: Trả `{ custom, slotTimes, weekly: [{ weekday: 1..7, label, slots }], daysOff: [{ id, date, reason }], limits: { reasonMax: 200, daysOffMax: 200, horizonDays: 365 } }`. Khi `custom = false`, mọi thứ trả toàn bộ `TIME_SLOTS`.
+- `GET /provider/schedule` *(role: `provider`)*: Trả `{ custom, slotTimes, weekly: [{ weekday: 1..7, label, slots }], daysOff: [{ id, date, reason }], limits: { reasonMax: 200, daysOffMax: 200, horizonDays: 365 } }`. Khi `custom = false`, mọi thứ trả toàn bộ `TIME_SLOTS`. (Giao diện `provider-schedule.html` dùng các endpoint này; `booking.html` đọc `reason` của `slots`.)
 - `PUT /provider/schedule` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ custom: boolean, weekly?: [{ weekday, slots }] }`. Thay thế nguyên tử lịch tuần; cho phép `custom = true` với tất cả `slots` rỗng (đóng cửa hoàn toàn). Đổi lịch tuần không hủy/di chuyển lịch hẹn đã có. Ghi `AuditLog` `schedule_updated`.
 - `POST /provider/days-off` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ date, reason? }`. `date` trong `[hôm nay, hôm nay + 365]` theo `APP_TIMEZONE`; `reason` tối đa 200 ký tự. Trả `{ dayOff: { id, date, reason }, affectedBookings }`. Không tự hủy lịch hẹn hiện có. Trùng ngày trả `409`; vượt giới hạn `200` ngày nghỉ sắp tới trả `409` (`limit_reached`). Ghi `AuditLog` `day_off_added`.
 - `DELETE /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Xóa ngày nghỉ thuộc cơ sở của người gọi (`404` nếu không tồn tại hoặc thuộc cơ sở khác). Ghi `AuditLog` `day_off_removed`.

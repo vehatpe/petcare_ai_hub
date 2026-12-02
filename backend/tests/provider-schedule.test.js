@@ -316,6 +316,48 @@ test('Provider schedule & days off', async (t) => {
       assert.equal((await app.call('GET', '/provider/schedule', { token: customer.token })).status, 403);
       assert.equal((await app.call('GET', '/provider/schedule', { token: admin.token })).status, 403);
 
+      // Vet mới tạo (mustChangePassword=true) -> 403 must_change_password; sau khi đổi mật khẩu vẫn 403 (không có quyền provider).
+      const vetCreated = await app.call('POST', '/provider/vets', {
+        token: pA.token,
+        body: { fullName: 'BS Lịch', email: 'vet-sched@test.local', phone: '0909888777' }
+      });
+      assert.equal(vetCreated.status, 201);
+      const vetPendingLogin = await app.call('POST', '/auth/login', {
+        body: { identifier: 'vet-sched@test.local', password: vetCreated.data.tempPassword }
+      });
+      assert.equal(vetPendingLogin.status, 200);
+      const vetPendingToken = vetPendingLogin.data.token;
+      for (const [method, urlPath, body] of [
+        ['GET', '/provider/schedule'],
+        ['PUT', '/provider/schedule', { custom: false }],
+        ['POST', '/provider/days-off', { date: addDays(todayInTz(app.clock.current, app.config.timezone), 2) }],
+        ['DELETE', '/provider/days-off/nonexistent-id']
+      ]) {
+        const r = await app.call(method, urlPath, { token: vetPendingToken, body });
+        assert.equal(r.status, 403);
+        assert.equal(r.body.code, 'must_change_password');
+      }
+
+      const vetChg = await app.call('POST', '/auth/change-password', {
+        token: vetPendingToken,
+        body: { currentPassword: vetCreated.data.tempPassword, newPassword: 'VetNewPassword1!' }
+      });
+      assert.equal(vetChg.status, 200);
+      const vetLogin = await app.call('POST', '/auth/login', {
+        body: { identifier: 'vet-sched@test.local', password: 'VetNewPassword1!' }
+      });
+      assert.equal(vetLogin.status, 200);
+      const vetToken = vetLogin.data.token;
+      for (const [method, urlPath, body] of [
+        ['GET', '/provider/schedule'],
+        ['PUT', '/provider/schedule', { custom: false }],
+        ['POST', '/provider/days-off', { date: addDays(todayInTz(app.clock.current, app.config.timezone), 2) }],
+        ['DELETE', '/provider/days-off/nonexistent-id']
+      ]) {
+        const r = await app.call(method, urlPath, { token: vetToken, body });
+        assert.equal(r.status, 403);
+      }
+
       // Khóa cơ sở nhưng giữ tài khoản active để request vượt qua authenticate và chạm cổng cơ sở.
       app.testHelpers.state.providers.find((p) => p.id === pA.providerId).isActive = false;
       const lockedPut = await app.call('PUT', '/provider/schedule', { token: pA.token, body: { custom: false } });

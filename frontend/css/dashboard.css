@@ -1021,3 +1021,26 @@
 .admin-facility-empty {
   font-style: italic;
 }
+
+/* Provider schedule (S35) */
+.page-content-pad { padding-bottom: 72px; }
+.sched-mode-fieldset { border: 1px solid var(--color-border-light); border-radius: var(--radius-md); padding: 14px 16px; margin: 16px 0; }
+.sched-mode-fieldset legend { font-weight: 600; padding: 0 6px; font-size: 0.95rem; }
+.sched-mode-options { display: flex; flex-wrap: wrap; gap: 16px; }
+.sched-mode-option { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.sched-weekly-list { display: grid; gap: 12px; margin: 16px 0; }
+.sched-day-card { border: 1px solid var(--color-border-light); border-radius: var(--radius-md); padding: 14px 16px; background: var(--color-bg-card); }
+.sched-day-error { border-color: var(--color-danger); }
+.sched-day-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.sched-day-summary { margin-left: 8px; font-size: 0.875rem; color: var(--color-text-muted); }
+.sched-day-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sched-slot-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.sched-slot-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--color-border-light); border-radius: var(--radius-sm); cursor: pointer; user-select: none; }
+.sched-slot-chip input { width: 18px; height: 18px; }
+.sched-form-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.sched-limit-badge { font-size: 0.875rem; color: var(--color-text-muted); }
+.sched-dayoff-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; align-items: end; margin: 16px 0; }
+.sched-field-meta { font-size: 0.8rem; color: var(--color-text-muted); text-align: right; margin-top: 4px; }
+.sched-affected-alert { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.sched-dayoff-list-wrap { margin-top: 16px; }
+.form-field-error { color: var(--color-danger); font-size: 0.85rem; margin: 6px 0 0; }

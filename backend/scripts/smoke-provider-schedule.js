@@ -120,9 +120,26 @@ async function run() {
     });
     assertOk(putRes.status === 200 && putRes.data.custom === true, 'PUT /provider/schedule');
 
+    const getSched1 = await api('GET', '/provider/schedule', { token: pToken });
+    assertOk(
+      getSched1.status === 200
+      && getSched1.data.custom === true
+      && Array.isArray(getSched1.data.weekly) && getSched1.data.weekly.length === 7
+      && JSON.stringify(getSched1.data.weekly[targetWd - 1].slots) === JSON.stringify(['08:30']),
+      'GET /provider/schedule after PUT custom'
+    );
+
     const slots1 = await api('GET', `/services/${serviceId}/slots?date=${targetDate}`);
     assertOk(slots1.status === 200, 'GET slots');
     assertOk(slots1.data.find((s) => s.time === '14:00')?.reason === 'closed', '14:00 closed');
+
+    // Đặt lịch vào khung MỞ (08:30) khi chưa có ngày nghỉ -> 201
+    const bkOpen = await api('POST', '/bookings', {
+      token: cToken,
+      body: { petId, serviceId, date: targetDate, time: '08:30' }
+    });
+    assertOk(bkOpen.status === 201 && bkOpen.data?.id, 'POST /bookings open slot -> 201');
+    const openBookingId = bkOpen.data.id;
 
     const bkClosed = await api('POST', '/bookings', {
       token: cToken,
@@ -130,12 +147,25 @@ async function run() {
     });
     assertOk(bkClosed.status === 409 && bkClosed.body.code === 'slot_closed', 'POST /bookings closed -> 409 slot_closed');
 
-    // 2. POST day off + duplicate constraint 409
+    // 2. POST day off + affectedBookings === 1 + booking vẫn pending + duplicate constraint 409
     const offRes = await api('POST', '/provider/days-off', {
       token: pToken,
       body: { date: targetDate, reason: 'Nghỉ kiểm thử' }
     });
-    assertOk(offRes.status === 201, 'POST /provider/days-off');
+    assertOk(offRes.status === 201 && offRes.data.affectedBookings === 1, 'POST /provider/days-off affectedBookings === 1');
+    const dayOffId = offRes.data.dayOff.id;
+
+    const bkRow = await pool.request()
+      .input('bid', sql.VarChar(50), openBookingId)
+      .query('SELECT Status FROM dbo.Bookings WHERE BookingId = @bid;');
+    assertOk(bkRow.recordset[0]?.Status === 'pending', 'existing booking stays pending after day off');
+
+    const getSched2 = await api('GET', '/provider/schedule', { token: pToken });
+    assertOk(
+      getSched2.status === 200
+      && getSched2.data.daysOff.some((d) => d.date === targetDate && d.reason === 'Nghỉ kiểm thử'),
+      'GET /provider/schedule includes added dayOff with reason'
+    );
 
     const dupOff = await api('POST', '/provider/days-off', {
       token: pToken,
@@ -149,9 +179,20 @@ async function run() {
     });
     assertOk(bkDayOff.status === 409 && bkDayOff.body.code === 'slot_closed', 'POST /bookings day_off -> 409 slot_closed');
 
+    // 3. DELETE day off -> 200, lần 2 -> 404, slots hết day_off
+    const del1 = await api('DELETE', `/provider/days-off/${dayOffId}`, { token: pToken });
+    assertOk(del1.status === 200, 'DELETE /provider/days-off -> 200');
+    const del2 = await api('DELETE', `/provider/days-off/${dayOffId}`, { token: pToken });
+    assertOk(del2.status === 404, 'DELETE /provider/days-off second time -> 404');
+
+    const slotsAfterDel = await api('GET', `/services/${serviceId}/slots?date=${targetDate}`);
+    assertOk(slotsAfterDel.status === 200, 'GET slots after DELETE day off');
+    assertOk(slotsAfterDel.data.find((s) => s.time === '08:30')?.reason !== 'day_off', '08:30 no longer day_off');
+
     console.log('smoke-provider-schedule: all assertions passed');
   } finally {
-    // Cleanup: AuditLog -> Pets -> Users -> Providers (CASCADE cleans ProviderSchedules & ProviderDaysOff) -> Services
+    // Cleanup: Bookings -> AuditLog -> Pets -> Users -> Providers (CASCADE cleans ProviderSchedules & ProviderDaysOff) -> Services
+    await pool.request().input('pid', sql.VarChar(50), providerId).query('DELETE FROM dbo.Bookings WHERE ProviderId = @pid;');
     await pool.request()
       .input('u1', sql.UniqueIdentifier, providerUserId)
       .input('u2', sql.UniqueIdentifier, custUserId)
