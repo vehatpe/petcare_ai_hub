@@ -573,16 +573,109 @@
 
 .admin-overview-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 24px;
-  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px;
+  align-items: stretch;
+  margin-bottom: 40px;
+}
+
+.admin-overview-grid > .dash-section + .dash-section {
+  margin-top: 0;
 }
 
 .admin-stat-card {
+  display: flex;
+  flex-direction: column;
   padding: 20px;
   border: var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--color-surface-white);
+}
+
+.admin-stat-card .dash-section-head {
+  min-height: 36px;
+}
+
+.admin-stat-card .dash-section-head h2 {
+  white-space: nowrap;
+}
+
+.admin-stat-card .dash-section-head .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ---------- Vet upcoming bookings ---------- */
+
+.vet-booking-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-white);
+}
+
+.vet-booking-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vet-booking-item-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
+.vet-booking-date {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-control);
+  background: var(--color-dark-forest);
+  color: var(--color-hero-lime);
+  font-family: var(--font-family-display);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vet-booking-service {
+  font-family: var(--font-family-display);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+}
+
+.vet-booking-pet {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.vet-booking-item-actions {
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .vet-booking-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .vet-booking-item-actions {
+    width: 100%;
+  }
+
+  .vet-booking-item-actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
 }
 
 .admin-stat-card-full {
