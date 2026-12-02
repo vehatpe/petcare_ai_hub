@@ -1058,7 +1058,7 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       assert.ok(pcardHtml.includes('2 / 2'), 'Counter updates to 2 / 2');
       assert.ok(pcardHtml.includes('Mochi'), 'Card updates to Mochi');
       assert.ok(heroActionsHtml.includes('Đặt lịch cho Mochi'), 'Hero CTA updates to Mochi');
-      assert.ok(pcardHtml.includes('pages/health-records.html?petId=pet-2'), 'Health link updates to pet-2');
+      assert.ok(pcardHtml.includes('pages/health-records.html?pet=pet-2'), 'Health link updates to pet-2');
 
       click('next-pet');
       await new Promise((r) => setTimeout(r, 20));
