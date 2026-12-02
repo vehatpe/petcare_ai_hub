@@ -61,12 +61,15 @@
       if (!pet) {
         return '<p class="text-muted">Không có thông tin thú cưng.</p>';
       }
+      const speciesLabel = pet.species && window.PetService && PetService.speciesLabel
+        ? PetService.speciesLabel(pet.species)
+        : (pet.species || 'Chưa cập nhật');
       return `
         <dl class="detail-grid">
-          <div><dt>Tên thú cưng</dt><dd>${esc(pet.name)}</dd></div>
-          <div><dt>Loài</dt><dd>${esc(pet.species || '—')}</dd></div>
-          <div><dt>Giống</dt><dd>${esc(pet.breed || '—')}</dd></div>
-          <div><dt>Cân nặng hiện tại</dt><dd>${pet.weightKg != null ? esc(Fmt.kg(pet.weightKg)) : '—'}</dd></div>
+          <div><dt>Tên thú cưng</dt><dd>${esc(pet.name || 'Chưa cập nhật')}</dd></div>
+          <div><dt>Loài</dt><dd>${esc(speciesLabel)}</dd></div>
+          <div><dt>Giống</dt><dd>${esc(pet.breed || 'Chưa cập nhật')}</dd></div>
+          <div><dt>Cân nặng hiện tại</dt><dd>${pet.weightKg != null ? esc(Fmt.kg(pet.weightKg)) : 'Chưa cập nhật'}</dd></div>
         </dl>`;
     }
 

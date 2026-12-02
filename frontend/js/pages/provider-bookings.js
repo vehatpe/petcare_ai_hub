@@ -114,12 +114,17 @@ document.addEventListener('DOMContentLoaded', () => {
   function bookingRow(b) {
     const st = (window.BookingService && BookingService.STATUS[b.status]) || { label: b.status, badge: 'badge-mint' };
     const vetText = b.vet && b.vet.name ? esc(b.vet.name) : 'Chưa gán';
-    const phoneHtml = b.customerPhone
-      ? `<a href="tel:${esc(b.customerPhone)}" class="btn btn-ghost btn-sm">${esc(b.customerPhone)}</a>`
-      : '<span>Chưa có SĐT</span>';
+    const customerParts = [];
+    if (b.customerName) customerParts.push(esc(b.customerName));
+    if (b.customerPhone) customerParts.push(`<a href="tel:${esc(b.customerPhone)}" class="tel-link">${esc(b.customerPhone)}</a>`);
+    const customerHtml = customerParts.length ? customerParts.join(' · ') : 'Khách';
+    const speciesText = b.petSpecies && window.PetService && PetService.speciesLabel
+      ? PetService.speciesLabel(b.petSpecies)
+      : (b.petSpecies || '');
+    const petLabel = speciesText ? `${esc(b.petName)} (${esc(speciesText)})` : esc(b.petName);
 
     return `
-      <li class="pet-row" data-booking-id="${esc(b.id)}">
+      <li class="pet-row pet-row--booking" data-booking-id="${esc(b.id)}">
         <div class="pet-main">
           <div class="booking-foot">
             <strong>${esc(b.time)}</strong> · <span>${esc(Fmt.dateShort(b.date))}</span>
@@ -127,8 +132,8 @@ document.addEventListener('DOMContentLoaded', () => {
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
-          <p class="pet-summary"><strong>Thú cưng:</strong> ${esc(b.petName)} · <strong>Bác sĩ:</strong> ${vetText}</p>
-          <p class="pet-summary"><strong>Khách hàng:</strong> ${esc(b.customerName || 'Khách')} · ${phoneHtml}</p>
+          <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
+          <p class="pet-summary"><strong>Khách hàng:</strong> ${customerHtml}</p>
           ${b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : ''}
         </div>
         <div class="pet-actions">

@@ -102,26 +102,31 @@
         ? '<span class="badge badge-success">Đã có bệnh án</span>'
         : '<span class="badge badge-warning">Chưa có bệnh án</span>';
 
-      const petInfo = b.petSpecies ? `${esc(b.petName)} (${esc(b.petSpecies)})` : esc(b.petName || 'Thú cưng');
+      const speciesText = b.petSpecies && window.PetService && PetService.speciesLabel
+        ? PetService.speciesLabel(b.petSpecies)
+        : (b.petSpecies || '');
+      const petInfo = speciesText ? `${esc(b.petName)} (${esc(speciesText)})` : esc(b.petName || 'Thú cưng');
       const ownerInfo = b.customerName ? `Chủ nuôi: ${esc(b.customerName)}` : '';
       const dateStr = b.date ? Fmt.dateLong(b.date) : '';
-      const timeStr = b.time ? `lúc ${esc(b.time)}` : '';
+      const timeDateParts = [b.time ? esc(b.time) : '', dateStr ? esc(dateStr) : ''].filter(Boolean);
+      const timeDateLine = timeDateParts.join(' · ');
 
       return `
-        <li class="booking-item">
-          <div>
+        <li class="booking-item booking-item--flat">
+          <div class="booking-flat-body">
             <p class="booking-title">
               <a href="vet-booking.html?id=${encodeURIComponent(b.id)}">${esc(b.serviceName || 'Dịch vụ khám')}</a>
             </p>
-            <p class="booking-meta">${esc(dateStr)} ${timeStr}</p>
+            ${timeDateLine ? `<p class="booking-when">${timeDateLine}</p>` : ''}
             <p class="booking-meta">${petInfo}${ownerInfo ? ` · ${ownerInfo}` : ''}</p>
             <div class="booking-foot">
               <span class="badge ${st.badge}">${esc(st.label)}</span>
               ${mrBadge}
-              <a class="btn btn-outline btn-sm" href="vet-booking.html?id=${encodeURIComponent(b.id)}">Mở hồ sơ khám</a>
+              <a class="btn btn-outline btn-sm booking-action" href="vet-booking.html?id=${encodeURIComponent(b.id)}">Mở hồ sơ khám</a>
             </div>
           </div>
-        </li>`;
+        </li>
+      `;
     }
 
     let currentPage = 1;
