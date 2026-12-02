@@ -153,10 +153,10 @@ module.exports = (db) => {
     async nextUpcomingByOwner(ownerId, { today, time }) {
       const rows = await db.query(
         `${SELECT.replace('SELECT ', 'SELECT TOP (1) ')}
-         WHERE UserId = @owner
-           AND Status IN ('pending','confirmed')
-           AND (BookingDate > CAST(@today AS DATE) OR (BookingDate = CAST(@today AS DATE) AND BookingTime >= @time))
-         ORDER BY BookingDate ASC, BookingTime ASC, BookingId ASC`,
+         WHERE b.UserId = @owner
+           AND b.Status IN ('pending','confirmed')
+           AND (b.BookingDate > CAST(@today AS DATE) OR (b.BookingDate = CAST(@today AS DATE) AND b.BookingTime >= @time))
+         ORDER BY b.BookingDate ASC, b.BookingTime ASC, b.BookingId ASC`,
         { owner: [T.guid, ownerId], today: [T.ymd, today], time: [T.vstr(5), time] }
       );
       return mapCustomer(rows[0]) || null;
