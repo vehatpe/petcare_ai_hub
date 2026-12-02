@@ -285,6 +285,7 @@ function createFakeModels() {
           s.vaccs.length = 0; s.vaccs.push(...snapshot.vaccs);
           s.records.length = 0; s.records.push(...snapshot.records);
           s.bookings.length = 0; s.bookings.push(...snapshot.bookings);
+          s.reviews.length = 0; s.reviews.push(...snapshot.reviews);
           s.chunks.length = 0; s.chunks.push(...snapshot.chunks);
           s.chatSessions.length = 0; s.chatSessions.push(...snapshot.chatSessions);
           s.chatMessages.length = 0; s.chatMessages.push(...snapshot.chatMessages);
@@ -507,61 +508,7 @@ function createFakeModels() {
         const vets = s.users.filter((u) => u.role === 'vet' && u.providerId === providerId);
         const svs = s.services.filter((x) => x.providerId === providerId);
         return {
-          reviews: {
-      async create({ id, bookingId, userId, providerId, rating, comment }) {
-        if (s.reviews.some((r) => r.bookingId === bookingId)) {
-          const err = new Error('Violation of UNIQUE KEY constraint UX_Reviews_Booking');
-          err.number = 2627;
-          throw err;
-        }
-        const row = {
-          id,
-          bookingId,
-          userId,
-          providerId,
-          rating: Number(rating),
-          comment: comment ?? null,
-          createdAt: tick()
-        };
-        s.reviews.push(row);
-        return clone(row);
-      },
-      async getByBooking(bookingId) {
-        return clone(s.reviews.find((r) => r.bookingId === bookingId) || null);
-      },
-      async findActiveProvider(providerId) {
-        const p = s.providers.find((x) => x.id === providerId && x.active !== false);
-        return p ? { id: p.id, isSample: Boolean(p.isSample) } : null;
-      },
-      async listByProvider(providerId, { offset = 0, limit = 20, includeBookingInfo = false } = {}) {
-        const all = s.reviews
-          .filter((r) => r.providerId === providerId)
-          .slice()
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-        const total = all.length;
-        const avg = total === 0
-          ? null
-          : Math.round((all.reduce((acc, r) => acc + Number(r.rating), 0) / total) * 10) / 10;
-        const items = all.slice(offset, offset + limit).map((r) => {
-          const u = s.users.find((x) => x.id === r.userId);
-          const base = {
-            id: r.id,
-            rating: r.rating,
-            comment: r.comment ?? null,
-            reviewerFullName: u ? u.fullName : '',
-            createdAt: r.createdAt
-          };
-          if (includeBookingInfo) {
-            const b = s.bookings.find((x) => x.id === r.bookingId);
-            base.bookingCode = b ? b.code : null;
-            base.serviceName = b ? b.serviceName : null;
-          }
-          return base;
-        });
-        return { summary: { avg, count: total }, items, total };
-      }
-    },
-    bookings: {
+          bookings: {
             today: { pending: cnt('pending'), confirmed: cnt('confirmed'), completed: cnt('completed'),
                      cancelled: cnt('cancelled'), no_show: cnt('no_show'), total: onToday.length },
             pendingFromToday: bs.filter((b) => b.status === 'pending' && b.date >= today).length,
@@ -1137,61 +1084,7 @@ function createFakeModels() {
         return {
           vet: { name: u ? u.fullName : '' },
           facility: pr ? { id: pr.id, name: pr.name, isActive: pr.isActive !== false } : null,
-          reviews: {
-      async create({ id, bookingId, userId, providerId, rating, comment }) {
-        if (s.reviews.some((r) => r.bookingId === bookingId)) {
-          const err = new Error('Violation of UNIQUE KEY constraint UX_Reviews_Booking');
-          err.number = 2627;
-          throw err;
-        }
-        const row = {
-          id,
-          bookingId,
-          userId,
-          providerId,
-          rating: Number(rating),
-          comment: comment ?? null,
-          createdAt: tick()
-        };
-        s.reviews.push(row);
-        return clone(row);
-      },
-      async getByBooking(bookingId) {
-        return clone(s.reviews.find((r) => r.bookingId === bookingId) || null);
-      },
-      async findActiveProvider(providerId) {
-        const p = s.providers.find((x) => x.id === providerId && x.active !== false);
-        return p ? { id: p.id, isSample: Boolean(p.isSample) } : null;
-      },
-      async listByProvider(providerId, { offset = 0, limit = 20, includeBookingInfo = false } = {}) {
-        const all = s.reviews
-          .filter((r) => r.providerId === providerId)
-          .slice()
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-        const total = all.length;
-        const avg = total === 0
-          ? null
-          : Math.round((all.reduce((acc, r) => acc + Number(r.rating), 0) / total) * 10) / 10;
-        const items = all.slice(offset, offset + limit).map((r) => {
-          const u = s.users.find((x) => x.id === r.userId);
-          const base = {
-            id: r.id,
-            rating: r.rating,
-            comment: r.comment ?? null,
-            reviewerFullName: u ? u.fullName : '',
-            createdAt: r.createdAt
-          };
-          if (includeBookingInfo) {
-            const b = s.bookings.find((x) => x.id === r.bookingId);
-            base.bookingCode = b ? b.code : null;
-            base.serviceName = b ? b.serviceName : null;
-          }
-          return base;
-        });
-        return { summary: { avg, count: total }, items, total };
-      }
-    },
-    bookings: {
+          bookings: {
             today: {
               pending: countStatus('pending'),
               confirmed: countStatus('confirmed'),

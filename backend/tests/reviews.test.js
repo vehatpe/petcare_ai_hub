@@ -5,8 +5,11 @@ const assert = require('node:assert/strict');
 const { startTestApp } = require('./helpers/harness');
 const { todayInTz, addDays } = require('../src/utils/time');
 
+const OPEN_APPS = [];
+
 async function setupEnv(clockFn) {
   const app = await startTestApp(clockFn ? { clock: clockFn } : {});
+  OPEN_APPS.push(app);
   const admin = await app.loginStaff('admin');
 
   const mkProvider = async (n) => {
@@ -36,10 +39,10 @@ async function setupEnv(clockFn) {
     assert.equal(reg.status, 201);
     const petRes = await app.call('POST', '/pets', {
       token: reg.data.token,
-      body: { name: `Bé ${n}`, species: 'dog', breed: 'Poodle', birthDate: '2024-01-01', weightKg: 4.5 }
+      body: app.validPet({ name: `Bé ${n}` })
     });
     assert.equal(petRes.status, 201);
-    return { token: reg.data.token, userId: reg.data.user.id, petId: petRes.data.pet.id };
+    return { token: reg.data.token, userId: reg.data.user.id, petId: petRes.data.id };
   };
 
   const pA = await mkProvider(1);
@@ -47,13 +50,13 @@ async function setupEnv(clockFn) {
   const c1 = await mkCustomer(1, 'Nguyễn Văn An');
   const c2 = await mkCustomer(2, 'Trần Thị Bình');
 
-  const mkBooking = async ({ customer, serviceId, date, time = '09:00', status = 'completed', providerToken = null }) => {
+  const mkBooking = async ({ customer, serviceId, date, time = '08:30', status = 'completed', providerToken = null }) => {
     const res = await app.call('POST', '/bookings', {
       token: customer.token,
       body: { petId: customer.petId, serviceId, date, time }
     });
     assert.equal(res.status, 201);
-    const b = res.data.booking;
+    const b = res.data;
     if (status === 'completed' && providerToken) {
       await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: providerToken });
       await app.call('PATCH', `/bookings/${b.id}/complete`, { token: providerToken });
@@ -72,13 +75,14 @@ async function setupEnv(clockFn) {
 }
 
 test('Reviews API: S36 full suite', async (t) => {
+  t.after(async () => { await Promise.all(OPEN_APPS.map((a) => a.close())); });
   await t.test('(a) create review 201 + GET /bookings shows review and canReview=false', async () => {
     let now = new Date('2026-12-01T10:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     // chuyển sang sau giờ hẹn để provider complete
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const beforeList = await app.call('GET', '/bookings', { token: c1.token });
@@ -109,18 +113,18 @@ test('Reviews API: S36 full suite', async (t) => {
   await t.test('(b) pending/confirmed/cancelled/no_show bookings -> 409 not_completed', async () => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
-    const pendingB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '09:00', status: 'pending' });
-    const confirmedB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '10:00', status: 'confirmed', providerToken: pA.token });
-    const cancelledB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '11:00', status: 'cancelled' });
-    const noShowB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-03', time: '09:00', status: 'pending' });
-    now = new Date('2026-12-03T12:00:00+07:00');
+    const pendingB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '08:30', status: 'pending' });
+    const confirmedB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '09:30', status: 'confirmed', providerToken: pA.token });
+    const cancelledB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '10:30', status: 'cancelled' });
+    const noShowB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-03', time: '08:30', status: 'pending' });
     await app.call('PATCH', `/bookings/${noShowB.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-03T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${noShowB.id}/no-show`, { token: pA.token });
 
     for (const b of [pendingB, confirmedB, cancelledB, noShowB]) {
       const r = await app.call('POST', `/bookings/${b.id}/review`, { token: c1.token, body: { rating: 4 } });
       assert.equal(r.status, 409);
-      assert.equal(r.code, 'not_completed');
+      assert.equal(r.body.code, 'not_completed');
     }
   });
 
@@ -128,8 +132,8 @@ test('Reviews API: S36 full suite', async (t) => {
     let now = new Date('2026-12-01T10:00:00+07:00');
     const { app, pA, c1, c2, mkBooking } = await setupEnv(() => now);
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const r1 = await app.call('POST', `/bookings/${b.id}/review`, { token: c2.token, body: { rating: 5 } });
@@ -142,8 +146,8 @@ test('Reviews API: S36 full suite', async (t) => {
     let now = new Date('2026-12-01T10:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const [r1, r2] = await Promise.all([
@@ -153,7 +157,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const statuses = [r1.status, r2.status].sort();
     assert.deepEqual(statuses, [201, 409]);
     const failed = r1.status === 409 ? r1 : r2;
-    assert.equal(failed.code, 'already_reviewed');
+    assert.equal(failed.body.code, 'already_reviewed');
   });
 
   await t.test('(e) sample provider -> 409 not_reviewable, catalog sample ratingAvg=null', async () => {
@@ -180,9 +184,9 @@ test('Reviews API: S36 full suite', async (t) => {
   await t.test('(f) 30/31 day window boundary by APP_TIMEZONE, canReview matches POST', async () => {
     let now = new Date('2026-11-01T08:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
-    const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-11-01', time: '09:00', status: 'pending' });
-    now = new Date('2026-11-01T12:00:00+07:00');
+    const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-11-01', time: '08:30', status: 'pending' });
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
+    now = new Date('2026-11-01T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     // Ngày thứ 30 (2026-12-01) -> còn hạn
@@ -197,21 +201,21 @@ test('Reviews API: S36 full suite', async (t) => {
 
     const postDay31 = await app.call('POST', `/bookings/${b.id}/review`, { token: c1.token, body: { rating: 5 } });
     assert.equal(postDay31.status, 409);
-    assert.equal(postDay31.code, 'review_window_closed');
+    assert.equal(postDay31.body.code, 'review_window_closed');
   });
 
   await t.test('(g) validation: rating 0/6/1.5/string/missing, comment > 500, empty comment -> NULL', async () => {
     let now = new Date('2026-12-01T10:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     for (const bad of [0, 6, 1.5, '5', undefined, null]) {
       const r = await app.call('POST', `/bookings/${b.id}/review`, { token: c1.token, body: { rating: bad } });
       assert.equal(r.status, 422);
-      assert.ok(r.errors.rating);
+      assert.ok(r.body.errors.rating);
     }
 
     const tooLong = await app.call('POST', `/bookings/${b.id}/review`, {
@@ -219,7 +223,7 @@ test('Reviews API: S36 full suite', async (t) => {
       body: { rating: 5, comment: 'a'.repeat(501) }
     });
     assert.equal(tooLong.status, 422);
-    assert.ok(tooLong.errors.comment);
+    assert.ok(tooLong.body.errors.comment);
 
     const emptyComment = await app.call('POST', `/bookings/${b.id}/review`, {
       token: c1.token,
@@ -232,13 +236,11 @@ test('Reviews API: S36 full suite', async (t) => {
   await t.test('(h) GET /providers/:id/reviews: summary avg/count, pagination, newest first, masked name, no PII, 404 unknown', async () => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, pB, c1, c2, mkBooking } = await setupEnv(() => now);
-    const b1 = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '09:00', status: 'pending' });
-    const b2 = await mkBooking({ customer: c2, serviceId: pA.serviceId, date: '2026-12-02', time: '10:00', status: 'pending' });
+    const b1 = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '08:30', status: 'pending' });
+    const b2 = await mkBooking({ customer: c2, serviceId: pA.serviceId, date: '2026-12-02', time: '09:30', status: 'pending' });
+    for (const b of [b1, b2]) await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
-    for (const b of [b1, b2]) {
-      await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
-      await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
-    }
+    for (const b of [b1, b2]) await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
     await app.call('POST', `/bookings/${b1.id}/review`, { token: c1.token, body: { rating: 5, comment: 'Rất tốt' } });
     await app.call('POST', `/bookings/${b2.id}/review`, { token: c2.token, body: { rating: 4, comment: 'Ổn' } });
 
@@ -246,7 +248,7 @@ test('Reviews API: S36 full suite', async (t) => {
     assert.equal(pubA.status, 200);
     assert.deepEqual(pubA.data.summary, { avg: 4.5, count: 2 });
     assert.equal(pubA.data.items.length, 1);
-    assert.equal(pubA.meta.total, 2);
+    assert.equal(pubA.body.meta.total, 2);
     assert.equal(pubA.data.items[0].reviewerName, 'Trần B.');
     assert.equal(pubA.data.items[0].userId, undefined);
     assert.equal(pubA.data.items[0].email, undefined);
@@ -265,8 +267,8 @@ test('Reviews API: S36 full suite', async (t) => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, pB, c1, mkBooking } = await setupEnv(() => now);
     const bA = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${bA.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${bA.id}/complete`, { token: pA.token });
     await app.call('POST', `/bookings/${bA.id}/review`, { token: c1.token, body: { rating: 5, comment: 'Tuyệt' } });
 
@@ -299,8 +301,8 @@ test('Reviews API: S36 full suite', async (t) => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
     const bA = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${bA.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${bA.id}/complete`, { token: pA.token });
     await app.call('POST', `/bookings/${bA.id}/review`, { token: c1.token, body: { rating: 5 } });
 
@@ -319,8 +321,8 @@ test('Reviews API: S36 full suite', async (t) => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const res = await app.call('POST', `/bookings/${b.id}/review`, {
@@ -341,8 +343,8 @@ test('Reviews API: S36 full suite', async (t) => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
-    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
+    now = new Date('2026-12-02T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
     const rev = await app.call('POST', `/bookings/${b.id}/review`, { token: c1.token, body: { rating: 5, comment: 'Tốt' } });
     assert.equal(rev.status, 201);
