@@ -25,7 +25,7 @@ function createRouter({ services, mw, config, models }) {
   const r = express.Router();
   const c = {
     auth: mk('auth', services), catalog: mk('catalog', services), pet: mk('pet', services),
-    health: mk('health', services), booking: mk('booking', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
+    health: mk('health', services), booking: mk('booking', services), review: mk('review', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
     admin: mk('admin', services), provider: mk('provider', services),
     providerSchedule: mk('provider-schedule', services),
     knowledgeReview: mk('knowledge-review', services)
@@ -60,6 +60,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/auth/change-password', authenticate, changePasswordLimiter, c.auth.changePassword);
 
   r.get('/providers', c.catalog.providers);
+  r.get('/providers/:id/reviews', c.review.listPublic);
   r.get('/services', c.catalog.services);
   r.get('/services/:id', c.catalog.service);
   r.get('/services/:id/slots', c.catalog.slots);
@@ -81,6 +82,7 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/bookings', customer, c.booking.list);
   r.post('/bookings', customer, c.booking.create);
+  r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
   r.patch('/bookings/:id/cancel', authenticate, requireRole('customer', 'provider'), uuidParam('id'), c.booking.cancel);
   r.patch('/bookings/:id/confirm', provider, uuidParam('id'), c.booking.confirm);
   r.patch('/bookings/:id/complete', provider, uuidParam('id'), c.booking.complete);
@@ -88,6 +90,7 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
 
   r.get('/provider/bookings', provider, c.booking.listForProvider);
+  r.get('/provider/reviews', provider, c.review.listOwn);
 
   const vet = [authenticate, requireRole('vet')];
   r.get('/vet/overview', vet, c.health.getVetOverview);

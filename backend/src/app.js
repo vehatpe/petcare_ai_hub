@@ -8,6 +8,7 @@ const { notFoundHandler, createErrorHandler } = require('./middlewares/error');
 const { createRouter } = require('./routes');
 const { createAuthService } = require('./services/auth.service');
 const { createCatalogService } = require('./services/catalog.service');
+const { createReviewService } = require('./services/review.service');
 const { createPetService } = require('./services/pet.service');
 const { createHealthService } = require('./services/health.service');
 const { createBookingService } = require('./services/booking.service');
@@ -57,6 +58,7 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
     petService: createPetService(deps),
     healthService: createHealthService(deps),
     bookingService: createBookingService(deps),
+    reviewService: createReviewService(deps),
     dashboardService: createDashboardService(deps),
     chatService,
     aiRagService,
