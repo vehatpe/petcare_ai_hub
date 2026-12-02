@@ -141,6 +141,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const slotsEl = document.getElementById('timeSlots');
 
+  const SLOT_REASON_LABELS = {
+    past: 'đã qua giờ',
+    full: 'kín chỗ',
+    closed: 'cơ sở không nhận lịch',
+    day_off: 'cơ sở nghỉ'
+  };
+
+  function slotNoteText(t) {
+    if (t.available) return '';
+    return SLOT_REASON_LABELS[t.reason] || 'kín';
+  }
+
+  function noFreeSlotsMessage() {
+    if (slots.every((t) => t.reason === 'day_off')) {
+      return 'Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.';
+    }
+    if (slots.every((t) => t.reason === 'closed')) {
+      return 'Cơ sở không nhận lịch vào ngày này. Vui lòng chọn ngày khác.';
+    }
+    return 'Ngày này đã kín chỗ hoặc đã qua giờ. Vui lòng chọn ngày khác.';
+  }
+
   function paintSlots() {
     if (slotsState === 'loading') { slotsEl.innerHTML = '<p class="panel-loading" role="status">Đang kiểm tra khung giờ còn trống…</p>'; return; }
     if (slotsState === 'error') {
@@ -153,8 +175,8 @@ document.addEventListener('DOMContentLoaded', () => {
     slotsEl.innerHTML = slots.map((t) => `
       <label class="time-slot-chip${t.time === state.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
         <input type="radio" name="time" value="${esc(t.time)}" class="visually-hidden"${t.time === state.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
-        ${esc(slotLabel(t.time))}${t.available ? '' : ' <span class="slot-note">· kín</span>'}
-      </label>`).join('') + (anyFree ? '' : '<p class="form-hint">Ngày này đã kín chỗ hoặc đã qua giờ. Vui lòng chọn ngày khác.</p>');
+        ${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}
+      </label>`).join('') + (anyFree ? '' : `<p class="form-hint">${esc(noFreeSlotsMessage())}</p>`);
   }
 
   async function loadSlots() {
@@ -246,6 +268,7 @@ document.addEventListener('DOMContentLoaded', () => {
         state.time = null;
         goToStep(3);
         showMessage((err.errors && err.errors.time) || err.message);
+        loadSlots();
       } else {
         showMessage(err.message || 'Chưa gửi được yêu cầu. Vui lòng thử lại.');
       }
