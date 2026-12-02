@@ -1000,4 +1000,101 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     assert.ok(blockText.includes('#heroActions'), 'Anti-flicker block must include #heroActions');
     assert.ok(blockText.includes('#pcardContent'), 'Anti-flicker block must include #pcardContent');
   });
+
+  await t.test('pet switcher: hides nav for 1 pet, cycles 2 pets, persists in sessionStorage, and passes static checks', async (subTest) => {
+    const twoPets = [
+      { id: 'pet-1', name: 'Little Hu', species: 'dog', breed: 'Poodle', ageMonths: 24, weightKg: 4.5, photo: null },
+      { id: 'pet-2', name: 'Mochi', species: 'cat', breed: 'British Shorthair', ageMonths: 18, weightKg: 3.8, photo: null },
+    ];
+
+    function setupWithStorage({ pets, initialStorage = {} }) {
+      const store = new Map(Object.entries(initialStorage));
+      const env = setupTestEnvironment({
+        currentUser: { id: 'u1', role: 'customer', fullName: 'Nguyễn Minh' },
+        petListImpl: async () => pets,
+      });
+      env.window.sessionStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+      };
+      return { env, store };
+    }
+
+    await subTest.test('1 pet: pcardNav is hidden', async () => {
+      const { env } = setupWithStorage({ pets: [twoPets[0]] });
+      await env.triggerDomReady();
+      await new Promise((r) => setTimeout(r, 20));
+      const pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('id="pcardNav" hidden'), 'pcardNav must have hidden attribute for 1 pet');
+    });
+
+    await subTest.test('2 pets: cycles forward and backward and syncs both columns', async () => {
+      const { env } = setupWithStorage({ pets: twoPets });
+      await env.triggerDomReady();
+      await new Promise((r) => setTimeout(r, 20));
+
+      let pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      let heroActionsHtml = env.dom.getElementById('heroActions').innerHTML;
+      assert.ok(!pcardHtml.includes('id="pcardNav" hidden'), 'pcardNav must be visible for 2 pets');
+      assert.ok(pcardHtml.includes('1 / 2'), 'Initial counter is 1 / 2');
+      assert.ok(pcardHtml.includes('Little Hu'), 'Initial pet is Little Hu');
+      assert.ok(heroActionsHtml.includes('Đặt lịch cho Little Hu'), 'Hero CTA shows Little Hu');
+
+      const clickHandlers = env.docListeners.get('click') || [];
+      const click = (action) => {
+        for (const fn of clickHandlers) {
+          fn({
+            target: { closest: (sel) => (sel === `[data-action="${action}"]` ? {} : null) },
+            preventDefault: () => {},
+          });
+        }
+      };
+
+      click('next-pet');
+      await new Promise((r) => setTimeout(r, 20));
+      pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      heroActionsHtml = env.dom.getElementById('heroActions').innerHTML;
+      assert.ok(pcardHtml.includes('2 / 2'), 'Counter updates to 2 / 2');
+      assert.ok(pcardHtml.includes('Mochi'), 'Card updates to Mochi');
+      assert.ok(heroActionsHtml.includes('Đặt lịch cho Mochi'), 'Hero CTA updates to Mochi');
+      assert.ok(pcardHtml.includes('pages/health-records.html?petId=pet-2'), 'Health link updates to pet-2');
+
+      click('next-pet');
+      await new Promise((r) => setTimeout(r, 20));
+      pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('1 / 2') && pcardHtml.includes('Little Hu'), 'Wraps forward to 1 / 2');
+
+      click('prev-pet');
+      await new Promise((r) => setTimeout(r, 20));
+      pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('2 / 2') && pcardHtml.includes('Mochi'), 'Wraps backward to 2 / 2');
+    });
+
+    await subTest.test('restores selected pet from sessionStorage on reload', async () => {
+      const { env } = setupWithStorage({
+        pets: twoPets,
+        initialStorage: { petcare_landing_pet_id: 'pet-2' },
+      });
+      await env.triggerDomReady();
+      await new Promise((r) => setTimeout(r, 20));
+      const pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('2 / 2') && pcardHtml.includes('Mochi'), 'Restores Mochi from sessionStorage');
+    });
+
+    await subTest.test('static checks: no res.data, no style="", no onclick, valid CSS vars', () => {
+      const indexHtml = fs.readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+      const landingCss = fs.readFileSync(path.resolve(__dirname, '../../frontend/css/landing.css'), 'utf8');
+      const styleCss = fs.readFileSync(path.resolve(__dirname, '../../frontend/css/style.css'), 'utf8');
+
+      assert.ok(!/res\.data|\.data\?\./.test(landingJsCode), 'landing.js must not use res.data');
+      assert.ok(!/\bonclick\s*=/i.test(landingJsCode) && !/\bonclick\s*=/i.test(indexHtml), 'No inline onclick');
+      assert.ok(!/\sstyle\s*=\s*"/i.test(indexHtml), 'index.html must not have inline style=""');
+
+      const definedVars = new Set([...styleCss.matchAll(/--([a-zA-Z0-9-]+)\s*:/g)].map((m) => `--${m[1]}`));
+      const usedVars = [...landingCss.matchAll(/var\((--[a-zA-Z0-9-]+)\)/g)].map((m) => m[1]);
+      for (const v of usedVars) {
+        assert.ok(definedVars.has(v), `CSS variable ${v} in landing.css must be defined in style.css`);
+      }
+    });
+  });
 });

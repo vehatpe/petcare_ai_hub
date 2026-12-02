@@ -1054,10 +1054,32 @@ html[data-auth="user"]:not([data-auth-ready]) #pcardContent {
   background: var(--color-surface-soft-mint);
 }
 
-.pcard-tag { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
-.pcard-head { display: flex; align-items: center; gap: 16px; }
-.pcard-name { font-family: var(--font-family-display); font-size: 1.375rem; color: var(--color-dark-forest); }
-.pcard-specs { font-size: 0.875rem; color: var(--text-secondary); }
+.pcard-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pcard-tag { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); margin: 0; }
+.pcard-nav { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.pcard-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-white);
+  color: var(--color-dark-forest);
+  font-size: 1.125rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: var(--transition-interactive);
+}
+.pcard-nav-btn:hover { background: var(--color-surface-muted); border-color: var(--color-dark-forest); }
+.pcard-nav-btn:focus-visible { outline: 2px solid var(--color-dark-forest); outline-offset: 2px; }
+.pcard-nav-count { font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); min-width: 36px; text-align: center; white-space: nowrap; }
+.pcard-head { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.pcard-head > div:last-child { min-width: 0; }
+.pcard-name { font-family: var(--font-family-display); font-size: 1.375rem; color: var(--color-dark-forest); overflow-wrap: anywhere; }
+.pcard-specs { font-size: 0.875rem; color: var(--text-secondary); overflow-wrap: anywhere; }
 .pcard-facts { display: grid; margin: 0; border-top: var(--border-hairline); }
 .pcard-facts > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: var(--border-hairline); font-size: 0.9375rem; }
 .pcard-facts dt { color: var(--text-secondary); }

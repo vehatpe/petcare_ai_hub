@@ -73,7 +73,14 @@
 
         <aside class="pcard" id="profileCard" aria-label="Hồ sơ thú cưng">
           <div id="pcardContent">
-            <p class="pcard-tag" id="pcardTag">Cấu trúc hồ sơ, chưa có dữ liệu</p>
+            <div class="pcard-top">
+              <p class="pcard-tag" id="pcardTag">Cấu trúc hồ sơ, chưa có dữ liệu</p>
+              <div class="pcard-nav" id="pcardNav" hidden>
+                <button type="button" class="pcard-nav-btn" data-action="prev-pet" aria-label="Thú cưng trước">‹</button>
+                <span class="pcard-nav-count" id="pcardNavCount">1 / 1</span>
+                <button type="button" class="pcard-nav-btn" data-action="next-pet" aria-label="Thú cưng tiếp theo">›</button>
+              </div>
+            </div>
             <div class="pcard-head">
               <div class="pet-avatar" id="pcardAvatar" aria-hidden="true">?</div>
               <div>
