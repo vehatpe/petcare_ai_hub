@@ -48,7 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('heroSub').textContent = `Hồ sơ của bé ${pet.name} và các dịch vụ thú y sẵn sàng hỗ trợ bạn.`;
     $('heroActions').innerHTML = `
       <a href="pages/booking.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-primary btn-lg" id="heroPrimaryBtn">Đặt lịch cho ${esc(pet.name)}</a>
-      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở sổ sức khỏe</a>`;
+      <a href="pages/health-records.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở sổ sức khỏe</a>`;
 
     const avatarHtml = pet.photo
       ? `<img src="${esc(pet.photo)}" alt="">`
@@ -79,7 +79,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div><dt>Tiêm chủng</dt><dd id="pcardVax">Đang tải…</dd></div>
         <div><dt>Lịch hẹn sắp tới</dt><dd id="pcardBooking">Đang tải…</dd></div>
       </dl>
-      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-secondary btn-sm" id="pcardCta">Mở sổ sức khỏe</a>`;
+      <a href="pages/health-records.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-secondary btn-sm" id="pcardCta">Mở sổ sức khỏe</a>`;
 
     const pcard = $('pcardContent');
     if (pcard && !pcardPhotoFallbackBound) {
@@ -324,7 +324,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('heroSub').textContent = `Hồ sơ của bé ${pet.name} và các dịch vụ thú y sẵn sàng hỗ trợ bạn.`;
     $('heroActions').innerHTML = `
       <a href="pages/booking.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-primary btn-lg" id="heroPrimaryBtn">Đặt lịch cho ${esc(pet.name)}</a>
-      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở sổ sức khỏe</a>`;
+      <a href="pages/health-records.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở sổ sức khỏe</a>`;
 
     const avatarHtml = pet.photo
       ? `<img src="${esc(pet.photo)}" alt="">`
@@ -351,7 +351,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div><dt>Tiêm chủng</dt><dd id="pcardVax">Đang tải…</dd></div>
         <div><dt>Lịch hẹn sắp tới</dt><dd id="pcardBooking">Đang tải…</dd></div>
       </dl>
-      <a href="pages/health-records.html?petId=${encodeURIComponent(pet.id)}" class="btn btn-secondary btn-sm" id="pcardCta">Mở sổ sức khỏe</a>`;
+      <a href="pages/health-records.html?pet=${encodeURIComponent(pet.id)}" class="btn btn-secondary btn-sm" id="pcardCta">Mở sổ sức khỏe</a>`;
 
     const pcard = $('pcardContent');
     if (pcard && !pcardPhotoFallbackBound) {
