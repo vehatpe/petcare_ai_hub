@@ -29,6 +29,14 @@ function addDays(ymd, n) {
   return d.toISOString().slice(0, 10);
 }
 
+/** ISO weekday (1 = Monday .. 7 = Sunday) computed purely in UTC from YYYY-MM-DD. */
+function weekdayOf(ymd) {
+  const m = YMD_RE.exec(ymd);
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  const day = d.getUTCDay();
+  return day === 0 ? 7 : day;
+}
+
 /** Whole months between a birth date and today (both YYYY-MM-DD). */
 function monthsBetween(birthYmd, todayYmd) {
   const b = YMD_RE.exec(birthYmd);
@@ -47,4 +55,4 @@ function ageLabel(birthYmd, todayYmd) {
   return rest ? `${years} tuổi ${rest} tháng` : `${years} tuổi`;
 }
 
-module.exports = { nowInTz, todayInTz, isValidYmd, addDays, monthsBetween, ageLabel };
+module.exports = { nowInTz, todayInTz, isValidYmd, addDays, weekdayOf, monthsBetween, ageLabel };

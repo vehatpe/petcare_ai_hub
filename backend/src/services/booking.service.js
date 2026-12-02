@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
 const { validateBooking, isUuid } = require('../utils/validators');
 const { nowInTz } = require('../utils/time');
+const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 
@@ -59,6 +60,15 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       if (!pet) throw notFound('Không tìm thấy hồ sơ thú cưng đã chọn.');
       const service = await models.catalog.getService(value.serviceId);
       if (!service) throw notFound('Dịch vụ đã chọn không còn khả dụng.');
+
+      const rawSchedule = await models.schedule.getForProvider(service.providerId, value.date);
+      const sched = toScheduleCheck(rawSchedule);
+      if (!isSlotOpen(sched, value.date, value.time)) {
+        const msg = sched.daysOffSet.has(value.date)
+          ? 'Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.'
+          : 'Cơ sở không nhận lịch vào ngày/khung giờ này. Vui lòng chọn khung giờ khác.';
+        throw conflict(msg, { time: 'Cơ sở không nhận lịch vào ngày/khung giờ này. Vui lòng chọn khung giờ khác.' }, 'slot_closed');
+      }
 
       const booking = {
         id: crypto.randomUUID(),

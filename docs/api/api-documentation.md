@@ -598,3 +598,15 @@ Request body:
 - Lỗi: 401 chưa đăng nhập; 403 không phải provider hoặc tài khoản chưa `active`; 404 tài khoản chưa gắn cơ sở hoặc không tìm thấy cơ sở.
 
 **Nguồn dữ liệu hồ sơ cơ sở.** `Users.OrgName/OrgType/OrgArea` (và `LicenseNo/TaxCode`) chỉ là ảnh chụp lúc đăng ký. Sau khi Admin duyệt, bảng `Providers` là nguồn sự thật cho tên, khu vực, loại hình, địa chỉ, SĐT cơ sở, mô tả, số giấy phép, mã số thuế; `GET /admin/users` (khối `facility`) và `GET /auth/me` của provider đọc từ đây. `Users.Phone` là SĐT TÀI KHOẢN (đăng nhập/liên hệ chủ tài khoản), khác `Providers.Phone` là SĐT CƠ SỞ hiển thị cho khách; hai số độc lập.
+
+
+---
+
+## Lịch làm việc & Ngày nghỉ cơ sở (S34 — Giai đoạn F-4)
+
+- `GET /provider/schedule` *(role: `provider`)*: Trả `{ custom, slotTimes, weekly: [{ weekday: 1..7, label, slots }], daysOff: [{ id, date, reason }], limits: { reasonMax: 200, daysOffMax: 200, horizonDays: 365 } }`. Khi `custom = false`, mọi thứ trả toàn bộ `TIME_SLOTS`.
+- `PUT /provider/schedule` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ custom: boolean, weekly?: [{ weekday, slots }] }`. Thay thế nguyên tử lịch tuần; cho phép `custom = true` với tất cả `slots` rỗng (đóng cửa hoàn toàn). Đổi lịch tuần không hủy/di chuyển lịch hẹn đã có. Ghi `AuditLog` `schedule_updated`.
+- `POST /provider/days-off` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ date, reason? }`. `date` trong `[hôm nay, hôm nay + 365]` theo `APP_TIMEZONE`; `reason` tối đa 200 ký tự. Trả `{ dayOff: { id, date, reason }, affectedBookings }`. Không tự hủy lịch hẹn hiện có. Trùng ngày trả `409`; vượt giới hạn `200` ngày nghỉ sắp tới trả `409` (`limit_reached`). Ghi `AuditLog` `day_off_added`.
+- `DELETE /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Xóa ngày nghỉ thuộc cơ sở của người gọi (`404` nếu không tồn tại hoặc thuộc cơ sở khác). Ghi `AuditLog` `day_off_removed`.
+- `GET /services/:id/slots?date=`: Mỗi phần tử trả `{ time, available, reason }` với `reason` là `null` hoặc `'day_off' | 'closed' | 'past' | 'full'` (ưu tiên `day_off > closed > past > full`).
+- `POST /bookings`: Nếu khung giờ đóng hoặc ngày nghỉ, trả `409` với mã `slot_closed`.

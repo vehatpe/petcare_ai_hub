@@ -1,0 +1,189 @@
+'use strict';
+/**
+ * S34 smoke — Lịch làm việc theo tuần và ngày nghỉ của cơ sở trên SQL Server THẬT.
+ * Usage: node backend/scripts/smoke-provider-schedule.js
+ */
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const sql = require('mssql');
+const bcrypt = require('bcryptjs');
+const { loadConfig } = require('../src/config');
+const { createSqlModels } = require('../src/models');
+const { createApp } = require('../src/app');
+const { todayInTz, addDays, weekdayOf } = require('../src/utils/time');
+
+const assertOk = (cond, msg) => { if (!cond) throw new Error(`ASSERT FAILED: ${msg}`); };
+
+async function getCounts(pool) {
+  const r = await pool.request().query(`
+    SELECT (SELECT COUNT(*) FROM dbo.Users) AS u,
+           (SELECT COUNT(*) FROM dbo.Providers) AS p,
+           (SELECT COUNT(*) FROM dbo.Services) AS s,
+           (SELECT COUNT(*) FROM dbo.Bookings) AS b`);
+  return r.recordset[0];
+}
+
+async function run() {
+  const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'petcare-smoke-ps-'));
+  const config = loadConfig({
+    ...process.env,
+    STORAGE_DRIVER: 'local',
+    UPLOAD_DIR: path.join(uploadDir, 'public'),
+    PRIVATE_UPLOAD_DIR: path.join(uploadDir, 'private'),
+    RATE_LIMIT_ENABLED: 'false'
+  });
+
+  const { models, pool } = await createSqlModels(config.db);
+  const app = createApp({ models, config });
+  const srv = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${srv.address().port}/api/v1`;
+
+  async function api(method, urlPath, { token, body } = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${baseUrl}${urlPath}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    const json = await res.json().catch(() => ({}));
+    return { status: res.status, body: json, data: json.data };
+  }
+
+  const baseline = await getCounts(pool);
+  const tag = Date.now().toString(36);
+  const providerId = `smk-ps-${tag}`.slice(0, 50);
+  const serviceId = `smk-svc-${tag}`.slice(0, 50);
+  const providerUserId = crypto.randomUUID();
+  const custUserId = crypto.randomUUID();
+  const petId = crypto.randomUUID();
+  const hash = await bcrypt.hash('SmokePass123!', 10);
+
+  try {
+    await pool.request()
+      .input('pid', sql.VarChar(50), providerId)
+      .input('pname', sql.NVarChar(200), `Smoke Clinic ${tag}`)
+      .query(`INSERT INTO dbo.Providers (ProviderId, Name, Type, Area, IsActive, IsSample)
+              VALUES (@pid, @pname, 'clinic', N'Quận 1', 1, 0);`);
+
+    await pool.request()
+      .input('uid', sql.UniqueIdentifier, providerUserId)
+      .input('email', sql.VarChar(255), `smk-ps-p-${tag}@test.local`)
+      .input('phone', sql.VarChar(20), `098${String(Date.now()).slice(-7)}`)
+      .input('hash', sql.VarChar(255), hash)
+      .input('pid', sql.VarChar(50), providerId)
+      .query(`INSERT INTO dbo.Users (UserId, FullName, Email, Phone, PasswordHash, Role, Status, ProviderId)
+              VALUES (@uid, N'Smoke Provider', @email, @phone, @hash, 'provider', 'active', @pid);`);
+
+    await pool.request()
+      .input('sid', sql.VarChar(50), serviceId)
+      .input('pid', sql.VarChar(50), providerId)
+      .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Name, Category, Price, DurationMinutes, SlotCapacity, IsActive)
+              VALUES (@sid, @pid, N'Khám tổng quát', 'medical', 100000, 30, 1, 1);`);
+
+    await pool.request()
+      .input('uid', sql.UniqueIdentifier, custUserId)
+      .input('email', sql.VarChar(255), `smk-ps-c-${tag}@test.local`)
+      .input('phone', sql.VarChar(20), `097${String(Date.now()).slice(-7)}`)
+      .input('hash', sql.VarChar(255), hash)
+      .query(`INSERT INTO dbo.Users (UserId, FullName, Email, Phone, PasswordHash, Role, Status)
+              VALUES (@uid, N'Smoke Customer', @email, @phone, @hash, 'customer', 'active');`);
+
+    await pool.request()
+      .input('petId', sql.UniqueIdentifier, petId)
+      .input('ownerId', sql.UniqueIdentifier, custUserId)
+      .query(`INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Breed, AgeMonths, WeightKg, Gender)
+              VALUES (@petId, @ownerId, N'Milo', 'dog', N'Poodle', 12, 4.500, 'male');`);
+
+    const pLogin = await api('POST', '/auth/login', { body: { identifier: `smk-ps-p-${tag}@test.local`, password: 'SmokePass123!' } });
+    assertOk(pLogin.status === 200, 'provider login');
+    const pToken = pLogin.data.token;
+
+    const cLogin = await api('POST', '/auth/login', { body: { identifier: `smk-ps-c-${tag}@test.local`, password: 'SmokePass123!' } });
+    assertOk(cLogin.status === 200, 'customer login');
+    const cToken = cLogin.data.token;
+
+    const today = todayInTz(new Date(), config.timezone);
+    let targetDate = addDays(today, 2);
+    const targetWd = weekdayOf(targetDate);
+
+    // 1. PUT custom schedule: only 08:30 on targetWd
+    const putRes = await api('PUT', '/provider/schedule', {
+      token: pToken,
+      body: { custom: true, weekly: [{ weekday: targetWd, slots: ['08:30'] }] }
+    });
+    assertOk(putRes.status === 200 && putRes.data.custom === true, 'PUT /provider/schedule');
+
+    const slots1 = await api('GET', `/services/${serviceId}/slots?date=${targetDate}`);
+    assertOk(slots1.status === 200, 'GET slots');
+    assertOk(slots1.data.find((s) => s.time === '14:00')?.reason === 'closed', '14:00 closed');
+
+    const bkClosed = await api('POST', '/bookings', {
+      token: cToken,
+      body: { petId, serviceId, date: targetDate, time: '14:00' }
+    });
+    assertOk(bkClosed.status === 409 && bkClosed.body.code === 'slot_closed', 'POST /bookings closed -> 409 slot_closed');
+
+    // 2. POST day off + duplicate constraint 409
+    const offRes = await api('POST', '/provider/days-off', {
+      token: pToken,
+      body: { date: targetDate, reason: 'Nghỉ kiểm thử' }
+    });
+    assertOk(offRes.status === 201, 'POST /provider/days-off');
+
+    const dupOff = await api('POST', '/provider/days-off', {
+      token: pToken,
+      body: { date: targetDate, reason: 'Trùng' }
+    });
+    assertOk(dupOff.status === 409, 'duplicate day off -> 409');
+
+    const bkDayOff = await api('POST', '/bookings', {
+      token: cToken,
+      body: { petId, serviceId, date: targetDate, time: '08:30' }
+    });
+    assertOk(bkDayOff.status === 409 && bkDayOff.body.code === 'slot_closed', 'POST /bookings day_off -> 409 slot_closed');
+
+    console.log('smoke-provider-schedule: all assertions passed');
+  } finally {
+    // Cleanup: AuditLog -> Pets -> Users -> Providers (CASCADE cleans ProviderSchedules & ProviderDaysOff) -> Services
+    await pool.request()
+      .input('u1', sql.UniqueIdentifier, providerUserId)
+      .input('u2', sql.UniqueIdentifier, custUserId)
+      .query('DELETE FROM dbo.AuditLog WHERE ActorUserId IN (@u1, @u2);');
+    await pool.request().input('petId', sql.UniqueIdentifier, petId).query('DELETE FROM dbo.Pets WHERE PetId = @petId;');
+    await pool.request()
+      .input('u1', sql.UniqueIdentifier, providerUserId)
+      .input('u2', sql.UniqueIdentifier, custUserId)
+      .query('DELETE FROM dbo.Users WHERE UserId IN (@u1, @u2);');
+    await pool.request().input('sid', sql.VarChar(50), serviceId).query('DELETE FROM dbo.Services WHERE ServiceId = @sid;');
+    await pool.request().input('pid', sql.VarChar(50), providerId).query('DELETE FROM dbo.Providers WHERE ProviderId = @pid;');
+
+    const leftSched = await pool.request().input('pid', sql.VarChar(50), providerId)
+      .query('SELECT COUNT(*) AS c FROM dbo.ProviderSchedules WHERE ProviderId = @pid;');
+    const leftOff = await pool.request().input('pid', sql.VarChar(50), providerId)
+      .query('SELECT COUNT(*) AS c FROM dbo.ProviderDaysOff WHERE ProviderId = @pid;');
+    assertOk(leftSched.recordset[0].c === 0, 'CASCADE cleaned ProviderSchedules');
+    assertOk(leftOff.recordset[0].c === 0, 'CASCADE cleaned ProviderDaysOff');
+
+    const after = await getCounts(pool);
+    assertOk(
+      after.u === baseline.u && after.p === baseline.p && after.s === baseline.s && after.b === baseline.b,
+      `Baseline mismatch: before=${JSON.stringify(baseline)}, after=${JSON.stringify(after)}`
+    );
+
+    srv.close();
+    await pool.close();
+    fs.rmSync(uploadDir, { recursive: true, force: true });
+  }
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
