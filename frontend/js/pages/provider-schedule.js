@@ -299,9 +299,9 @@
     if (isAllDaysClosed()) {
       const confirmed = await Dialog.confirm({
         title: 'Xác nhận đóng cửa hoàn toàn',
-        message: 'Cơ sở sẽ không nhận bất kỳ lịch nào. Bạn có chắc chắn muốn lưu lịch này?',
-        confirmText: 'Lưu lịch',
-        cancelText: 'Hủy',
+        text: 'Cơ sở sẽ không nhận bất kỳ lịch nào. Bạn có chắc chắn muốn lưu lịch này?',
+        confirmLabel: 'Lưu lịch',
+        cancelLabel: 'Hủy',
         danger: true
       });
       if (!confirmed) return;
@@ -390,9 +390,9 @@
     if (isLocked || !id) return;
     const confirmed = await Dialog.confirm({
       title: 'Xóa ngày nghỉ',
-      message: `Bạn có chắc chắn muốn xóa ngày nghỉ ${Fmt.dateShort(dateIso)}?`,
-      confirmText: 'Xóa',
-      cancelText: 'Hủy',
+      text: `Bạn có chắc chắn muốn xóa ngày nghỉ ${Fmt.dateShort(dateIso)}?`,
+      confirmLabel: 'Xóa',
+      cancelLabel: 'Hủy',
       danger: true
     });
     if (!confirmed) return;
