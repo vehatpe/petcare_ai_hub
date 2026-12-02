@@ -303,22 +303,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 3d. Trạng thái Có bé
-    customerPets = pets;
-    const savedId = readSavedPetId();
-    const savedIdx = savedId ? customerPets.findIndex((p) => String(p.id) === String(savedId)) : -1;
-    selectedPetIndex = savedIdx >= 0 ? savedIdx : 0;
+    activePets = pets;
+    const savedId = readStoredPetId();
+    const savedIdx = savedId ? activePets.findIndex((p) => String(p.id) === String(savedId)) : -1;
+    activePetIndex = savedIdx >= 0 ? savedIdx : 0;
     await renderSelectedPet(firstName, thisVersion);
   }
 
   async function renderSelectedPet(firstName, thisVersion) {
-    const pet = customerPets[selectedPetIndex];
+    const pet = activePets[activePetIndex];
     if (!pet) return;
-    savePetId(pet.id);
+    writeStoredPetId(pet.id);
 
-    const thisDetailVersion = ++petDetailVersion;
-    const total = customerPets.length;
+    const thisDetailVersion = ++petSwitchVersion;
+    const total = activePets.length;
     const navHiddenAttr = total < 2 ? ' hidden' : '';
-    const navCountText = `${selectedPetIndex + 1} / ${total}`;
+    const navCountText = `${activePetIndex + 1} / ${total}`;
 
     $('heroTitle').textContent = `Xin chào, ${firstName}.`;
     $('heroSub').textContent = `Hồ sơ của bé ${pet.name} và các dịch vụ thú y sẵn sàng hỗ trợ bạn.`;
@@ -369,7 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
         HealthService.get(pet.id),
         BookingService.list({ scope: 'upcoming', petId: pet.id, limit: 1 })
       ]);
-      if (thisVersion !== renderVersion || thisDetailVersion !== petDetailVersion) return;
+      if (thisVersion !== renderVersion || thisDetailVersion !== petSwitchVersion) return;
       const v = health.vaccineSummary;
       const vaxEl = $('pcardVax');
       if (vaxEl) {
@@ -384,7 +384,7 @@ document.addEventListener('DOMContentLoaded', () => {
         bookEl.textContent = next ? `${next.serviceName}, ${Fmt.dateShort(next.date)} ${next.time}` : 'Chưa có';
       }
     } catch (_) {
-      if (thisVersion !== renderVersion || thisDetailVersion !== petDetailVersion) return;
+      if (thisVersion !== renderVersion || thisDetailVersion !== petSwitchVersion) return;
       const vaxEl = $('pcardVax');
       const bookEl = $('pcardBooking');
       if (vaxEl) vaxEl.textContent = 'Chưa tải được';
@@ -433,16 +433,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (e.target.closest('[data-action="prev-pet"]')) {
       e.preventDefault();
-      if (customerPets.length < 2) return;
-      selectedPetIndex = (selectedPetIndex - 1 + customerPets.length) % customerPets.length;
+      if (activePets.length < 2) return;
+      activePetIndex = (activePetIndex - 1 + activePets.length) % activePets.length;
       const u = AuthService.currentUser();
       renderSelectedPet(u ? Fmt.firstName(u.fullName) : '', renderVersion);
       return;
     }
     if (e.target.closest('[data-action="next-pet"]')) {
       e.preventDefault();
-      if (customerPets.length < 2) return;
-      selectedPetIndex = (selectedPetIndex + 1) % customerPets.length;
+      if (activePets.length < 2) return;
+      activePetIndex = (activePetIndex + 1) % activePets.length;
       const u = AuthService.currentUser();
       renderSelectedPet(u ? Fmt.firstName(u.fullName) : '', renderVersion);
     }
