@@ -1136,15 +1136,51 @@ function createFakeModels() {
         return s.providerDaysOff
           .filter((d) => d.providerId === providerId && (!fromYmd || d.date >= fromYmd))
           .sort((a, b) => a.date.localeCompare(b.date))
-          .map((d) => ({ id: d.id, date: d.date, reason: d.reason || null }));
+          .map((d) => ({
+            id: d.id,
+            date: d.date,
+            mode: d.mode || 'closed',
+            slots: (d.mode === 'custom' && Array.isArray(d.slots)) ? [...d.slots] : [],
+            reason: d.reason || null
+          }));
       },
-      async addDayOff(providerId, { date, reason }) {
-        if (s.providerDaysOff.some((d) => d.providerId === providerId && d.date === date)) {
-          throw conflict('Ngày nghỉ này đã được thiết lập.', { date: 'Ngày nghỉ này đã tồn tại.' }, 'day_off_exists');
+      async addDaysOff(providerId, rows) {
+        const dup = rows.filter((r) => s.providerDaysOff.some((d) => d.providerId === providerId && d.date === r.date));
+        if (dup.length) {
+          throw conflict('Ngày ngoại lệ đã được thiết lập.', { date: dup.map((d) => d.date) }, 'day_off_exists');
         }
-        const item = { id: nextDayOffId++, providerId, date, reason: reason || null };
-        s.providerDaysOff.push(item);
-        return { id: item.id, date: item.date, reason: item.reason };
+        const created = [];
+        for (const r of rows) {
+          const mode = r.mode === 'custom' ? 'custom' : 'closed';
+          const slots = mode === 'custom' && Array.isArray(r.slots) ? [...r.slots] : [];
+          const item = { id: nextDayOffId++, providerId, date: r.date, mode, slots, reason: r.reason || null };
+          s.providerDaysOff.push(item);
+          created.push({ id: item.id, date: item.date, mode: item.mode, slots: [...item.slots], reason: item.reason });
+        }
+        return created;
+      },
+      async addDayOff(providerId, row) {
+        const [item] = await this.addDaysOff(providerId, [row]);
+        return item;
+      },
+      async getDayOffById(providerId, dayOffId) {
+        const d = s.providerDaysOff.find((x) => x.id === dayOffId && x.providerId === providerId);
+        if (!d) return null;
+        return {
+          id: d.id,
+          date: d.date,
+          mode: d.mode || 'closed',
+          slots: (d.mode === 'custom' && Array.isArray(d.slots)) ? [...d.slots] : [],
+          reason: d.reason || null
+        };
+      },
+      async updateDayOff(providerId, dayOffId, { mode, slots = [], reason = null }) {
+        const d = s.providerDaysOff.find((x) => x.id === dayOffId && x.providerId === providerId);
+        if (!d) return null;
+        d.mode = mode === 'custom' ? 'custom' : 'closed';
+        d.slots = d.mode === 'custom' && Array.isArray(slots) ? [...slots] : [];
+        d.reason = reason || null;
+        return { id: d.id, date: d.date, mode: d.mode, slots: [...d.slots], reason: d.reason };
       },
       async removeDayOff(providerId, dayOffId) {
         const idx = s.providerDaysOff.findIndex((d) => d.id === dayOffId && d.providerId === providerId);
@@ -1156,6 +1192,15 @@ function createFakeModels() {
         return s.bookings.filter(
           (b) => b.providerId === providerId && b.date === date && (b.status === 'pending' || b.status === 'confirmed')
         ).length;
+      },
+      async listActiveBookingTimes(providerId, fromYmd, toYmd) {
+        return s.bookings
+          .filter(
+            (b) => b.providerId === providerId
+              && b.date >= fromYmd && b.date <= toYmd
+              && (b.status === 'pending' || b.status === 'confirmed')
+          )
+          .map((b) => ({ date: b.date, time: b.time }));
       },
       async countUpcomingDaysOff(providerId, fromYmd) {
         return s.providerDaysOff.filter((d) => d.providerId === providerId && d.date >= fromYmd).length;
