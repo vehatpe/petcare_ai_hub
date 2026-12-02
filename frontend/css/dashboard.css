@@ -1208,6 +1208,27 @@
 
 /* ---------- S38 Provider Schedule (Meadow-glass ledger) ---------- */
 
+.dash-section-title {
+  font-family: var(--font-family-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+  margin: 0 0 4px;
+}
+
+.dash-section-desc {
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.btn-xs {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  border-radius: var(--radius-pill);
+}
+
 .sched-segmented {
   display: inline-flex;
   flex-wrap: wrap;

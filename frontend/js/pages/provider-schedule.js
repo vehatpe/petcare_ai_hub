@@ -882,8 +882,8 @@
     refreshBtn.addEventListener('click', loadSchedule);
   }
 
-  if (AuthService && typeof AuthService.getUser === 'function') {
-    const user = AuthService.getUser();
+  if (AuthService && typeof AuthService.currentUser === 'function') {
+    const user = AuthService.currentUser();
     if (!user || user.role !== 'provider') return;
   }
 
