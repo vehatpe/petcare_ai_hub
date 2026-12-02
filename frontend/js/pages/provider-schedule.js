@@ -289,12 +289,8 @@
       } else {
         setLockState(false);
       }
-
-      renderPage();
-    }, {
-      loadingText: 'Đang tải lịch làm việc...',
-      onRetry: loadAll
-    });
+      return savedData;
+    }, () => renderPage(), { loading: 'Đang tải lịch làm việc…' });
   }
 
   async function handleSaveWeekly() {

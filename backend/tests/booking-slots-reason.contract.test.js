@@ -50,7 +50,13 @@ function makeEl(id) {
   return el;
 }
 
-async function openBookingPage(app, session, { query = '', fetchOverride } = {}) {
+async function openBookingPage(app, session, { query = '', fetchOverride, now = app.clock.current } = {}) {
+  const FIXED = new Date(now).getTime();
+  class FixedDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(FIXED); }
+    static now() { return FIXED; }
+  }
+
   const elements = new Map();
   const docListeners = new Map();
   const store = new Map();
@@ -71,7 +77,7 @@ async function openBookingPage(app, session, { query = '', fetchOverride } = {})
 
   const apiCalls = [];
   const fetchFn = async (url, init = {}) => {
-    const u = new URL(url);
+    const u = new URL(url, app.baseUrl);
     const method = (init.method || 'GET').toUpperCase();
     apiCalls.push({ method, path: u.pathname + u.search });
     if (fetchOverride) {
@@ -108,9 +114,16 @@ async function openBookingPage(app, session, { query = '', fetchOverride } = {})
     },
     location: { protocol: 'http:', hostname: '127.0.0.1', port: new URL(app.baseUrl).port, pathname: '/pages/booking.html', search: query, href: '' },
     fetch: fetchFn,
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-test' },
     AbortController: globalThis.AbortController,
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
+    Date: FixedDate,
     URL,
     URLSearchParams,
     console
@@ -131,50 +144,94 @@ async function openBookingPage(app, session, { query = '', fetchOverride } = {})
   return {
     elements,
     apiCalls,
-    slotsEl: () => elements.get('bookingSlots'),
-    dateEl: () => elements.get('bookingDate'),
-    msgEl: () => elements.get('bookingMessage'),
-    btnNext: () => elements.get('btnNext')
+    cardEl: () => elements.get('bookingWizardCard'),
+    slotsEl: () => elements.get('timeSlots'),
+    dateEl: () => elements.get('bookingDateInput'),
+    msgEl: () => elements.get('wizardMessage'),
+    btnNext: () => elements.get('bookingNextBtn')
+  };
+}
+
+async function waitFor(cond, ms = 3000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (cond()) return true;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return cond();
+}
+
+const pick = (page, name, value) => page.cardEl().fire('change', { target: { name, value } });
+
+/** Chọn thú cưng + dịch vụ rồi tới bước 3 (khung giờ). */
+async function reachStep3(page, petId, serviceId) {
+  await waitFor(() => page.apiCalls.some((c) => c.path.includes('/services')) && page.apiCalls.some((c) => c.path.includes('/pets')));
+  await new Promise((r) => setTimeout(r, 60));
+  pick(page, 'pet', petId);
+  page.btnNext().fire('click');
+  pick(page, 'service', serviceId);
+  page.btnNext().fire('click');
+}
+
+async function chooseDate(page, ymd) {
+  const before = page.apiCalls.filter((c) => c.path.includes('/slots')).length;
+  pick(page, 'date', ymd);
+  await waitFor(() => page.apiCalls.filter((c) => c.path.includes('/slots')).length > before);
+  await new Promise((r) => setTimeout(r, 80));
+}
+
+let seq = 0;
+/** Dựng khách + cơ sở đã duyệt + dịch vụ của cơ sở đó qua API (DB giả bắt đầu rỗng, chỉ có catalog mẫu). */
+async function setupActors(app) {
+  seq += 1;
+  const admin = await app.loginStaff('admin');
+  const reg = await app.call('POST', '/auth/register', { body: {
+    role: 'provider', fullName: `Chủ ${seq}`, email: `slots-p${seq}@clinic.vn`, phone: `09160000${String(seq).padStart(2, '0')}`,
+    password: 'Password123!', orgName: `Cơ sở Slots ${seq}`, orgType: 'clinic', orgArea: 'Quận 1, TP.HCM',
+    licenseNo: `GP-SL${seq}`, taxCode: `031234560${seq}`
+  } });
+  const ap = await app.call('POST', `/admin/users/${reg.data.user.id}/approve`, { token: admin.token });
+  assert.equal(ap.status, 200);
+  const provLogin = await app.call('POST', '/auth/login', { body: { identifier: `slots-p${seq}@clinic.vn`, password: 'Password123!' } });
+  assert.equal(provLogin.status, 200);
+  const svcRes = await app.call('POST', '/provider/services', { token: provLogin.data.token, body: {
+    name: `Khám slots ${seq}`, category: 'medical', priceVnd: 150000, unit: 'lượt khám', slotCapacity: 1
+  } });
+  assert.equal(svcRes.status, 201);
+  const cust = await app.registerCustomer();
+  assert.ok(cust.token, 'customer register');
+  return {
+    custLogin: { data: { token: cust.token, user: cust.user } },
+    provLogin,
+    svc: { id: svcRes.data.id, providerId: provLogin.data.user.providerId }
   };
 }
 
 test('booking.html slots reason contract', async (t) => {
   await t.test('(p) & (q) đóng chiều Thứ Bảy + ngày nghỉ + kín chỗ + đã qua giờ', async () => {
-    const app = await startTestApp({ clock: () => new Date('2026-12-12T02:00:00.000Z') }); // Saturday 09:00+07
+    const app = await startTestApp({ now: '2026-12-12T02:00:00.000Z' }); // Thứ Bảy 09:00+07
     try {
-      const cust = app.testHelpers.state.users.find((u) => u.role === 'customer');
-      const custLogin = await app.call('POST', '/auth/login', { body: { identifier: cust.email, password: 'Password123!' } });
-      const prov = app.testHelpers.state.providers[0];
-      const provUser = app.testHelpers.state.users.find((u) => u.role === 'provider' && u.providerId === prov.id);
-      const provLogin = await app.call('POST', '/auth/login', { body: { identifier: provUser.email, password: 'Password123!' } });
-      const svc = app.testHelpers.state.services.find((s) => s.providerId === prov.id);
+      const { custLogin, provLogin, svc } = await setupActors(app);
+      const pet = await app.createPet(custLogin.data.token);
 
       await app.call('PUT', '/provider/schedule', {
         token: provLogin.data.token,
         body: { custom: true, weekly: [{ weekday: 6, slots: ['08:30', '09:30', '10:30'] }] }
       });
-      await app.call('POST', '/provider/days-off', {
-        token: provLogin.data.token,
-        body: { date: '2026-12-13' }
-      });
+      await app.call('POST', '/provider/days-off', { token: provLogin.data.token, body: { date: '2026-12-13' } });
 
-      const page = await openBookingPage(app, { token: custLogin.data.token, user: custLogin.data.user }, {
-        query: `?serviceId=${svc.id}`
-      });
-      page.dateEl().value = '2026-12-12';
-      page.dateEl().fire('change');
-      await new Promise((r) => setTimeout(r, 30));
+      const page = await openBookingPage(app, { token: custLogin.data.token, user: custLogin.data.user }, { query: `?service=${svc.id}` });
+      await reachStep3(page, pet.id, svc.id);
+      await chooseDate(page, '2026-12-12');
 
       const satHtml = page.slotsEl().innerHTML;
-      assert.ok(satHtml.includes('đã qua giờ'));
-      assert.ok(satHtml.includes('cơ sở không nhận lịch'));
+      assert.ok(satHtml.includes('đã qua giờ'), satHtml);
+      assert.ok(satHtml.includes('cơ sở không nhận lịch'), satHtml);
 
-      page.dateEl().value = '2026-12-13';
-      page.dateEl().fire('change');
-      await new Promise((r) => setTimeout(r, 30));
+      await chooseDate(page, '2026-12-13');
       const sunHtml = page.slotsEl().innerHTML;
-      assert.ok(sunHtml.includes('cơ sở nghỉ'));
-      assert.ok(sunHtml.includes('Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.'));
+      assert.ok(sunHtml.includes('cơ sở nghỉ'), sunHtml);
+      assert.ok(sunHtml.includes('Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.'), sunHtml);
     } finally {
       await app.close();
     }
@@ -183,12 +240,13 @@ test('booking.html slots reason contract', async (t) => {
   await t.test('(r) server cũ không có reason -> nhãn "kín"', async () => {
     const app = await startTestApp();
     try {
-      const cust = app.testHelpers.state.users.find((u) => u.role === 'customer');
-      const custLogin = await app.call('POST', '/auth/login', { body: { identifier: cust.email, password: 'Password123!' } });
+      const cust = await app.registerCustomer();
+      const custLogin = { data: { token: cust.token, user: cust.user } };
+      const pet = await app.createPet(cust.token);
       const svc = app.testHelpers.state.services[0];
 
       const page = await openBookingPage(app, { token: custLogin.data.token, user: custLogin.data.user }, {
-        query: `?serviceId=${svc.id}`,
+        query: `?service=${svc.id}`,
         fetchOverride: async ({ path: p }) => {
           if (p.includes('/slots')) {
             return { status: 200, body: { success: true, data: [{ time: '08:30', available: false }] } };
@@ -196,45 +254,42 @@ test('booking.html slots reason contract', async (t) => {
           return null;
         }
       });
-      page.dateEl().value = '2026-12-20';
-      page.dateEl().fire('change');
-      await new Promise((r) => setTimeout(r, 30));
-      assert.ok(page.slotsEl().innerHTML.includes('· kín'));
+      await reachStep3(page, pet.id, svc.id);
+      await chooseDate(page, '2026-12-20');
+      assert.ok(page.slotsEl().innerHTML.includes('· kín'), page.slotsEl().innerHTML);
     } finally {
       await app.close();
     }
   });
 
   await t.test('(s) POST /bookings trả 409 slot_closed -> về bước 3, hiện errors.time và tải lại khung giờ', async () => {
-    const app = await startTestApp({ clock: () => new Date('2026-12-07T02:00:00.000Z') });
+    const app = await startTestApp({ now: '2026-12-07T02:00:00.000Z' });
     try {
-      const cust = app.testHelpers.state.users.find((u) => u.role === 'customer');
-      const custLogin = await app.call('POST', '/auth/login', { body: { identifier: cust.email, password: 'Password123!' } });
-      const svc = app.testHelpers.state.services[0];
-      const provUser = app.testHelpers.state.users.find((u) => u.role === 'provider' && u.providerId === svc.providerId);
-      const provLogin = await app.call('POST', '/auth/login', { body: { identifier: provUser.email, password: 'Password123!' } });
+      const { custLogin, provLogin, svc } = await setupActors(app);
+      const pet = await app.createPet(custLogin.data.token);
 
-      const page = await openBookingPage(app, { token: custLogin.data.token, user: custLogin.data.user }, {
-        query: `?serviceId=${svc.id}`
-      });
-      page.dateEl().value = '2026-12-12';
-      page.dateEl().fire('change');
-      await new Promise((r) => setTimeout(r, 30));
+      const page = await openBookingPage(app, { token: custLogin.data.token, user: custLogin.data.user }, { query: `?service=${svc.id}` });
+      await reachStep3(page, pet.id, svc.id);
+      await chooseDate(page, '2026-12-12');
+      pick(page, 'time', '14:00');
+      page.btnNext().fire('click'); // -> bước 4
 
-      page.slotsEl().fire('change', { target: { name: 'time', value: '14:00' } });
-      page.btnNext().fire('click'); // -> step 4
-      await app.call('PUT', '/provider/schedule', {
+      // Cơ sở đổi lịch sau khi khách đã chọn giờ.
+      const put = await app.call('PUT', '/provider/schedule', {
         token: provLogin.data.token,
         body: { custom: true, weekly: [{ weekday: 6, slots: ['08:30'] }] }
       });
+      assert.equal(put.status, 200);
 
       const slotsCallsBefore = page.apiCalls.filter((c) => c.path.includes('/slots')).length;
-      page.btnNext().fire('click'); // submit -> 409
-      await new Promise((r) => setTimeout(r, 40));
+      page.btnNext().fire('click'); // gửi -> 409
+      await waitFor(() => page.apiCalls.filter((c) => c.path.includes('/slots')).length > slotsCallsBefore);
+      await new Promise((r) => setTimeout(r, 80));
 
-      const slotsCallsAfter = page.apiCalls.filter((c) => c.path.includes('/slots')).length;
-      assert.ok(slotsCallsAfter > slotsCallsBefore);
-      assert.ok(page.slotsEl().innerHTML.includes('cơ sở không nhận lịch'));
+      const post = page.apiCalls.find((c) => c.method === 'POST' && c.path.includes('/bookings'));
+      assert.ok(post, 'đã gọi POST /bookings');
+      assert.ok(page.msgEl().textContent.length > 0, 'hiện thông báo lỗi errors.time');
+      assert.ok(page.slotsEl().innerHTML.includes('cơ sở không nhận lịch'), page.slotsEl().innerHTML);
     } finally {
       await app.close();
     }

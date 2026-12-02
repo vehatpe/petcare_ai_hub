@@ -80,7 +80,7 @@ async function openSchedulePage(app, session, { fetchOverride, confirmResult = t
 
   const apiCalls = [];
   const fetchFn = async (url, init = {}) => {
-    const u = new URL(url);
+    const u = new URL(url, app.baseUrl);
     const method = (init.method || 'GET').toUpperCase();
     const body = init.body ? JSON.parse(init.body) : undefined;
     apiCalls.push({ method, path: u.pathname + u.search, body });
@@ -123,6 +123,12 @@ async function openSchedulePage(app, session, { fetchOverride, confirmResult = t
     },
     location: { protocol: 'http:', hostname: '127.0.0.1', port: new URL(app.baseUrl).port, pathname: '/pages/provider-schedule.html', href: '' },
     fetch: fetchFn,
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-test' },
     AbortController: globalThis.AbortController,
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
@@ -146,10 +152,8 @@ async function openSchedulePage(app, session, { fetchOverride, confirmResult = t
     ctx.Dialog.confirm = async () => { confirmCalls += 1; return confirmResult; };
   }
   if (ctx.Toast) {
-    const origSuccess = ctx.Toast.success?.bind(ctx.Toast);
-    const origError = ctx.Toast.error?.bind(ctx.Toast);
-    ctx.Toast.success = (m) => { lastToast = { type: 'success', message: m }; if (origSuccess) origSuccess(m); };
-    ctx.Toast.error = (m) => { lastToast = { type: 'error', message: m }; if (origError) origError(m); };
+    ctx.Toast.success = (m) => { lastToast = { type: 'success', message: m }; };
+    ctx.Toast.error = (m) => { lastToast = { type: 'error', message: m }; };
   }
 
   for (const fn of docListeners.get('DOMContentLoaded') || []) {
@@ -175,18 +179,28 @@ async function openSchedulePage(app, session, { fetchOverride, confirmResult = t
 }
 
 async function setupProvider(clockFn) {
-  const app = await startTestApp({ clock: clockFn });
-  const provider = app.testHelpers.state.providers[0];
+  const app = await startTestApp(clockFn ? { now: clockFn().toISOString() } : {});
+  const admin = await app.loginStaff('admin');
   const reg = await app.call('POST', '/auth/register', {
-    body: { fullName: 'Chủ Cơ Sở', email: 'prov-sched@test.local', phone: '0901234567', password: 'Password123!' }
+    body: {
+      role: 'provider', fullName: 'Chủ Cơ Sở', email: 'prov-sched@test.local', phone: '0901234567', password: 'Password123!',
+      orgName: 'Cơ sở Lịch Test', orgType: 'clinic', orgArea: 'Quận 1, TP.HCM', licenseNo: 'GP-PG1', taxCode: '0312345670'
+    }
   });
-  const provUser = app.testHelpers.state.users.find((u) => u.id === reg.data.user.id);
-  provUser.role = 'provider';
-  provUser.providerId = provider.id;
+  assert.equal(reg.status, 201);
+  const ap = await app.call('POST', `/admin/users/${reg.data.user.id}/approve`, { token: admin.token });
+  assert.equal(ap.status, 200);
   const login = await app.call('POST', '/auth/login', {
     body: { identifier: 'prov-sched@test.local', password: 'Password123!' }
   });
-  return { app, token: login.data.token, user: login.data.user, providerId: provider.id };
+  assert.equal(login.status, 200);
+  const providerId = login.data.user.providerId;
+  const svcRes = await app.call('POST', '/provider/services', {
+    token: login.data.token,
+    body: { name: 'Khám lịch test', category: 'medical', priceVnd: 150000, unit: 'lượt khám', slotCapacity: 1 }
+  });
+  assert.equal(svcRes.status, 201);
+  return { app, token: login.data.token, user: login.data.user, providerId };
 }
 
 test('provider-schedule.html contract', async (t) => {
@@ -232,7 +246,7 @@ test('provider-schedule.html contract', async (t) => {
     try {
       const page = await openSchedulePage(app, { token, user });
       page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
-      for (const t of ['13:30', '14:00', '15:30', '16:30', '17:30']) {
+      for (const t of ['14:00', '15:30', '16:30', '18:00', '19:30']) {
         page.root().fire('change', { target: { dataset: { action: 'toggle-slot', weekday: '6', time: t }, checked: false } });
       }
       page.clickAction('save-weekly');
@@ -371,8 +385,9 @@ test('provider-schedule.html contract', async (t) => {
     try {
       const targetDate = '2026-12-10';
       const svc = app.testHelpers.state.services.find((s) => s.providerId === providerId);
-      const cust = app.testHelpers.state.users.find((u) => u.role === 'customer');
-      const pet = app.testHelpers.state.pets.find((p) => p.ownerId === cust.id);
+      const custReg = await app.registerCustomer();
+      const cust = custReg.user;
+      const pet = await app.createPet(custReg.token);
       app.testHelpers.state.bookings.push(
         { id: 'b1', code: 'BK-1', providerId, serviceId: svc.id, customerId: cust.id, petId: pet.id, date: targetDate, time: '08:30', status: 'pending' },
         { id: 'b2', code: 'BK-2', providerId, serviceId: svc.id, customerId: cust.id, petId: pet.id, date: targetDate, time: '09:30', status: 'confirmed' },

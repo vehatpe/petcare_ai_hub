@@ -154,7 +154,8 @@ function loadPageIntoVm({ htmlPath, bodyAuth, url, sessionJson, fetchImpl, openI
 
   const ctx = {
     console,
-    setTimeout,
+    // unref: Api.download hẹn revokeObjectURL sau 60s; không để timer đó giữ tiến trình test sống.
+    setTimeout: (fn, ms, ...a) => { const h = setTimeout(fn, ms, ...a); if (h && h.unref) h.unref(); return h; },
     clearTimeout,
     URL,
     URLSearchParams,
