@@ -189,6 +189,86 @@ async function run() {
     assertOk(slotsAfterDel.status === 200, 'GET slots after DELETE day off');
     assertOk(slotsAfterDel.data.find((s) => s.time === '08:30')?.reason !== 'day_off', '08:30 no longer day_off');
 
+    // 4. S37: Date overrides (range 3 days custom ['14:00'], PUT closed, duplicate range 409, DELETE + ProviderDayOffSlots, CK_ProviderDaysOff_Mode, vet too_early)
+    const rangeFrom = addDays(targetDate, 2);
+    const rangeMid = addDays(targetDate, 3);
+    const rangeTo = addDays(targetDate, 4);
+    const rangeRes = await api('POST', '/provider/days-off', {
+      token: pToken,
+      body: { from: rangeFrom, to: rangeTo, mode: 'custom', slots: ['14:00'], reason: 'Ca chiều' }
+    });
+    assertOk(rangeRes.status === 201 && rangeRes.data.created.length === 3, 'POST range 3 days custom -> 201');
+    const [ov1, ov2] = rangeRes.data.created;
+
+    const rSlots = await api('GET', `/services/${serviceId}/slots?date=${rangeFrom}`);
+    assertOk(rSlots.status === 200 && rSlots.data.find((s) => s.time === '14:00')?.available === true, 'rangeFrom 14:00 available');
+    assertOk(rSlots.data.find((s) => s.time === '08:30')?.reason === 'closed', 'rangeFrom 08:30 closed');
+    assertOk(rSlots.data.find((s) => s.time === '14:00')?.note === 'Ca chiều', 'rangeFrom note matches reason');
+
+    const bkCustomOk = await api('POST', '/bookings', {
+      token: cToken,
+      body: { petId, serviceId, date: rangeFrom, time: '14:00' }
+    });
+    assertOk(bkCustomOk.status === 201, 'POST /bookings custom 14:00 -> 201');
+    const bkCustomFail = await api('POST', '/bookings', {
+      token: cToken,
+      body: { petId, serviceId, date: rangeFrom, time: '08:30' }
+    });
+    assertOk(bkCustomFail.status === 409 && bkCustomFail.body.code === 'slot_closed', 'POST /bookings custom 08:30 -> 409');
+
+    const putOv1 = await api('PUT', `/provider/days-off/${ov1.id}`, {
+      token: pToken,
+      body: { mode: 'closed', reason: 'Đóng hẳn' }
+    });
+    assertOk(putOv1.status === 200 && putOv1.data.affectedBookings === 1, 'PUT override to closed -> affectedBookings === 1');
+
+    const dupRange = await api('POST', '/provider/days-off', {
+      token: pToken,
+      body: { from: rangeMid, to: addDays(rangeTo, 1), mode: 'closed' }
+    });
+    assertOk(dupRange.status === 409 && dupRange.body.code === 'day_off_exists', 'overlapping range -> 409 day_off_exists');
+
+    const delOv2 = await api('DELETE', `/provider/days-off/${ov2.id}`, { token: pToken });
+    assertOk(delOv2.status === 200, 'DELETE custom override -> 200');
+    const slotCount = await pool.request().input('did', sql.Int, ov2.id)
+      .query('SELECT COUNT(*) AS Cnt FROM dbo.ProviderDayOffSlots WHERE DayOffId = @did;');
+    assertOk(Number(slotCount.recordset[0].Cnt) === 0, 'ProviderDayOffSlots cleaned on DELETE');
+
+    let ckFailed = false;
+    try {
+      await pool.request()
+        .input('pid', sql.VarChar(50), providerId)
+        .input('d', sql.Date, addDays(rangeTo, 5))
+        .query("INSERT INTO dbo.ProviderDaysOff (ProviderId, OffDate, Mode) VALUES (@pid, @d, 'x');");
+    } catch { ckFailed = true; }
+    assertOk(ckFailed, 'CK_ProviderDaysOff_Mode rejects invalid Mode');
+
+    // Vet too_early check
+    await api('PATCH', `/bookings/${openBookingId}/confirm`, { token: pToken });
+    const vetRes = await api('POST', '/provider/vets', {
+      token: pToken,
+      body: { fullName: 'Smoke Vet Sched', email: `smoke-vet-sched-${Date.now()}@clinic.vn`, phone: `0988${String(Date.now()).slice(-6)}` }
+    });
+    if (vetRes.status === 201 && vetRes.data?.id) {
+      const vetId = vetRes.data.id;
+      await pool.request().input('vid', sql.UniqueIdentifier, vetId)
+        .query('UPDATE dbo.Users SET MustChangePassword = 0 WHERE UserId = @vid;');
+      await api('PATCH', `/bookings/${openBookingId}/vet`, { token: pToken, body: { vetId } });
+      const vetToken = (await api('POST', '/auth/login', {
+        body: { identifier: vetRes.data.email, password: vetRes.data.tempPassword }
+      })).data?.token;
+      if (vetToken) {
+        const mrEarly = await api('POST', `/vet/bookings/${openBookingId}/medical-record`, {
+          token: vetToken,
+          body: { subjective: 'S', objective: 'O', assessment: 'A', plan: 'P' }
+        });
+        assertOk(mrEarly.status === 409 && mrEarly.body.code === 'too_early', 'vet medical-record before appointment -> 409 too_early');
+      }
+      await pool.request().input('vid', sql.UniqueIdentifier, vetId).query('DELETE FROM dbo.Bookings WHERE VetId = @vid;');
+      await pool.request().input('vid', sql.UniqueIdentifier, vetId).query('DELETE FROM dbo.AuditLog WHERE ActorUserId = @vid;');
+      await pool.request().input('vid', sql.UniqueIdentifier, vetId).query('DELETE FROM dbo.Users WHERE UserId = @vid;');
+    }
+
     console.log('smoke-provider-schedule: all assertions passed');
   } finally {
     // Cleanup: Bookings -> AuditLog -> Pets -> Users -> Providers (CASCADE cleans ProviderSchedules & ProviderDaysOff) -> Services

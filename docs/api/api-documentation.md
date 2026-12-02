@@ -265,7 +265,7 @@ Các điểm hợp đồng chưa nói rõ; backend chọn cách hiểu đơn gi�
 - `409 invalid_transition`: chuyển trạng thái không hợp lệ ngoài máy trạng thái 5×5.
 - `409 cancel_window`: Customer hủy lịch `confirmed` sát giờ hơn `BOOKING_CANCEL_WINDOW_HOURS` (mặc định 2h theo `Asia/Ho_Chi_Minh`).
 - `409 slot_passed`: Provider xác nhận lịch khi đã qua giờ hẹn.
-- `409 too_early`: Provider đánh dấu `complete` hoặc `no-show` khi chưa đến giờ hẹn.
+- `409 too_early`: Provider đánh dấu `complete` hoặc `no-show`, hoặc Vet ghi bệnh án (`POST /vet/bookings/:id/medical-record`) / tiêm chủng (`POST /vet/bookings/:id/vaccinations`) khi chưa đến giờ hẹn.
 - `409 already_recorded`: Vet ghi bệnh án lần thứ hai cho cùng một booking.
 - `403 facility_inactive`: Cơ sở không ở trạng thái `active` khi thao tác.
 
@@ -606,8 +606,11 @@ Request body:
 
 - `GET /provider/schedule` *(role: `provider`)*: Trả `{ custom, slotTimes, weekly: [{ weekday: 1..7, label, slots }], daysOff: [{ id, date, reason }], limits: { reasonMax: 200, daysOffMax: 200, horizonDays: 365 } }`. Khi `custom = false`, mọi thứ trả toàn bộ `TIME_SLOTS`. (Giao diện `provider-schedule.html` dùng các endpoint này; `booking.html` đọc `reason` của `slots`.)
 - `PUT /provider/schedule` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ custom: boolean, weekly?: [{ weekday, slots }] }`. Thay thế nguyên tử lịch tuần; cho phép `custom = true` với tất cả `slots` rỗng (đóng cửa hoàn toàn). Đổi lịch tuần không hủy/di chuyển lịch hẹn đã có. Ghi `AuditLog` `schedule_updated`.
-- `POST /provider/days-off` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ date, reason? }`. `date` trong `[hôm nay, hôm nay + 365]` theo `APP_TIMEZONE`; `reason` tối đa 200 ký tự. Trả `{ dayOff: { id, date, reason }, affectedBookings }`. Không tự hủy lịch hẹn hiện có. Trùng ngày trả `409`; vượt giới hạn `200` ngày nghỉ sắp tới trả `409` (`limit_reached`). Ghi `AuditLog` `day_off_added`.
-- `DELETE /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Xóa ngày nghỉ thuộc cơ sở của người gọi (`404` nếu không tồn tại hoặc thuộc cơ sở khác). Ghi `AuditLog` `day_off_removed`.
+- `GET /provider/schedule` *(role: `provider`)*: Trả `{ custom, slotTimes, weekly: [{ weekday, label, slots }], daysOff: [{ id, date, mode, slots, reason }], limits: { reasonMax: 200, daysOffMax: 200, horizonDays: 365, rangeMaxDays: 60 } }`. Ngoại lệ (`daysOff`) luôn ghi đè lịch tuần cho đúng ngày đó (`mode='closed'` đóng cả ngày; `mode='custom'` chỉ mở các khung trong `slots`, bất kể lịch tuần). `reason` là thông tin công khai (khách thấy khi đặt lịch).
+- `POST /provider/days-off` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ date }` hoặc `{ from, to }` (tối đa `rangeMaxDays = 60` ngày/lần), `mode?: 'closed'|'custom'` (mặc định `'closed'`), `slots?` (bắt buộc & ≥ 1 khung thuộc `TIME_SLOTS` khi `custom`), `reason?` (≤ 200 ký tự, công khai). Tất cả-hoặc-không-gì trong một transaction; trùng bất kỳ ngày nào → `409 day_off_exists`; vượt `200` ngày sắp tới → `409 limit_reached`. Trả `201` `{ created, dayOff, affectedBookings, affectedByDate }`. Không tự hủy lịch hẹn hiện có. Ghi 1 dòng `AuditLog` `day_off_added` (Detail không chứa `reason`).
+- `PUT /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ mode, slots?, reason? }` (không đổi ngày). Ngày đã qua → `409 day_off_past`; không thuộc cơ sở → `404`. Trả `{ dayOff, affectedBookings }`. Ghi `AuditLog` `day_off_updated`.
+- `DELETE /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Xóa ngày ngoại lệ thuộc cơ sở của người gọi (`404` nếu không tồn tại hoặc thuộc cơ sở khác). Ghi `AuditLog` `day_off_removed`.
+- `GET /services/:id/slots?date=YYYY-MM-DD`: Mỗi phần tử trả `{ time, available, reason, note }` (`note` = lý do ngoại lệ ngày đó hoặc `null`).
 - `GET /services/:id/slots?date=`: Mỗi phần tử trả `{ time, available, reason }` với `reason` là `null` hoặc `'day_off' | 'closed' | 'past' | 'full'` (ưu tiên `day_off > closed > past > full`).
 - `POST /bookings`: Nếu khung giờ đóng hoặc ngày nghỉ, trả `409` với mã `slot_closed`.
 

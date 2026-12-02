@@ -54,6 +54,9 @@ test('Vet Bookings API: access control, detail audit, medical record & vaccinati
   assert.equal((await call('PATCH', `/bookings/${b1.id}/confirm`, { token: prov.token })).status, 200);
   assert.equal((await call('PATCH', `/bookings/${b1.id}/vet`, { token: prov.token, body: { vetId: vet1.user.id } })).status, 200);
   assert.equal((await call('PATCH', `/bookings/${b3.id}/vet`, { token: prov.token, body: { vetId: vet1.user.id } })).status, 200);
+  // Đưa b1 về quá khứ so với đồng hồ giả để test ghi bệnh án/tiêm chủng không bị chặn too_early
+  const b1Row = state.bookings.find((x) => x.id === b1.id);
+  if (b1Row) b1Row.date = '2026-06-14';
 
   await t.test('access control: customer/provider/admin -> 403; other vet -> 404', async () => {
     for (const tk of [custToken, prov.token, admin.token]) {

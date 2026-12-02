@@ -17,7 +17,13 @@ module.exports = ({ providerScheduleService }) => ({
   addDayOff: wrap(async (req, res) => {
     const data = await providerScheduleService.addDayOff(req.user, req.body);
     res.setHeader('Cache-Control', 'no-store');
-    ok(res, data, 'Đã thêm ngày nghỉ.', 201);
+    ok(res, data, 'Đã thêm ngày ngoại lệ.', 201);
+  }),
+
+  updateDayOff: wrap(async (req, res) => {
+    const data = await providerScheduleService.updateDayOff(req.user, req.params.id, req.body);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Đã cập nhật ngày ngoại lệ.');
   }),
 
   removeDayOff: wrap(async (req, res) => {

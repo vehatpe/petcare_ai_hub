@@ -5,7 +5,7 @@ const { validateWeight, validateVaccination, validateMedicalRecord, isUuid } = r
 const { todayInTz, isValidYmd } = require('../utils/time');
 const { evaluateVaccinations } = require('../utils/health');
 const { parsePagination, buildMeta } = require('../utils/pagination');
-const { VALID_BOOKING_STATUSES } = require('../utils/booking-state');
+const { VALID_BOOKING_STATUSES, minutesUntil } = require('../utils/booking-state');
 
 function createHealthService({ models, config, clock = () => new Date() }) {
   const today = () => todayInTz(clock(), config.timezone);
@@ -187,6 +187,9 @@ function createHealthService({ models, config, clock = () => new Date() }) {
         if (b.status !== 'confirmed' && b.status !== 'completed') {
           throw conflict('Chỉ ghi bệnh án khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
         }
+        if (minutesUntil(b.date, b.time, clock, config.timezone) > 0) {
+          throw conflict('Chưa đến giờ hẹn, chưa thể ghi bệnh án.', {}, 'too_early');
+        }
         const pet = b.petId ? await models.pets.getById(b.petId) : null;
         if (!pet) {
           throw conflict('Hồ sơ thú cưng đã bị xóa, không thể ghi bệnh án.', {}, 'pet_deleted');
@@ -225,6 +228,9 @@ function createHealthService({ models, config, clock = () => new Date() }) {
       if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
       if (b.status !== 'confirmed' && b.status !== 'completed') {
         throw conflict('Chỉ ghi tiêm chủng khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
+      }
+      if (minutesUntil(b.date, b.time, clock, config.timezone) > 0) {
+        throw conflict('Chưa đến giờ hẹn, chưa thể ghi tiêm chủng.', {}, 'too_early');
       }
       const pet = b.petId ? await models.pets.getById(b.petId) : null;
       if (!pet) {

@@ -3,12 +3,13 @@
 const { AppError, notFound, validation, conflict } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/validators');
 const { todayInTz, isValidYmd, addDays } = require('../utils/time');
-const { WEEKDAY_LABELS } = require('../utils/schedule');
+const { WEEKDAY_LABELS, isSlotOpen } = require('../utils/schedule');
 
 const LIMITS = {
   reasonMax: 200,
   daysOffMax: 200,
-  horizonDays: 365
+  horizonDays: 365,
+  rangeMaxDays: 60
 };
 
 const VALID_SLOTS = new Set(TIME_SLOTS);
@@ -124,18 +125,45 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
     return getSchedule(actor);
   }
 
-  async function addDayOff(actor, body) {
-    await assertFacilityActive(actor.providerId);
-    const today = todayInTz(clock(), config.timezone);
-    const maxDate = addDays(today, LIMITS.horizonDays);
+  function parsePositiveId(idParam) {
+    const raw = String(idParam || '');
+    if (!/^\d+$/.test(raw)) return null;
+    const id = Number(raw);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
+  function validateOverridePayload(body, { requireMode = false } = {}) {
     const errors = {};
-    const date = typeof body?.date === 'string' ? body.date.trim() : '';
-    if (!isValidYmd(date)) {
-      errors.date = 'Ngày nghỉ phải có định dạng YYYY-MM-DD hợp lệ.';
-    } else if (date < today) {
-      errors.date = 'Không thể thêm ngày nghỉ trong quá khứ.';
-    } else if (date > maxDate) {
-      errors.date = `Chỉ có thể thiết lập ngày nghỉ trong vòng ${LIMITS.horizonDays} ngày tới.`;
+    let mode = 'closed';
+    if (body?.mode === undefined || body?.mode === null) {
+      if (requireMode) errors.mode = 'Chế độ ngoại lệ là bắt buộc (closed hoặc custom).';
+    } else if (body.mode !== 'closed' && body.mode !== 'custom') {
+      errors.mode = 'Chế độ ngoại lệ chỉ chấp nhận closed hoặc custom.';
+    } else {
+      mode = body.mode;
+    }
+
+    let slots = [];
+    if (mode === 'custom') {
+      if (!Array.isArray(body?.slots) || body.slots.length === 0) {
+        errors.slots = 'Phải chọn ít nhất một khung giờ khi dùng chế độ custom.';
+      } else {
+        const seen = new Set();
+        for (const s of body.slots) {
+          if (typeof s !== 'string' || !VALID_SLOTS.has(s)) {
+            errors.slots = 'Khung giờ không hợp lệ.';
+            break;
+          }
+          if (seen.has(s)) {
+            errors.slots = 'Khung giờ bị trùng lặp.';
+            break;
+          }
+          seen.add(s);
+        }
+        if (!errors.slots) {
+          slots = TIME_SLOTS.filter((t) => seen.has(t));
+        }
+      }
     }
 
     let reason = null;
@@ -152,43 +180,171 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
       }
     }
 
+    return { errors, mode, slots, reason };
+  }
+
+  function countAffected(bookingTimes, createdRows) {
+    const overridesMap = new Map();
+    for (const r of createdRows) {
+      overridesMap.set(r.date, {
+        mode: r.mode,
+        slots: new Set(r.mode === 'custom' ? r.slots : [])
+      });
+    }
+    const scheduleCheck = { custom: false, weeklyMap: new Map(), overridesMap };
+    const byDate = new Map();
+    let total = 0;
+    for (const b of bookingTimes) {
+      if (!isSlotOpen(scheduleCheck, b.date, b.time)) {
+        total += 1;
+        byDate.set(b.date, (byDate.get(b.date) || 0) + 1);
+      }
+    }
+    const affectedByDate = createdRows
+      .filter((r) => byDate.has(r.date))
+      .map((r) => ({ date: r.date, count: byDate.get(r.date) }));
+    return { affectedBookings: total, affectedByDate };
+  }
+
+  async function addDayOff(actor, body) {
+    await assertFacilityActive(actor.providerId);
+    const today = todayInTz(clock(), config.timezone);
+    const maxDate = addDays(today, LIMITS.horizonDays);
+    const { errors, mode, slots, reason } = validateOverridePayload(body, { requireMode: false });
+
+    const hasDate = body?.date !== undefined && body?.date !== null;
+    const hasFrom = body?.from !== undefined && body?.from !== null;
+    const hasTo = body?.to !== undefined && body?.to !== null;
+    const hasRange = hasFrom || hasTo;
+
+    let from = '';
+    let to = '';
+    const dates = [];
+
+    if ((hasDate && hasRange) || (!hasDate && !hasRange)) {
+      errors.date = 'Phải cung cấp đúng một trong hai dạng: date hoặc from/to.';
+    } else if (hasDate) {
+      const date = typeof body.date === 'string' ? body.date.trim() : '';
+      if (!isValidYmd(date)) {
+        errors.date = 'Ngày ngoại lệ phải có định dạng YYYY-MM-DD hợp lệ.';
+      } else if (date < today) {
+        errors.date = 'Không thể thêm ngày ngoại lệ trong quá khứ.';
+      } else if (date > maxDate) {
+        errors.date = `Chỉ có thể thiết lập ngày ngoại lệ trong vòng ${LIMITS.horizonDays} ngày tới.`;
+      } else {
+        from = date;
+        to = date;
+        dates.push(date);
+      }
+    } else {
+      from = typeof body.from === 'string' ? body.from.trim() : '';
+      to = typeof body.to === 'string' ? body.to.trim() : '';
+      if (!isValidYmd(from) || !isValidYmd(to)) {
+        errors.date = 'Ngày bắt đầu và kết thúc phải có định dạng YYYY-MM-DD hợp lệ.';
+      } else if (from > to) {
+        errors.date = 'Ngày bắt đầu không được lớn hơn ngày kết thúc.';
+      } else if (from < today) {
+        errors.date = 'Không thể thêm ngày ngoại lệ trong quá khứ.';
+      } else if (to > maxDate) {
+        errors.date = `Chỉ có thể thiết lập ngày ngoại lệ trong vòng ${LIMITS.horizonDays} ngày tới.`;
+      } else {
+        let cur = from;
+        while (cur <= to) {
+          dates.push(cur);
+          if (dates.length > LIMITS.rangeMaxDays) {
+            errors.date = `Khoảng ngày tối đa ${LIMITS.rangeMaxDays} ngày mỗi lần thêm.`;
+            break;
+          }
+          cur = addDays(cur, 1);
+        }
+      }
+    }
+
     if (Object.keys(errors).length) {
-      throw validation('Dữ liệu ngày nghỉ chưa hợp lệ.', errors);
+      throw validation('Dữ liệu ngày ngoại lệ chưa hợp lệ.', errors);
     }
 
     const upcomingCount = await models.schedule.countUpcomingDaysOff(actor.providerId, today);
-    if (upcomingCount >= LIMITS.daysOffMax) {
+    if (upcomingCount + dates.length > LIMITS.daysOffMax) {
       throw conflict(
-        `Đã đạt giới hạn tối đa ${LIMITS.daysOffMax} ngày nghỉ sắp tới.`,
-        { date: 'Đã đạt giới hạn ngày nghỉ.' },
+        `Đã đạt giới hạn tối đa ${LIMITS.daysOffMax} ngày ngoại lệ sắp tới.`,
+        { date: 'Đã đạt giới hạn ngày ngoại lệ.' },
         'limit_reached'
       );
     }
 
-    const dayOff = await models.transaction(async (tx) => {
-      const created = await models.schedule.addDayOff(actor.providerId, { date, reason }, tx);
+    const rowsToInsert = dates.map((d) => ({ date: d, mode, slots, reason }));
+    const created = await models.transaction(async (tx) => {
+      const existing = await models.schedule.listDaysOff(actor.providerId, from, tx);
+      const existingSet = new Set(existing.filter((e) => e.date <= to).map((e) => e.date));
+      const dupDates = dates.filter((d) => existingSet.has(d));
+      if (dupDates.length) {
+        throw conflict(
+          'Một hoặc nhiều ngày trong khoảng đã có ngoại lệ.',
+          { date: dupDates },
+          'day_off_exists'
+        );
+      }
+      const inserted = await models.schedule.addDaysOff(actor.providerId, rowsToInsert, tx);
       await models.audit.log({
         actorUserId: actor.id,
         action: 'day_off_added',
         targetType: 'ProviderDayOff',
-        targetId: String(created.id),
-        detail: JSON.stringify({ date })
+        targetId: String(inserted[0].id),
+        detail: JSON.stringify({ from, to, mode, days: inserted.length })
       }, tx);
-      return created;
+      return inserted;
     });
 
-    const affectedBookings = await models.schedule.countActiveBookingsOn(actor.providerId, date);
+    const bookingTimes = await models.schedule.listActiveBookingTimes(actor.providerId, from, to);
+    const { affectedBookings, affectedByDate } = countAffected(bookingTimes, created);
+    return { created, dayOff: created[0], affectedBookings, affectedByDate };
+  }
+
+  async function updateDayOff(actor, idParam, body) {
+    await assertFacilityActive(actor.providerId);
+    const dayOffId = parsePositiveId(idParam);
+    if (!dayOffId) {
+      throw notFound('Không tìm thấy ngày ngoại lệ.');
+    }
+    const { errors, mode, slots, reason } = validateOverridePayload(body, { requireMode: true });
+    if (Object.keys(errors).length) {
+      throw validation('Dữ liệu ngày ngoại lệ chưa hợp lệ.', errors);
+    }
+
+    const today = todayInTz(clock(), config.timezone);
+    const dayOff = await models.transaction(async (tx) => {
+      const existing = await models.schedule.getDayOffById(actor.providerId, dayOffId, tx);
+      if (!existing) {
+        throw notFound('Không tìm thấy ngày ngoại lệ.');
+      }
+      if (existing.date < today) {
+        throw conflict(
+          'Không thể sửa ngày ngoại lệ đã qua.',
+          { date: 'Ngày ngoại lệ đã qua.' },
+          'day_off_past'
+        );
+      }
+      const updated = await models.schedule.updateDayOff(actor.providerId, dayOffId, { mode, slots, reason }, tx);
+      await models.audit.log({
+        actorUserId: actor.id,
+        action: 'day_off_updated',
+        targetType: 'ProviderDayOff',
+        targetId: String(dayOffId),
+        detail: JSON.stringify({ date: updated.date, mode: updated.mode })
+      }, tx);
+      return updated;
+    });
+
+    const bookingTimes = await models.schedule.listActiveBookingTimes(actor.providerId, dayOff.date, dayOff.date);
+    const { affectedBookings } = countAffected(bookingTimes, [dayOff]);
     return { dayOff, affectedBookings };
   }
 
   async function removeDayOff(actor, idParam) {
     await assertFacilityActive(actor.providerId);
-    const raw = String(idParam || '');
-    if (!/^\d+$/.test(raw)) {
-      throw notFound('Không tìm thấy ngày nghỉ.');
-    }
-    const dayOffId = Number(raw);
-    if (!Number.isSafeInteger(dayOffId) || dayOffId <= 0) {
+    const dayOffId = parsePositiveId(idParam);
+    if (!dayOffId) {
       throw notFound('Không tìm thấy ngày nghỉ.');
     }
 
@@ -209,7 +365,7 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
     return { id: dayOffId };
   }
 
-  return { getSchedule, updateSchedule, addDayOff, removeDayOff };
+  return { getSchedule, updateSchedule, addDayOff, updateDayOff, removeDayOff };
 }
 
 module.exports = { createProviderScheduleService, LIMITS };

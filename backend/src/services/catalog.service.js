@@ -41,6 +41,7 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
       ]);
       const sched = toScheduleCheck(rawSchedule);
       const isDayOff = sched.daysOffSet.has(date);
+      const note = sched.overridesMap.get(date)?.reason ?? null;
       return TIME_SLOTS.map((time) => {
         const isPast = date === now.date && time <= now.time;
         const isFull = (counts[time] || 0) >= s.slotCapacity;
@@ -50,7 +51,7 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
         else if (!open) reason = 'closed';
         else if (isPast) reason = 'past';
         else if (isFull) reason = 'full';
-        return { time, available: reason === null, reason };
+        return { time, available: reason === null, reason, note };
       });
     }
   };

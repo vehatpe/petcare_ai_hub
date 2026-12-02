@@ -130,6 +130,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/provider/schedule', provider, c.providerSchedule.getSchedule);
   r.put('/provider/schedule', provider, c.providerSchedule.updateSchedule);
   r.post('/provider/days-off', provider, c.providerSchedule.addDayOff);
+  r.put('/provider/days-off/:id', provider, c.providerSchedule.updateDayOff);
   r.delete('/provider/days-off/:id', provider, c.providerSchedule.removeDayOff);
 
   r.get('/provider/services', provider, c.provider.listServices);
