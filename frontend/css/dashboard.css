@@ -1081,6 +1081,7 @@
 .eyebrow { display: block; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
 .text-muted { color: var(--text-muted); }
 
+.panel { background: var(--color-surface-white); border: var(--border-hairline); border-radius: var(--radius-card); margin-bottom: 20px; }
 .panel-header { padding: 14px 18px; border-bottom: var(--border-hairline); display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .panel-header h2 { font-size: 1.125rem; margin: 0; }
 .panel-body { padding: 18px; }
