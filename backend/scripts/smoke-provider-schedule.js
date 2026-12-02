@@ -84,8 +84,8 @@ async function run() {
     await pool.request()
       .input('sid', sql.VarChar(50), serviceId)
       .input('pid', sql.VarChar(50), providerId)
-      .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Name, Category, Price, DurationMinutes, SlotCapacity, IsActive)
-              VALUES (@sid, @pid, N'Khám tổng quát', 'medical', 100000, 30, 1, 1);`);
+      .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
+              VALUES (@sid, @pid, 'medical', N'Khám & điều trị', N'Khám tổng quát', 100000, N'lần', 1, 1);`);
 
     await pool.request()
       .input('uid', sql.UniqueIdentifier, custUserId)
@@ -98,8 +98,8 @@ async function run() {
     await pool.request()
       .input('petId', sql.UniqueIdentifier, petId)
       .input('ownerId', sql.UniqueIdentifier, custUserId)
-      .query(`INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Breed, AgeMonths, WeightKg, Gender)
-              VALUES (@petId, @ownerId, N'Milo', 'dog', N'Poodle', 12, 4.500, 'male');`);
+      .query(`INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Breed, Sex, BirthDate)
+              VALUES (@petId, @ownerId, N'Milo', 'dog', N'Poodle', 'male', '2024-01-15');`);
 
     const pLogin = await api('POST', '/auth/login', { body: { identifier: `smk-ps-p-${tag}@test.local`, password: 'SmokePass123!' } });
     assertOk(pLogin.status === 200, 'provider login');

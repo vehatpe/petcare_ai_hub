@@ -27,7 +27,7 @@ function createRouter({ services, mw, config, models }) {
     auth: mk('auth', services), catalog: mk('catalog', services), pet: mk('pet', services),
     health: mk('health', services), booking: mk('booking', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
     admin: mk('admin', services), provider: mk('provider', services),
-    providerSchedule: require('../controllers/provider-schedule.controller')(services.providerScheduleService),
+    providerSchedule: mk('provider-schedule', services),
     knowledgeReview: mk('knowledge-review', services)
   };
   const { authenticate, requireRole } = mw;

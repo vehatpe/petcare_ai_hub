@@ -1,7 +1,7 @@
 'use strict';
 
-const { T } = require('./db');
-const { AppError } = require('../utils/errors');
+const { T, isUniqueViolation } = require('./db');
+const { conflict } = require('../utils/errors');
 
 function mapDayOff(row) {
   return {
@@ -11,110 +11,116 @@ function mapDayOff(row) {
   };
 }
 
-module.exports = (db) => ({
-  async getForProvider(providerId, fromYmd = null) {
-    const prov = await db.queryOne(
-      'SELECT ScheduleCustom FROM dbo.Providers WHERE ProviderId = @providerId;',
-      [['providerId', T.vstr(50), providerId]]
-    );
-    const custom = Boolean(prov && prov.ScheduleCustom);
-    const weeklyRows = custom
-      ? await db.queryAll(
-          'SELECT Weekday, SlotTime FROM dbo.ProviderSchedules WHERE ProviderId = @providerId ORDER BY Weekday, SlotTime;',
-          [['providerId', T.vstr(50), providerId]]
-        )
-      : [];
-    const daysOff = fromYmd
-      ? await this.listDaysOff(providerId, fromYmd)
-      : (await db.queryAll(
-          `SELECT DayOffId, CONVERT(VARCHAR(10), OffDate, 23) AS OffDate, Reason
-           FROM dbo.ProviderDaysOff WHERE ProviderId = @providerId ORDER BY OffDate ASC;`,
-          [['providerId', T.vstr(50), providerId]]
-        )).map(mapDayOff);
-    return { custom, weeklyRows, daysOff };
-  },
+const DAYS_OFF_SELECT = `SELECT DayOffId, CONVERT(VARCHAR(10), OffDate, 23) AS OffDate, Reason
+  FROM dbo.ProviderDaysOff`;
 
-  async replaceWeekly(providerId, { custom, weekly }, tx = db) {
-    await tx.exec(
-      'UPDATE dbo.Providers SET ScheduleCustom = @custom WHERE ProviderId = @providerId;',
-      [['custom', T.bit, custom ? 1 : 0], ['providerId', T.vstr(50), providerId]]
-    );
-    await tx.exec(
-      'DELETE FROM dbo.ProviderSchedules WHERE ProviderId = @providerId;',
-      [['providerId', T.vstr(50), providerId]]
-    );
-    if (!custom || !Array.isArray(weekly)) return;
-    for (const day of weekly) {
-      for (const slot of day.slots) {
-        await tx.exec(
-          `INSERT INTO dbo.ProviderSchedules (ProviderId, Weekday, SlotTime)
-           VALUES (@providerId, @weekday, @slotTime);`,
-          [
-            ['providerId', T.vstr(50), providerId],
-            ['weekday', T.tinyint, day.weekday],
-            ['slotTime', T.vstr(5), slot]
-          ]
-        );
-      }
-    }
-  },
-
-  async listDaysOff(providerId, fromYmd) {
-    const rows = await db.queryAll(
-      `SELECT DayOffId, CONVERT(VARCHAR(10), OffDate, 23) AS OffDate, Reason
-       FROM dbo.ProviderDaysOff
-       WHERE ProviderId = @providerId AND OffDate >= @fromYmd
+module.exports = (db) => {
+  async function listDaysOff(providerId, fromYmd) {
+    const rows = await db.query(
+      `${DAYS_OFF_SELECT}
+       WHERE ProviderId = @providerId AND OffDate >= CAST(@fromYmd AS DATE)
        ORDER BY OffDate ASC;`,
-      [['providerId', T.vstr(50), providerId], ['fromYmd', T.ymd, fromYmd]]
+      { providerId: [T.vstr(50), providerId], fromYmd: [T.ymd, fromYmd] }
     );
     return rows.map(mapDayOff);
-  },
-
-  async addDayOff(providerId, { date, reason }, tx = db) {
-    try {
-      const row = await tx.queryOne(
-        `INSERT INTO dbo.ProviderDaysOff (ProviderId, OffDate, Reason)
-         OUTPUT INSERTED.DayOffId, CONVERT(VARCHAR(10), INSERTED.OffDate, 23) AS OffDate, INSERTED.Reason
-         VALUES (@providerId, @offDate, @reason);`,
-        [
-          ['providerId', T.vstr(50), providerId],
-          ['offDate', T.ymd, date],
-          ['reason', T.str(200), reason || null]
-        ]
-      );
-      return mapDayOff(row);
-    } catch (err) {
-      const code = err && (err.number || err.code);
-      if (code === 2627 || code === 2601) {
-        throw AppError.conflict('Ngày nghỉ này đã được thiết lập.', { date: 'Ngày nghỉ này đã tồn tại.' }, 'day_off_exists');
-      }
-      throw err;
-    }
-  },
-
-  async removeDayOff(providerId, dayOffId, tx = db) {
-    const r = await tx.exec(
-      'DELETE FROM dbo.ProviderDaysOff WHERE DayOffId = @dayOffId AND ProviderId = @providerId;',
-      [['dayOffId', T.int, dayOffId], ['providerId', T.vstr(50), providerId]]
-    );
-    return (r.rowsAffected?.[0] || 0) > 0;
-  },
-
-  async countActiveBookingsOn(providerId, date) {
-    const row = await db.queryOne(
-      `SELECT COUNT(*) AS Total FROM dbo.Bookings
-       WHERE ProviderId = @providerId AND BookingDate = @date AND Status IN ('pending', 'confirmed');`,
-      [['providerId', T.vstr(50), providerId], ['date', T.ymd, date]]
-    );
-    return Number(row?.Total || 0);
-  },
-
-  async countUpcomingDaysOff(providerId, fromYmd) {
-    const row = await db.queryOne(
-      `SELECT COUNT(*) AS Total FROM dbo.ProviderDaysOff
-       WHERE ProviderId = @providerId AND OffDate >= @fromYmd;`,
-      [['providerId', T.vstr(50), providerId], ['fromYmd', T.ymd, fromYmd]]
-    );
-    return Number(row?.Total || 0);
   }
-});
+
+  async function getForProvider(providerId, fromYmd = null) {
+    const provRows = await db.query(
+      'SELECT ScheduleCustom FROM dbo.Providers WHERE ProviderId = @providerId;',
+      { providerId: [T.vstr(50), providerId] }
+    );
+    const custom = Boolean(provRows[0] && provRows[0].ScheduleCustom);
+    const weeklyRows = custom
+      ? await db.query(
+        'SELECT Weekday, SlotTime FROM dbo.ProviderSchedules WHERE ProviderId = @providerId ORDER BY Weekday, SlotTime;',
+        { providerId: [T.vstr(50), providerId] }
+      )
+      : [];
+    const daysOff = fromYmd
+      ? await listDaysOff(providerId, fromYmd)
+      : (await db.query(
+        `${DAYS_OFF_SELECT} WHERE ProviderId = @providerId ORDER BY OffDate ASC;`,
+        { providerId: [T.vstr(50), providerId] }
+      )).map(mapDayOff);
+    return { custom, weeklyRows, daysOff };
+  }
+
+  return {
+    getForProvider,
+    listDaysOff,
+
+    async replaceWeekly(providerId, { custom, weekly }, tx = db) {
+      await tx.exec(
+        'UPDATE dbo.Providers SET ScheduleCustom = @custom WHERE ProviderId = @providerId;',
+        { custom: [T.bool, custom ? 1 : 0], providerId: [T.vstr(50), providerId] }
+      );
+      await tx.exec(
+        'DELETE FROM dbo.ProviderSchedules WHERE ProviderId = @providerId;',
+        { providerId: [T.vstr(50), providerId] }
+      );
+      if (!custom || !Array.isArray(weekly)) return;
+      for (const day of weekly) {
+        for (const slot of day.slots) {
+          await tx.exec(
+            `INSERT INTO dbo.ProviderSchedules (ProviderId, Weekday, SlotTime)
+             VALUES (@providerId, @weekday, @slotTime);`,
+            {
+              providerId: [T.vstr(50), providerId],
+              weekday: [T.int, day.weekday],
+              slotTime: [T.vstr(5), slot]
+            }
+          );
+        }
+      }
+    },
+
+    async addDayOff(providerId, { date, reason }, tx = db) {
+      try {
+        const rows = await tx.query(
+          `INSERT INTO dbo.ProviderDaysOff (ProviderId, OffDate, Reason)
+           OUTPUT INSERTED.DayOffId, CONVERT(VARCHAR(10), INSERTED.OffDate, 23) AS OffDate, INSERTED.Reason
+           VALUES (@providerId, CAST(@offDate AS DATE), @reason);`,
+          {
+            providerId: [T.vstr(50), providerId],
+            offDate: [T.ymd, date],
+            reason: [T.str(200), reason || null]
+          }
+        );
+        return mapDayOff(rows[0]);
+      } catch (err) {
+        if (isUniqueViolation(err)) {
+          throw conflict('Ngày nghỉ này đã được thiết lập.', { date: 'Ngày nghỉ này đã tồn tại.' }, 'day_off_exists');
+        }
+        throw err;
+      }
+    },
+
+    async removeDayOff(providerId, dayOffId, tx = db) {
+      const r = await tx.exec(
+        'DELETE FROM dbo.ProviderDaysOff WHERE DayOffId = @dayOffId AND ProviderId = @providerId;',
+        { dayOffId: [T.int, dayOffId], providerId: [T.vstr(50), providerId] }
+      );
+      return (r.rowsAffected && r.rowsAffected[0] || 0) > 0;
+    },
+
+    async countActiveBookingsOn(providerId, date) {
+      const rows = await db.query(
+        `SELECT COUNT(*) AS Total FROM dbo.Bookings
+         WHERE ProviderId = @providerId AND BookingDate = CAST(@date AS DATE)
+           AND Status IN ('pending', 'confirmed');`,
+        { providerId: [T.vstr(50), providerId], date: [T.ymd, date] }
+      );
+      return Number(rows[0] && rows[0].Total || 0);
+    },
+
+    async countUpcomingDaysOff(providerId, fromYmd) {
+      const rows = await db.query(
+        `SELECT COUNT(*) AS Total FROM dbo.ProviderDaysOff
+         WHERE ProviderId = @providerId AND OffDate >= CAST(@fromYmd AS DATE);`,
+        { providerId: [T.vstr(50), providerId], fromYmd: [T.ymd, fromYmd] }
+      );
+      return Number(rows[0] && rows[0].Total || 0);
+    }
+  };
+};

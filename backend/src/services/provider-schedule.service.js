@@ -1,6 +1,6 @@
 'use strict';
 
-const { AppError, notFound, validation, forbidden } = require('../utils/errors');
+const { AppError, notFound, validation, conflict } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/validators');
 const { todayInTz, isValidYmd, addDays } = require('../utils/time');
 const { WEEKDAY_LABELS } = require('../utils/schedule');
@@ -81,10 +81,10 @@ function validateScheduleInput(body) {
 
 function createProviderScheduleService({ models, config, clock = () => new Date() }) {
   async function assertFacilityActive(providerId) {
-    const provider = await models.providerMember.getProviderById(providerId);
+    const provider = await models.providerMember.getProviderProfile(providerId);
     if (!provider) throw notFound('Không tìm thấy cơ sở đối tác.');
     if (!provider.isActive) {
-      throw forbidden('Cơ sở đối tác đã bị khóa hoặc ngừng hoạt động.', 'facility_inactive');
+      throw new AppError(403, 'facility_inactive', 'Cơ sở đối tác đã bị khóa hoặc ngừng hoạt động.');
     }
   }
 
@@ -158,7 +158,7 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
 
     const upcomingCount = await models.schedule.countUpcomingDaysOff(actor.providerId, today);
     if (upcomingCount >= LIMITS.daysOffMax) {
-      throw AppError.conflict(
+      throw conflict(
         `Đã đạt giới hạn tối đa ${LIMITS.daysOffMax} ngày nghỉ sắp tới.`,
         { date: 'Đã đạt giới hạn ngày nghỉ.' },
         'limit_reached'
