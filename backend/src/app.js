@@ -16,6 +16,7 @@ const { createAiRagService } = require('./services/ai-rag.service');
 const { createChatService } = require('./services/chat.service');
 const { createAdminService } = require('./services/admin.service');
 const { createProviderService } = require('./services/provider.service');
+const { createProviderScheduleService } = require('./services/provider-schedule.service');
 const { createStorageService } = require('./services/storage.service');
 const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
 
@@ -61,6 +62,7 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
     aiRagService,
     adminService: createAdminService(deps),
     providerService: createProviderService(deps),
+    providerScheduleService: createProviderScheduleService(deps),
     storageService: resolvedStorage,
     knowledgeReviewService: createKnowledgeReviewService({ ...deps, aiRagService })
   };

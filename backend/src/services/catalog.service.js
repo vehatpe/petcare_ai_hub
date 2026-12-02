@@ -1,8 +1,8 @@
 'use strict';
 const { notFound, validation } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/validators');
-const { isValidYmd } = require('../utils/time');
-const { nowInTz } = require('../utils/time');
+const { isValidYmd, nowInTz } = require('../utils/time');
+const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 
 const CATEGORIES = ['medical', 'grooming', 'hotel', 'emergency'];
 
@@ -35,11 +35,23 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
       const now = nowInTz(clock(), config.timezone);
       if (!isValidYmd(date)) throw validation('Vui lòng chọn ngày hợp lệ (YYYY-MM-DD).', { date: 'Ngày chưa hợp lệ.' });
       if (date < now.date) throw validation('Không thể xem khung giờ của ngày đã qua.', { date: 'Ngày đã qua.' });
-      const counts = await models.bookings.countBySlot(s.id, date);
-      return TIME_SLOTS.map((time) => ({
-        time,
-        available: (counts[time] || 0) < s.slotCapacity && !(date === now.date && time <= now.time)
-      }));
+      const [counts, rawSchedule] = await Promise.all([
+        models.bookings.countBySlot(s.id, date),
+        models.schedule.getForProvider(s.providerId, date)
+      ]);
+      const sched = toScheduleCheck(rawSchedule);
+      const isDayOff = sched.daysOffSet.has(date);
+      return TIME_SLOTS.map((time) => {
+        const isPast = date === now.date && time <= now.time;
+        const isFull = (counts[time] || 0) >= s.slotCapacity;
+        const open = isSlotOpen(sched, date, time);
+        let reason = null;
+        if (isDayOff) reason = 'day_off';
+        else if (!open) reason = 'closed';
+        else if (isPast) reason = 'past';
+        else if (isFull) reason = 'full';
+        return { time, available: reason === null, reason };
+      });
     }
   };
 }

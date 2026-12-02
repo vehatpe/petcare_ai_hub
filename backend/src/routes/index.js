@@ -27,6 +27,7 @@ function createRouter({ services, mw, config, models }) {
     auth: mk('auth', services), catalog: mk('catalog', services), pet: mk('pet', services),
     health: mk('health', services), booking: mk('booking', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
     admin: mk('admin', services), provider: mk('provider', services),
+    providerSchedule: require('../controllers/provider-schedule.controller')(services.providerScheduleService),
     knowledgeReview: mk('knowledge-review', services)
   };
   const { authenticate, requireRole } = mw;
@@ -122,6 +123,11 @@ function createRouter({ services, mw, config, models }) {
   r.put('/provider/profile/license-document', provider, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy phép' }), c.provider.setLicenseDocument);
   r.delete('/provider/profile/license-document', provider, c.provider.clearLicenseDocument);
   r.get('/provider/profile/license-document', provider, c.provider.getLicenseDocument);
+
+  r.get('/provider/schedule', provider, c.providerSchedule.getSchedule);
+  r.put('/provider/schedule', provider, c.providerSchedule.updateSchedule);
+  r.post('/provider/days-off', provider, c.providerSchedule.addDayOff);
+  r.delete('/provider/days-off/:id', provider, c.providerSchedule.removeDayOff);
 
   r.get('/provider/services', provider, c.provider.listServices);
   r.post('/provider/services', provider, c.provider.createService);

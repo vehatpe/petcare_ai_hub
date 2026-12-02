@@ -5,14 +5,15 @@
  * without SQL Server. It mimics the DB rules the services rely on: unique email/phone,
  * pet limit, per-owner scoping, cascade on pet delete, booking capacity + pet-clash check.
  */
-const { DuplicateError, LimitError } = require('../../src/utils/errors');
+const { AppError, DuplicateError, LimitError } = require('../../src/utils/errors');
 const { buildMeta } = require('../../src/utils/pagination');
 
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
+  const s = { users: [], providers: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
   let seq = 0;
+  let nextDayOffId = 1;
   let profileWrites = 0;
   const tick = () => new Date(Date.UTC(2026, 0, 1, 0, 0, ++seq)).toISOString();
 
@@ -1032,6 +1033,59 @@ function createFakeModels() {
           },
           upcoming: upcomingRows
         };
+      }
+    },
+    schedule: {
+      async getForProvider(providerId, fromYmd = null) {
+        const prov = s.providers.find((p) => p.id === providerId);
+        const custom = Boolean(prov && prov.scheduleCustom);
+        const weeklyRows = custom
+          ? s.providerSchedules
+              .filter((r) => r.providerId === providerId)
+              .sort((a, b) => a.weekday - b.weekday || a.slotTime.localeCompare(b.slotTime))
+              .map((r) => ({ Weekday: r.weekday, SlotTime: r.slotTime }))
+          : [];
+        const daysOff = await this.listDaysOff(providerId, fromYmd);
+        return { custom, weeklyRows, daysOff };
+      },
+      async replaceWeekly(providerId, { custom, weekly }) {
+        const prov = s.providers.find((p) => p.id === providerId);
+        if (prov) prov.scheduleCustom = Boolean(custom);
+        s.providerSchedules = s.providerSchedules.filter((r) => r.providerId !== providerId);
+        if (!custom || !Array.isArray(weekly)) return;
+        for (const day of weekly) {
+          for (const slot of day.slots) {
+            s.providerSchedules.push({ providerId, weekday: day.weekday, slotTime: slot });
+          }
+        }
+      },
+      async listDaysOff(providerId, fromYmd) {
+        return s.providerDaysOff
+          .filter((d) => d.providerId === providerId && (!fromYmd || d.date >= fromYmd))
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map((d) => ({ id: d.id, date: d.date, reason: d.reason || null }));
+      },
+      async addDayOff(providerId, { date, reason }) {
+        if (s.providerDaysOff.some((d) => d.providerId === providerId && d.date === date)) {
+          throw AppError.conflict('Ngày nghỉ này đã được thiết lập.', { date: 'Ngày nghỉ này đã tồn tại.' }, 'day_off_exists');
+        }
+        const item = { id: nextDayOffId++, providerId, date, reason: reason || null };
+        s.providerDaysOff.push(item);
+        return { id: item.id, date: item.date, reason: item.reason };
+      },
+      async removeDayOff(providerId, dayOffId) {
+        const idx = s.providerDaysOff.findIndex((d) => d.id === dayOffId && d.providerId === providerId);
+        if (idx < 0) return false;
+        s.providerDaysOff.splice(idx, 1);
+        return true;
+      },
+      async countActiveBookingsOn(providerId, date) {
+        return s.bookings.filter(
+          (b) => b.providerId === providerId && b.date === date && (b.status === 'pending' || b.status === 'confirmed')
+        ).length;
+      },
+      async countUpcomingDaysOff(providerId, fromYmd) {
+        return s.providerDaysOff.filter((d) => d.providerId === providerId && d.date >= fromYmd).length;
       }
     },
     knowledge: {
