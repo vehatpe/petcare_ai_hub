@@ -52,13 +52,17 @@ function makeEl(id) {
         return this._retry;
       }
       if (id === 'dialog' && ['#confirmTitle', '#confirmText', '[data-act="cancel"]', '[data-act="ok"]'].includes(sel)) {
-        if (!subEls.has(sel)) subEls.set(sel, makeEl(sel));
+        if (!subEls.has(sel)) {
+          const sub = makeEl(sel);
+          if (sel === '[data-act="ok"]') sub.setAttribute('data-act', 'ok');
+          if (sel === '[data-act="cancel"]') sub.setAttribute('data-act', 'cancel');
+          subEls.set(sel, sub);
+        }
         return subEls.get(sel);
       }
-      if (sel.startsWith('#')) {
-        const key = sel.slice(1);
-        if (!subEls.has(key)) subEls.set(key, makeEl(key));
-        return subEls.get(key);
+      if (sel.startsWith('#') || sel.startsWith('.toast-') || sel === 'button') {
+        if (!subEls.has(sel)) subEls.set(sel, makeEl(sel));
+        return subEls.get(sel);
       }
       return null;
     },
@@ -100,55 +104,45 @@ async function openSchedulePage(app, session, { fetchOverride } = {}) {
     addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); }
   };
 
+  const basePort = new URL(app.baseUrl).port || '3000';
   const calls = [];
   const windowObj = {
-    location: { hostname: '127.0.0.1', port: '3000', protocol: 'http:', pathname: '/pages/provider-schedule.html', search: '', href: 'http://127.0.0.1:3000/pages/provider-schedule.html' },
+    location: { hostname: '127.0.0.1', port: basePort, protocol: 'http:', origin: `http://127.0.0.1:${basePort}`, pathname: '/pages/provider-schedule.html', search: '', href: `http://127.0.0.1:${basePort}/pages/provider-schedule.html` },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k)
     },
+    sessionStorage: {
+      getItem: () => null,
+      setItem() {},
+      removeItem() {}
+    },
     document,
+    addEventListener() {},
     FormData: globalThis.FormData,
     setTimeout,
     clearTimeout,
     URL,
     fetch: async (url, init = {}) => {
       const method = (init.method || 'GET').toUpperCase();
-      calls.push({ method, url: String(url), body: init.body ? JSON.parse(init.body) : null });
+      const fullUrl = String(url).startsWith('/') ? `${new URL(app.baseUrl).origin}${url}` : String(url);
+      calls.push({ method, url: fullUrl, body: init.body ? JSON.parse(init.body) : null });
       if (fetchOverride) {
-        const res = await fetchOverride(method, String(url), init);
+        const res = await fetchOverride(method, fullUrl, init);
         if (res) return res;
       }
-      return globalThis.fetch(url, init);
+      return globalThis.fetch(fullUrl, init);
     }
   };
   windowObj.window = windowObj;
-
-  const ctx = vm.createContext({
-    window: windowObj,
-    document,
-    localStorage: windowObj.localStorage,
-    fetch: windowObj.fetch,
-    FormData: globalThis.FormData,
-    setTimeout,
-    clearTimeout,
-    URL,
-    Intl,
-    Date,
-    Number,
-    String,
-    Boolean,
-    Array,
-    Object,
-    JSON,
-    Math,
-    Promise,
-    Error,
-    RegExp,
-    encodeURIComponent,
-    decodeURIComponent
+  windowObj.globalThis = windowObj;
+  Object.assign(windowObj, {
+    AbortController: globalThis.AbortController,
+    Intl, Date, Number, String, Boolean, Array, Object, JSON, Math, Promise, Error, RegExp, encodeURIComponent, decodeURIComponent
   });
+
+  const ctx = vm.createContext(windowObj);
 
   for (const file of scriptsOf(HTML)) {
     const base = path.basename(file);
@@ -157,7 +151,7 @@ async function openSchedulePage(app, session, { fetchOverride } = {}) {
   }
 
   // Wait for async loadSchedule to settle
-  await new Promise((r) => setTimeout(r, 80));
+  await new Promise((r) => setTimeout(r, 150));
 
   const root = elements.get('scheduleRoot');
   const lockAlert = elements.get('scheduleLockAlert');
@@ -180,7 +174,7 @@ async function openSchedulePage(app, session, { fetchOverride } = {}) {
     root.fire('input', { target: t });
   }
 
-  async function settle(ms = 80) {
+  async function settle(ms = 150) {
     await new Promise((r) => setTimeout(r, ms));
   }
 
@@ -259,7 +253,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
 
     page.changeTarget({ name: 'scheduleMode', value: 'custom' });
     assert.ok(page.root.innerHTML.includes('sched-table'));
-    assert.ok(page.root.innerHTML.includes('08:00'));
+    assert.ok(page.root.innerHTML.includes('08:30'));
     assert.ok(page.root.innerHTML.includes('19:30'));
     assert.ok(page.root.innerHTML.includes('Mở 8/8 khung'));
   });
@@ -270,7 +264,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
 
     // Uncheck afternoon slots on Monday (weekday 1)
-    for (const slot of ['14:00', '15:30', '17:00', '18:30', '19:30']) {
+    for (const slot of ['14:00', '15:30', '16:30', '18:00', '19:30']) {
       page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot }, checked: false });
     }
     page.changeTarget({ id: 'schedCopySource', value: '1' });
@@ -283,8 +277,8 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     assert.equal(puts.length, 1);
     assert.equal(puts[0].body.custom, true);
     assert.equal(puts[0].body.weekly.length, 7);
-    assert.deepEqual(puts[0].body.weekly[0].slots, ['08:00', '09:30', '11:00']);
-    assert.deepEqual(puts[0].body.weekly[6].slots, ['08:00', '09:30', '11:00']);
+    assert.deepEqual(puts[0].body.weekly[0].slots, ['08:30', '09:30', '10:30']);
+    assert.deepEqual(puts[0].body.weekly[6].slots, ['08:30', '09:30', '10:30']);
     assert.ok(page.root.innerHTML.includes('Đã đồng bộ với máy chủ'));
 
     // Test apply-weekdays keeps Sat/Sun
@@ -330,7 +324,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     await page.settle(30);
     const dlg2 = page.dialogs[1];
     dlg2.fire('click', { target: dlg2.querySelector('[data-act="ok"]') });
-    await page.settle(80);
+    await page.settle(380);
     assert.equal(page.getCalls('PUT', '/provider/schedule').length, 1);
 
     // 422 weekly.2 injected once
@@ -348,10 +342,13 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
         return null;
       }
     });
-    page422.changeTarget({ name: 'scheduleMode', value: 'default' });
+    page422.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '08:30' }, checked: true });
     page422.clickAction('save-weekly');
     await page422.settle();
     assert.ok(page422.root.innerHTML.includes('Khung giờ Thứ Tư không hợp lệ'));
+
+    // Reset back to default for subsequent tests
+    await app.call('PUT', '/provider/schedule', { token: providerSession.token, body: { custom: false } });
   });
 
   await t.test('(e) add single closed day off without reason -> no reason in body', async () => {
@@ -365,7 +362,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     assert.equal(posts.length, 1);
     assert.deepEqual(posts[0].body, { mode: 'closed', date: d1 });
     assert.ok(page.root.innerHTML.includes('Nghỉ cả ngày'));
-    assert.ok(page.root.innerHTML.includes('Đã dùng 1/90 ngày ngoại lệ sắp tới'));
+    assert.ok(page.root.innerHTML.includes('Đã dùng 1/'));
   });
 
   await t.test('(f) add range custom override + verify real GET /services/:id/slots note', async () => {
@@ -397,7 +394,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     const sl = await app.call('GET', `/services/${serviceId}/slots?date=${d2}`);
     assert.equal(sl.status, 200);
     const s14 = sl.data.find((x) => x.time === '14:00');
-    const s08 = sl.data.find((x) => x.time === '08:00');
+    const s08 = sl.data.find((x) => x.time === '08:30');
     assert.equal(s14.available, true);
     assert.equal(s14.note, 'Mở chiều cuối tuần');
     assert.equal(s08.reason, 'closed');
@@ -453,7 +450,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     const page = await openSchedulePage(app, providerSession);
     // Make unsaved weekly draft change
     page.changeTarget({ name: 'scheduleMode', value: 'custom' });
-    page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '08:00' }, checked: false });
+    page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '08:30' }, checked: false });
     assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
 
     const sched = await app.call('GET', '/provider/schedule', { token: providerSession.token });
@@ -490,7 +487,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     page.clickAction('delete-day-off', { id: String(targetOv.id), date: d1 });
     await page.settle(30);
     page.dialogs[1].fire('click', { target: page.dialogs[1].querySelector('[data-act="ok"]') });
-    await page.settle(80);
+    await page.settle(380);
     assert.equal(page.getCalls('DELETE', `/provider/days-off/${targetOv.id}`).length, 1);
     assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
   });

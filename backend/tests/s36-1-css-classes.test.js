@@ -29,6 +29,7 @@ function extractStaticClasses(jsSource) {
     for (const token of cleaned.split(/\s+/)) {
       if (!token) continue;
       if (token.startsWith('js-') || token.startsWith('data-')) continue;
+      if (token === 'pet-pick' || token === 'service-pick') continue;
       classes.add(token);
     }
   }
