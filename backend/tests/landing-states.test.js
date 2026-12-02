@@ -385,6 +385,8 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     assert.match(adminHero, /Tổng quan quản trị/, 'admin hero must include Tổng quan quản trị');
     const adminPcard = envAdmin.dom.getElementById('pcardContent').innerHTML;
     assert.match(adminPcard, /pages\/admin-partners\.html/);
+    assert.doesNotMatch(adminPcard, /đang được xây dựng|sẽ sớm ra mắt/);
+    assert.doesNotMatch(envAdmin.dom.getElementById('heroSub').textContent, /đang được xây dựng/);
 
     // Provider
     const envProvider = setupTestEnvironment({ currentUser: { fullName: 'Phòng khám PetCare', role: 'provider' } });
@@ -392,15 +394,38 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     const providerHero = envProvider.dom.getElementById('heroActions').innerHTML;
     assert.match(providerHero, /pages\/provider-vets\.html/);
     assert.match(providerHero, /Quản lý bác sĩ/);
+    assert.match(providerHero, /pages\/provider-dashboard\.html/, 'provider hero có nút Tổng quan');
+    assert.match(providerHero, /btn-primary[^>]*>Tổng quan</, 'Tổng quan là nút chính');
+    assert.match(providerHero, /btn-outline[^>]*>Dịch vụ của tôi</, 'Dịch vụ của tôi chuyển sang outline');
     const providerPcard = envProvider.dom.getElementById('pcardContent').innerHTML;
     assert.match(providerPcard, /pages\/provider-vets\.html/);
+    assert.match(providerPcard, /pages\/provider-dashboard\.html/);
+    assert.doesNotMatch(providerPcard, /đang được xây dựng|sẽ sớm ra mắt/);
+    assert.doesNotMatch(providerPcard, /vai trò provider/);
 
-    // Vet: does not have extra link
+    // Vet: has vet-dashboard + vet-bookings, does not have admin/provider links
     const envVet = setupTestEnvironment({ currentUser: { fullName: 'BS. Tiến', role: 'vet' } });
     envVet.triggerDomContentLoaded();
     const vetHero = envVet.dom.getElementById('heroActions').innerHTML;
+    assert.match(vetHero, /pages\/vet-dashboard\.html/);
+    assert.match(vetHero, /btn-primary[^>]*>Tổng quan</);
+    assert.match(vetHero, /pages\/vet-bookings\.html/);
+    assert.match(vetHero, /btn-outline[^>]*>Lịch khám của tôi</);
     assert.doesNotMatch(vetHero, /admin-partners\.html/);
     assert.doesNotMatch(vetHero, /provider-vets\.html/);
+    const vetPcard = envVet.dom.getElementById('pcardContent').innerHTML;
+    assert.match(vetPcard, /pages\/vet-dashboard\.html/);
+    assert.doesNotMatch(vetPcard, /đang được xây dựng|sẽ sớm ra mắt/);
+    for (const [who, env] of [['vet', envVet], ['admin', envAdmin]]) {
+      assert.doesNotMatch(env.dom.getElementById('heroActions').innerHTML, /provider-dashboard\.html/, `${who} không thấy nút Tổng quan của provider`);
+    }
+    for (const [who, env] of [['provider', envProvider], ['admin', envAdmin]]) {
+      assert.doesNotMatch(env.dom.getElementById('heroActions').innerHTML, /vet-dashboard\.html/, `${who} không thấy nút Tổng quan của vet`);
+    }
+    const envCustomer = setupTestEnvironment({ currentUser: { fullName: 'Chủ nuôi', role: 'customer' } });
+    envCustomer.triggerDomContentLoaded();
+    assert.doesNotMatch(envCustomer.dom.getElementById('heroActions').innerHTML, /provider-dashboard\.html/);
+    assert.doesNotMatch(envCustomer.dom.getElementById('heroActions').innerHTML, /vet-dashboard\.html/);
   });
 
   await t.test('landing.js sets authReady in all branches', async (subTest) => {
@@ -631,10 +656,14 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       assert.equal(text.includes('Duyệt đối tác'), false, 'provider nav must not include Duyệt đối tác');
     });
 
-    await subTest.test('vet -> chỉ có Trang chủ', () => {
+    await subTest.test('vet -> Trang chủ, Tổng quan, Lịch khám của tôi; không có Đặt lịch hẹn/Duyệt đối tác/Quản lý bác sĩ', () => {
       const nav = runHeaderInVm({ fullName: 'Dr. Vet', role: 'vet' }, '/pages/booking.html');
       const text = nav.textContent;
       assert.ok(text.includes('Trang chủ'), 'vet nav must include Trang chủ');
+      assert.ok(text.includes('Tổng quan'), 'vet nav must include Tổng quan');
+      assert.ok(text.includes('Lịch khám của tôi'), 'vet nav must include Lịch khám của tôi');
+      assert.ok(text.indexOf('Trang chủ') < text.indexOf('Tổng quan'), 'Trang chủ trước Tổng quan');
+      assert.ok(text.indexOf('Tổng quan') < text.indexOf('Lịch khám của tôi'), 'Tổng quan trước Lịch khám của tôi');
       assert.equal(text.includes('Đặt lịch hẹn'), false, 'vet nav must not include Đặt lịch hẹn');
       assert.equal(text.includes('Duyệt đối tác'), false, 'vet nav must not include Duyệt đối tác');
       assert.equal(text.includes('Quản lý bác sĩ'), false, 'vet nav must not include Quản lý bác sĩ');

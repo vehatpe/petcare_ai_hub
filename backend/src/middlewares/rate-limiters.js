@@ -62,7 +62,17 @@ function createRateLimiters(config) {
     handler
   });
 
-  return { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter };
+  // 6. Profile write limiter (PUT /auth/me): keyed by authenticated user ID, own window/max
+  const profileLimiter = rateLimit({
+    windowMs: config.rateLimit.profileWindowMs,
+    max: config.rateLimit.profileMax,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.id || req.ip,
+    handler
+  });
+
+  return { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter };
 }
 
 module.exports = { createRateLimiters };

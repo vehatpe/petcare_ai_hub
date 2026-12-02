@@ -148,6 +148,27 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    // Hồ sơ cơ sở hiện hành (chỉ provider đã duyệt có u.facility). SĐT cơ sở khác SĐT tài khoản.
+    let facilityBlock = '';
+    if (u.role === 'provider' && u.facility) {
+      const f = u.facility;
+      const empty = '<span class="admin-facility-empty">Chưa cập nhật</span>';
+      const val = (v) => (v ? esc(v) : empty);
+      const updated = f.updatedAt ? esc(Fmt.dateTime(f.updatedAt)) : empty;
+      const desc = f.description
+        ? `<span class="admin-facility-desc" title="${esc(f.description)}">${esc(f.description)}</span>`
+        : empty;
+      facilityBlock = `<div class="admin-facility">
+        <p><strong>Địa chỉ:</strong> ${val(f.address)}</p>
+        <p><strong>SĐT cơ sở:</strong> ${val(f.phone)}</p>
+        <p><strong>Số GP:</strong> ${val(f.licenseNo)}</p>
+        <p><strong>MST:</strong> ${val(f.taxCode)}</p>
+        <p><strong>Cập nhật hồ sơ:</strong> ${updated}</p>
+        <p><strong>Mô tả:</strong> ${desc}</p>
+      </div>`;
+    }
+    const phoneLabel = u.role === 'provider' && u.facility ? 'SĐT tài khoản' : 'SĐT';
+
     let actionButtons = '';
     if (!isSelf) {
       if (u.status === 'active') {
@@ -176,11 +197,12 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
           <p class="pet-summary" style="margin-bottom: 4px;">
             <strong>Email:</strong> ${esc(u.email)} ·
-            <strong>SĐT:</strong> ${esc(u.phone)} ·
+            <strong>${phoneLabel}:</strong> ${esc(u.phone)} ·
             <strong>Tạo ngày:</strong> ${esc(createdAtText)}
           </p>
           ${facilityInfo}
           ${licenseInfo}
+          ${facilityBlock}
         </div>
         <div class="pet-actions" style="align-items: center;">
           ${actionButtons}

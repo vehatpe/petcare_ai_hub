@@ -35,7 +35,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -53,6 +53,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/auth/register', authLimiter, c.auth.register);
   r.post('/auth/login', authLimiter, c.auth.login);
   r.get('/auth/me', meLimiter, authenticate, c.auth.me);
+  r.put('/auth/me', authenticate, profileLimiter, c.auth.updateMe);
   r.put('/auth/me/avatar', authenticate, uploadLimiter, uploadSingle('avatar', config), c.auth.setAvatar);
   r.delete('/auth/me/avatar', authenticate, c.auth.clearAvatar);
   r.post('/auth/change-password', authenticate, changePasswordLimiter, c.auth.changePassword);
@@ -88,6 +89,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/provider/bookings', provider, c.booking.listForProvider);
 
   const vet = [authenticate, requireRole('vet')];
+  r.get('/vet/overview', vet, c.health.getVetOverview);
   r.get('/vet/bookings', vet, c.health.listVetBookings);
   r.get('/vet/bookings/:id', vet, uuidParam('id'), c.health.getVetBookingDetail);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
@@ -115,6 +117,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/knowledge/:slug/reject', admin, slugParam, kr.reject);
 
   r.get('/provider/profile', provider, c.provider.getProfile);
+  r.get('/provider/overview', provider, c.provider.getOverview);
   r.put('/provider/profile', provider, c.provider.updateProfile);
   r.put('/provider/profile/license-document', provider, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy phép' }), c.provider.setLicenseDocument);
   r.delete('/provider/profile/license-document', provider, c.provider.clearLicenseDocument);

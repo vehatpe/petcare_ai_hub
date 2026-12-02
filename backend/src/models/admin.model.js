@@ -6,11 +6,19 @@ const { buildMeta } = require('../utils/pagination');
 const USER_COLS = `u.UserId, u.Role, u.Status, u.FullName, u.Email, u.Phone, u.OrgName, u.OrgType, u.CreatedAt,
                    u.ProviderId, u.OrgArea, u.ApprovedBy, u.ApprovedAt, u.MustChangePassword, u.RejectReason,
                    u.OrgLicenseNo, u.OrgTaxCode, p.LicenseNo AS ProvLicenseNo, p.TaxCode AS ProvTaxCode,
-                   p.LicenseDocKey AS ProvLicenseDocKey, p.LicenseDocUpdatedAt AS ProvLicenseDocUpdatedAt`;
+                   p.LicenseDocKey AS ProvLicenseDocKey, p.LicenseDocUpdatedAt AS ProvLicenseDocUpdatedAt,
+                   p.Name AS ProvName, p.Area AS ProvArea, p.Type AS ProvType, p.Address AS ProvAddress,
+                   p.Phone AS ProvPhone, p.Description AS ProvDescription, p.IsActive AS ProvIsActive,
+                   p.UpdatedAt AS ProvUpdatedAt`;
 
+/**
+ * Nguồn sự thật của hồ sơ cơ sở là dbo.Providers (Users.Org* chỉ là ảnh chụp lúc đăng ký).
+ * `joined` = dòng có JOIN Providers (listUsers). getUserForUpdate không JOIN nên không có cột Prov*.
+ */
 const mapUser = (r) => {
   if (!r) return null;
   const isProv = r.Role === 'provider';
+  const joined = isProv && Boolean(r.ProviderId) && r.ProvIsActive !== undefined;
   let licenseNo;
   let taxCode;
 
@@ -31,11 +39,11 @@ const mapUser = (r) => {
     fullName: r.FullName,
     email: r.Email,
     phone: r.Phone,
-    orgName: r.OrgName || null,
-    orgType: r.OrgType || null,
+    orgName: (joined && r.ProvName) || r.OrgName || null,
+    orgType: (joined && r.ProvType) || r.OrgType || null,
     createdAt: iso(r.CreatedAt),
     providerId: r.ProviderId || null,
-    orgArea: r.OrgArea || null,
+    orgArea: (joined && r.ProvArea) || r.OrgArea || null,
     approvedBy: lc(r.ApprovedBy),
     approvedAt: iso(r.ApprovedAt),
     mustChangePassword: Boolean(r.MustChangePassword),
@@ -48,6 +56,18 @@ const mapUser = (r) => {
     out.hasLegalInfo = Boolean(licenseNo || taxCode);
     out.hasLicenseDocument = Boolean(r.ProviderId && r.ProvLicenseDocKey);
     out.licenseDocumentUpdatedAt = r.ProviderId ? (iso(r.ProvLicenseDocUpdatedAt) || null) : null;
+    if (joined) {
+      // Hồ sơ cơ sở hiện hành (chuỗi rỗng → null). `phone` ở đây là SĐT CƠ SỞ, khác SĐT tài khoản `phone`.
+      out.facility = {
+        address: r.ProvAddress || null,
+        phone: r.ProvPhone || null,
+        description: r.ProvDescription || null,
+        licenseNo,
+        taxCode,
+        isActive: Boolean(r.ProvIsActive),
+        updatedAt: iso(r.ProvUpdatedAt) || null
+      };
+    }
   }
 
   return out;

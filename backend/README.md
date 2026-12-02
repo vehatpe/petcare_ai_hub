@@ -29,6 +29,8 @@ Xem `.env.example`. Mặc định: `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_EMBE
 - `UPLOAD_MAX_BYTES`: giới hạn dung lượng tệp tải lên (mặc định `5242880` = 5 MB).
 - `PUBLIC_BASE_URL`: origin công khai để ghép URL ảnh `/uploads/...` khi dùng `local` (tùy chọn).
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: bắt buộc khi `STORAGE_DRIVER=cloudinary`.
+- `PROFILE_RATE_LIMIT_MAX` (mặc định `20`, số nguyên 1–1000) và `PROFILE_RATE_LIMIT_WINDOW_MS` (mặc định `900000`, 1.000–86.400.000): hạn mức riêng cho `PUT /auth/me`, khóa theo user đã đăng nhập. Giá trị sai làm server từ chối khởi động.
+- Kiểm thử đổi hồ sơ `PUT /auth/me` (gồm trường hợp đua SĐT) trên SQL Server thật: `node backend/scripts/smoke-profile.js`.
 - Kiểm thử upload trên SQL Server thật: `node backend/scripts/smoke-uploads.js` và `node backend/scripts/smoke-migrate-photos.js`.
 - Chuyển ảnh Base64 cũ sang storage: **SAO LƯU DB trước**, chạy `node backend/scripts/migrate-photos.js --dry-run` trước, rồi chạy `node backend/scripts/migrate-photos.js` (chạy với `STORAGE_DRIVER=cloudinary` khi đưa lên production). Định dạng bị bỏ qua (ví dụ GIF) được giữ nguyên trong `Pets.Photo`.
 

@@ -226,6 +226,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     const toasts = [];
     const ctx = vm.createContext({
       window: {},
+      location: { search: '' },
       document,
       Fmt: makeFmt(),
       Toast: { show: (m) => toasts.push(m) },
@@ -330,12 +331,15 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     assert.ok(getEl('__footerSlot').innerHTML.includes('Lịch hẹn của tôi'));
     assert.ok(!navEl.innerHTML.includes('Lịch hẹn của tôi'), 'desktop main-nav must not add Lịch hẹn của tôi');
 
-    // Provider check: 5 nav items
+    // Provider check: 6 nav items (S32.1: thêm "Tổng quan" ngay sau Trang chủ)
     currentRole = 'provider';
     ctx.window.addEventListener = () => {};
     vm.runInContext(headerJs, ctx);
     const navLinks = (navEl.innerHTML.match(/<a /g) || []).length;
-    assert.equal(navLinks, 5, 'Provider main-nav must have exactly 5 items');
+    assert.equal(navLinks, 6, 'Provider main-nav must have exactly 6 items');
+    const navHrefs = [...navEl.innerHTML.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(/provider-dashboard\.html$/.test(navHrefs[1]), 'Tổng quan đứng thứ 2, sau Trang chủ');
+    assert.ok(/provider-bookings\.html$/.test(navHrefs[2]), 'Lịch hẹn đứng sau Tổng quan');
     assert.ok(navEl.innerHTML.includes('provider-bookings.html'));
   });
 

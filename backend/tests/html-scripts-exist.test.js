@@ -66,7 +66,8 @@ test('Vet pages load scripts in required order', () => {
       assert.ok(idx > lastIdx, `${page}: ${req} must appear after previous required scripts`);
       lastIdx = idx;
     }
-    const pageScript = page.replace(/\.html$/, '.js');
+    // Quy ước: trang tổng quan đặt tên dashboard-<vai trò>.js; các trang còn lại trùng tên HTML.
+    const pageScript = page === 'vet-dashboard.html' ? 'dashboard-vet.js' : page.replace(/\.html$/, '.js');
     const pageIdx = names.indexOf(pageScript);
     assert.ok(pageIdx > lastIdx, `${page}: ${pageScript} must appear after header.js`);
   }

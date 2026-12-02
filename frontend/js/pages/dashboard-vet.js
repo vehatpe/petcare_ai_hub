@@ -1,0 +1,134 @@
+/**
+ * PetCare AI Hub - Vet Dashboard Page
+ * Số liệu thật từ GET /vet/overview. Mọi chuỗi vào innerHTML đều qua Fmt.esc.
+ */
+document.addEventListener('DOMContentLoaded', () => {
+  'use strict';
+
+  const user = AuthService.currentUser();
+  if (!user || user.role !== 'vet' || user.mustChangePassword) return;
+
+  const esc = Fmt.esc;
+  const container = document.getElementById('vetOverviewContainer');
+  const lockBanner = document.getElementById('vetLockBanner');
+  const subtitleEl = document.getElementById('vetDashSubtitle');
+
+  const STATUS_LABEL = {
+    pending: 'Chờ xác nhận',
+    confirmed: 'Đã xác nhận',
+    completed: 'Hoàn tất',
+    cancelled: 'Đã hủy',
+    no_show: 'Vắng mặt'
+  };
+
+  function stat(label, value, href) {
+    const v = esc(String(value));
+    const inner = href ? `<a href="${esc(href)}">${v}</a>` : v;
+    return `<div><dt>${esc(label)}</dt><dd>${inner}</dd></div>`;
+  }
+
+  function renderUpcomingItem(b) {
+    const species = b.petSpecies ? ` (${PetService.speciesLabel(b.petSpecies)})` : '';
+    const statusText = STATUS_LABEL[b.status] || b.status;
+    return `
+      <li class="booking-item">
+        <div class="booking-item-main">
+          <div class="booking-item-top">
+            <span class="booking-date">${esc(b.date)} · ${esc(b.time)}</span>
+            <span class="badge">${esc(statusText)}</span>
+          </div>
+          <div class="booking-service">${esc(b.serviceName)}</div>
+          <div class="booking-pet">${esc(b.petName)}${esc(species)}</div>
+        </div>
+        <div class="booking-item-actions">
+          <a class="btn btn-outline btn-sm" href="vet-booking.html?id=${encodeURIComponent(b.id)}">Mở hồ sơ khám</a>
+        </div>
+      </li>`;
+  }
+
+  function render(data) {
+    const vetName = (data.vet && data.vet.name) || user.fullName || '';
+    const facilityName = data.facility ? data.facility.name : 'Chưa gắn cơ sở';
+    subtitleEl.textContent = vetName ? `${vetName} · ${facilityName}` : facilityName;
+
+    if (data.facility && data.facility.isActive === false) {
+      lockBanner.innerHTML = '<strong>Cơ sở đang bị khóa.</strong> Bạn chỉ có quyền xem dữ liệu; các thao tác ghi bệnh án tạm thời bị chặn.';
+      lockBanner.hidden = false;
+    } else {
+      lockBanner.innerHTML = '';
+      lockBanner.hidden = true;
+    }
+
+    const today = data.today;
+    const b = data.bookings || {};
+    const t = b.today || {};
+    const rec = data.records || {};
+    const needsRecord = Number(b.needsRecord || 0);
+    const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
+    const todayLink = `vet-bookings.html?date=${today}`;
+
+    container.innerHTML = `
+      <div class="admin-overview-grid">
+        <section class="dash-section admin-stat-card" aria-labelledby="vdTodayHeading">
+          <div class="dash-section-head">
+            <h2 id="vdTodayHeading">Hôm nay</h2>
+            <a href="${esc(todayLink)}" class="btn btn-outline btn-sm">Xem lịch hôm nay</a>
+          </div>
+          ${Number(t.total || 0) === 0
+            ? '<p class="admin-empty-note">Hôm nay chưa có lịch khám nào.</p>'
+            : `<dl class="admin-stat-dl">
+                ${stat('Chờ xác nhận', t.pending || 0, `${todayLink}&status=pending`)}
+                ${stat('Đã xác nhận', t.confirmed || 0, `${todayLink}&status=confirmed`)}
+                ${stat('Hoàn tất', t.completed || 0)}
+                ${stat('Đã hủy', t.cancelled || 0)}
+                ${stat('Vắng mặt', t.no_show || 0)}
+                ${stat('Tổng', t.total || 0)}
+              </dl>`}
+        </section>
+
+        <section class="dash-section admin-stat-card" aria-labelledby="vdUpcomingHeading">
+          <div class="dash-section-head">
+            <h2 id="vdUpcomingHeading">Sắp tới</h2>
+            <a href="vet-bookings.html" class="btn btn-outline btn-sm">Tất cả lịch khám</a>
+          </div>
+          <dl class="admin-stat-dl">
+            ${stat('Lịch 7 ngày tới', b.upcoming7Days || 0)}
+          </dl>
+        </section>
+
+        <section class="dash-section admin-stat-card" aria-labelledby="vdNeedsRecordHeading">
+          <div class="dash-section-head">
+            <h2 id="vdNeedsRecordHeading">Cần ghi bệnh án</h2>
+            ${needsRecord > 0
+              ? `<a href="vet-bookings.html?record=needed" class="btn btn-primary btn-sm">Ghi bệnh án</a>`
+              : ''}
+          </div>
+          ${needsRecord === 0
+            ? '<p class="admin-empty-note">Không có hồ sơ nào đang chờ</p>'
+            : `<dl class="admin-stat-dl">
+                ${stat('Hồ sơ chờ ghi', needsRecord, 'vet-bookings.html?record=needed')}
+              </dl>`}
+        </section>
+
+        <section class="dash-section admin-stat-card" aria-labelledby="vdRecordsHeading">
+          <div class="dash-section-head"><h2 id="vdRecordsHeading">Bệnh án đã ghi</h2></div>
+          <dl class="admin-stat-dl">
+            ${stat('Tổng số bệnh án', rec.total || 0)}
+            ${stat('30 ngày qua', rec.last30Days || 0)}
+          </dl>
+        </section>
+      </div>
+
+      <section class="dash-section" aria-labelledby="vdUpcomingListHeading">
+        <div class="dash-section-head">
+          <h2 id="vdUpcomingListHeading">Lịch khám sắp tới</h2>
+          <a href="vet-bookings.html" class="btn btn-outline btn-sm">Xem danh sách</a>
+        </div>
+        ${upcoming.length === 0
+          ? '<p class="admin-empty-note">Chưa có lịch khám sắp tới.</p>'
+          : `<ul class="booking-list">${upcoming.map(renderUpcomingItem).join('')}</ul>`}
+      </section>`;
+  }
+
+  Panel.load(container, () => VetDashboardService.overview(), render);
+});
