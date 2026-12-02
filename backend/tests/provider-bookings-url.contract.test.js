@@ -121,7 +121,7 @@ test('S32.1 F3: provider-bookings đọc status/date/from/to từ URL', async (t
   const today = new Date().toISOString().slice(0, 10);
   const bookingCalls = (page) => page.calls.filter((c) => c.startsWith('/provider/bookings'));
   const activeTab = (page) => page.tabs.filter((x) => x.attributes['aria-selected'] === 'true').map((x) => x.dataset.status);
-  const open = async (search) => { const page = openPage(app, P, search); await page.boot(); return page; };
+  const open = async (search, handler) => { const page = openPage(app, P, search, handler); await page.boot(); return page; };
 
   await t.test('không có tham số: mặc định hôm nay, đúng 1 GET danh sách', async () => {
     const page = await open('');
@@ -197,11 +197,14 @@ test('S32.1 F3: provider-bookings đọc status/date/from/to từ URL', async (t
                 id: 'b-s36-1',
                 code: 'BK-S361',
                 status: 'pending',
-                scheduledDate: '2026-06-12',
-                scheduledTime: '09:00',
+                date: '2026-06-12',
+                time: '09:00',
                 serviceName: 'Khám tổng quát',
-                pet: { name: 'Milo', species: 'dog', breed: 'Poodle' },
-                customer: { fullName: 'Nguyễn Văn A', phone: null }
+                priceVnd: 200000,
+                petName: 'Milo',
+                petSpecies: 'dog',
+                customerName: 'Nguyễn Văn A',
+                customerPhone: null
               }],
               summary: { total: 1, pending: 1, confirmed: 0, completed: 0, cancelled: 0, noShow: 0 },
               pagination: { page: 1, limit: 20, total: 1, totalPages: 1 }
