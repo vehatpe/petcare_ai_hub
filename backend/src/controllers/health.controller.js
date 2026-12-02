@@ -11,6 +11,10 @@ module.exports = ({ healthService }) => ({
   deleteWeight: wrap(async (req, res) => ok(res, await healthService.deleteWeight(req.user.id, req.params.id, req.params.metricId), 'Đã xóa số đo.')),
   addVaccination: wrap(async (req, res) => ok(res, await healthService.addVaccination(req.user.id, req.params.id, req.body), 'Đã lưu mũi tiêm.', 201)),
   deleteVaccination: wrap(async (req, res) => ok(res, await healthService.deleteVaccination(req.user.id, req.params.id, req.params.vaccinationId), 'Đã xóa bản ghi tiêm chủng.')),
+  getVetOverview: wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    return ok(res, await healthService.getVetOverview(req.user));
+  }),
   listVetBookings: wrap(async (req, res) => {
     const { items, meta } = await healthService.listVetBookings(req.user, req.query);
     return ok(res, { items }, 'Thành công.', 200, meta);

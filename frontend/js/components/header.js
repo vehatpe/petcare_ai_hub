@@ -6,11 +6,30 @@
 (function () {
   'use strict';
 
-  const DASHBOARD_BY_ROLE = { customer: 'customer-dashboard.html' };
+  const DASHBOARD_BY_ROLE = {
+    customer: 'customer-dashboard.html',
+    provider: 'provider-dashboard.html',
+    vet: 'vet-dashboard.html'
+  };
   const ROLE_LABEL = { customer: 'Chủ nuôi', provider: 'Đối tác dịch vụ', vet: 'Bác sĩ thú y', admin: 'Quản trị viên' };
 
   const esc = Fmt.esc;
   const url = (file) => AuthService.pageUrl(file);
+  const assetUrl = (value) => (typeof Api !== 'undefined' && Api && typeof Api.assetUrl === 'function' ? Api.assetUrl(value) : value);
+
+  // Shared with pages that need the same role names (e.g. account.html).
+  window.HeaderLabels = { ROLE_LABEL };
+
+  /**
+   * Avatar circle: initials always render; when the user has a photo an <img> is layered on top.
+   * A broken photo is removed by the capture-phase error listener below, which reveals the initials again.
+   */
+  function avatarMarkup(user) {
+    const initials = esc(Fmt.initials(user.fullName));
+    const src = user.avatarUrl ? assetUrl(user.avatarUrl) : null;
+    if (!src) return `<span class="account-avatar" aria-hidden="true">${initials}</span>`;
+    return `<span class="account-avatar has-photo" aria-hidden="true">${initials}<img class="account-avatar-img" src="${esc(src)}" alt="" data-avatar-img></span>`;
+  }
 
   function guestMarkup() {
     return `
@@ -23,7 +42,7 @@
       return `
         <div class="account-menu">
           <button type="button" class="account-trigger" id="accountTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="accountPopover">
-            <span class="account-avatar" aria-hidden="true">${esc(Fmt.initials(user.fullName))}</span>
+            ${avatarMarkup(user)}
             <span class="account-name">${esc(Fmt.firstName(user.fullName))}</span>
           </button>
           <div class="account-popover" id="accountPopover" role="menu" aria-labelledby="accountTrigger" hidden>
@@ -46,7 +65,7 @@
       ${cta}
       <div class="account-menu">
         <button type="button" class="account-trigger" id="accountTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="accountPopover">
-          <span class="account-avatar" aria-hidden="true">${esc(Fmt.initials(user.fullName))}</span>
+          ${avatarMarkup(user)}
           <span class="account-name">${esc(Fmt.firstName(user.fullName))}</span>
         </button>
         <div class="account-popover" id="accountPopover" role="menu" aria-labelledby="accountTrigger" hidden>
@@ -67,6 +86,7 @@
           ${user.role === 'customer' ? `<a role="menuitem" href="${url('customer-dashboard.html#bookingList')}">Lịch hẹn của tôi</a>` : ''}
           ${user.role === 'customer' ? `<a role="menuitem" href="${url('health-records.html')}">Sổ sức khỏe</a>` : ''}
           ${user.role === 'customer' ? `<a role="menuitem" href="${url('pet-profile.html')}">Thêm thú cưng</a>` : ''}
+          <a role="menuitem" href="${url('account.html')}">Tài khoản của tôi</a>
           <a role="menuitem" href="${url('change-password.html')}">Đổi mật khẩu</a>
           <button type="button" role="menuitem" class="account-logout" data-action="logout">Đăng xuất</button>
         </div>
@@ -120,6 +140,11 @@
       });
     } else if (user.role === 'provider') {
       items.push({
+        href: url('provider-dashboard.html'),
+        text: 'Tổng quan',
+        isActive: currentFile === 'provider-dashboard.html'
+      });
+      items.push({
         href: url('provider-bookings.html'),
         text: 'Lịch hẹn',
         isActive: currentFile === 'provider-bookings.html'
@@ -140,6 +165,11 @@
         isActive: currentFile === 'provider-vets.html'
       });
     } else if (user.role === 'vet') {
+      items.push({
+        href: url('vet-dashboard.html'),
+        text: 'Tổng quan',
+        isActive: currentFile === 'vet-dashboard.html'
+      });
       items.push({
         href: url('vet-bookings.html'),
         text: 'Lịch khám của tôi',
@@ -222,11 +252,21 @@
           ${user.role === 'vet' ? `<li><a href="${url('vet-bookings.html')}">Lịch khám của tôi</a></li>` : ''}
           ${user.role === 'customer' ? `<li><a href="${url('customer-dashboard.html#bookingList')}">Lịch hẹn của tôi</a></li>` : ''}
           ${user.role === 'customer' ? `<li><a href="${url('health-records.html')}">Sổ sức khỏe</a></li>` : ''}
+          <li><a href="${url('account.html')}">Tài khoản của tôi</a></li>
           <li><a href="${url('change-password.html')}">Đổi mật khẩu</a></li>
           <li><button type="button" class="btn-link" data-action="logout">Đăng xuất</button></li>`;
       }
     });
   }
+
+  /* A photo that fails to load falls back to the initials (error does not bubble: capture phase). */
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!img || img.tagName !== 'IMG' || !img.hasAttribute || !img.hasAttribute('data-avatar-img')) return;
+    const wrap = img.parentElement;
+    if (wrap && wrap.classList) wrap.classList.remove('has-photo');
+    img.remove();
+  }, true);
 
   /* Delegated account popover event handling - attached once */
   document.addEventListener('click', (e) => {
@@ -365,6 +405,7 @@
       ${user.role === 'provider' ? `<a href="${url('provider-vets.html')}" class="btn btn-secondary">Quản lý bác sĩ</a>` : ''}
       ${user.role === 'vet' ? `<a href="${url('vet-bookings.html')}" class="btn btn-secondary">Lịch khám của tôi</a>` : ''}
       ${user.role === 'customer' ? `<a href="${url('customer-dashboard.html#bookingList')}" class="btn btn-secondary">Lịch hẹn của tôi</a>` : ''}
+      <a href="${url('account.html')}" class="btn btn-secondary">Tài khoản của tôi</a>
       <a href="${url('change-password.html')}" class="btn btn-outline">Đổi mật khẩu</a>
       <button type="button" class="btn btn-outline" data-action="logout">Đăng xuất</button>`;
   }

@@ -10,6 +10,18 @@ function bool(v, def) {
 }
 const int = (v, def) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? def : Number(v));
 
+/** Số nguyên dương nghiêm ngặt: bỏ trống → mặc định; sai định dạng/ngoài khoảng → ném lỗi. */
+function strictInt(env, name, def, min, max) {
+  const raw = env[name];
+  if (raw === undefined || String(raw).trim() === '') return def;
+  const text = String(raw).trim();
+  const n = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(n) || n < min || n > max) {
+    throw new Error(`${name} phải là số nguyên từ ${min} đến ${max}.`);
+  }
+  return n;
+}
+
 function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV || 'development';
   let jwtSecret = env.JWT_SECRET || '';
@@ -33,6 +45,9 @@ function loadConfig(env = process.env) {
   ) {
     throw new Error('BOOKING_CANCEL_WINDOW_HOURS phải là số nguyên từ 0 đến 72.');
   }
+
+  const profileMax = strictInt(env, 'PROFILE_RATE_LIMIT_MAX', 20, 1, 1000);
+  const profileWindowMs = strictInt(env, 'PROFILE_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000, 1000, 86400000);
 
   const storageDriver = String(env.STORAGE_DRIVER || 'local').trim().toLowerCase();
   if (storageDriver !== 'local' && storageDriver !== 'cloudinary') {
@@ -111,7 +126,9 @@ function loadConfig(env = process.env) {
       authMax: int(env.AUTH_RATE_LIMIT_MAX, 15),
       meMax: int(env.ME_RATE_LIMIT_MAX, 300),
       aiMax: int(env.AI_RATE_LIMIT_MAX, 20),
-      uploadMax: int(env.UPLOAD_RATE_LIMIT_MAX, 30)
+      uploadMax: int(env.UPLOAD_RATE_LIMIT_MAX, 30),
+      profileMax,
+      profileWindowMs
     },
     storage: {
       driver: storageDriver,

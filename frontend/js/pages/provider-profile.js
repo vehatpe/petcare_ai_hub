@@ -179,6 +179,10 @@ document.addEventListener('DOMContentLoaded', () => {
     isLocked = profile.isActive === false;
     const typeText = TYPE_LABEL[profile.type] || profile.type || 'Chưa phân loại';
     const descLen = (profile.description || '').length;
+    const cats = Array.isArray(profile.serviceCategories) ? profile.serviceCategories : [];
+    const catsHtml = cats.length
+      ? `<ul class="profile-category-list">${cats.map((c) => `<li><span class="badge badge-mint">${esc(c.categoryLabel || c.category)} · ${esc(String(c.count))}</span></li>`).join('')}</ul>`
+      : '<span class="profile-category-empty">Chưa có dịch vụ đang hoạt động. <a href="provider-services.html">Thêm dịch vụ</a></span>';
 
     const lockBanner = isLocked ? `
       <div class="form-alert form-alert-error provider-lock-alert" role="alert">
@@ -210,6 +214,10 @@ document.addEventListener('DOMContentLoaded', () => {
               <div>
                 <label style="font-size: 0.8125rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Loại hình</label>
                 <span class="badge badge-mint">${esc(typeText)}</span>
+              </div>
+              <div class="profile-categories">
+                <span class="profile-categories-label">Nhóm dịch vụ đang cung cấp</span>
+                ${catsHtml}
               </div>
               <div>
                 <label style="font-size: 0.8125rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Khu vực hoạt động</label>

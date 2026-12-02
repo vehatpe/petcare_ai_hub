@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { AppError, DuplicateError, validation, conflict, notFound } = require('../utils/errors');
-const { validateRegister, validateChangePassword, normalizePhone } = require('../utils/validators');
+const { validateRegister, validateProfileUpdate, validateChangePassword, normalizePhone } = require('../utils/validators');
 const { assertImage } = require('../utils/file-sniff');
 
 async function removeQuietly(storageService, logger, publicId, context) {
@@ -133,6 +133,37 @@ function createAuthService({ models, config, storageService, logger = console, c
       const updatedUser = await models.users.findById(userId);
       const newToken = sign(updatedUser, false);
       return { user: toPublicUser(updatedUser), token: newToken };
+    },
+
+    /** PUT /auth/me — chỉ họ tên và SĐT của chính mình; không đổi TokenVersion, không cấp token mới. */
+    async updateProfile(userId, input) {
+      const { errors, value } = validateProfileUpdate(input);
+      if (Object.keys(errors).length) {
+        throw validation(
+          errors.body ? errors.body : 'Vui lòng kiểm tra lại các trường được đánh dấu.',
+          errors
+        );
+      }
+      try {
+        await models.transaction(async (tx) => {
+          const res = await models.users.updateProfile(tx, userId, value);
+          if (!res) throw notFound('Không tìm thấy tài khoản.');
+          if (!res.changed) return;
+          // Chỉ ghi TÊN trường đã đổi — không ghi họ tên/SĐT (dữ liệu cá nhân)
+          await models.audit.log({
+            actorUserId: userId,
+            action: 'profile_updated',
+            targetType: 'user',
+            targetId: userId,
+            detail: JSON.stringify({ fields: res.fields })
+          }, tx);
+        });
+      } catch (err) {
+        if (err instanceof DuplicateError) throw dupError(err.field);
+        throw err;
+      }
+      const updatedUser = await models.users.findById(userId);
+      return { user: toPublicUser(updatedUser) };
     },
 
     async setAvatar(userId, buffer) {

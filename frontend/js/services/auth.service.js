@@ -11,6 +11,8 @@
 
   const NEXT_PATTERN = /^[a-z][a-z-]*\.html(?:\?[A-Za-z0-9=&%._-]*)?$/;
   const PROVIDER_TYPES = ['clinic', 'spa', 'hotel', 'emergency'];
+  const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+  const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 
   class AuthError extends Error {
     constructor(code, message, errors = {}) {
@@ -60,7 +62,11 @@
 
   /** Turns an ApiError into an AuthError the forms already know how to display. */
   function toAuthError(err) {
-    if (err instanceof ApiError) return new AuthError(err.code, err.message, err.errors);
+    if (err instanceof ApiError) {
+      const authErr = new AuthError(err.code, err.message, err.errors);
+      authErr.status = err.status; // lets forms tell a 409/422 from a 429 or a network failure
+      return authErr;
+    }
     return err;
   }
 
@@ -69,6 +75,8 @@
     validators,
     normalizePhone,
     PROVIDER_TYPES,
+    AVATAR_TYPES,
+    AVATAR_MAX_BYTES,
     pageUrl,
     homeUrl,
     safeNext,
@@ -164,6 +172,76 @@
 
     logout() {
       Api.session.clear();
+    },
+
+    /**
+     * PUT /auth/me — only fullName / phone. Client checks mirror the server (which stays authoritative).
+     * Throws AuthError('validation', ..., errors) without calling the API when the input is unusable.
+     * On success the cached session user is replaced so the header updates at once.
+     */
+    async updateProfile(input) {
+      const src = input && typeof input === 'object' ? input : {};
+      const body = {};
+      const errors = {};
+
+      if (src.fullName !== undefined) {
+        const name = String(src.fullName === null ? '' : src.fullName).trim().replace(/\s+/g, ' ');
+        if (name.length < 2) errors.fullName = 'Vui lòng nhập họ và tên (ít nhất 2 ký tự).';
+        else if (name.length > 100) errors.fullName = 'Họ và tên tối đa 100 ký tự.';
+        else body.fullName = name;
+      }
+      if (src.phone !== undefined) {
+        const phone = normalizePhone(src.phone);
+        if (!phone) errors.phone = 'Số điện thoại Việt Nam gồm 10 số, ví dụ: 0912 345 678.';
+        else body.phone = phone;
+      }
+
+      if (Object.keys(errors).length) {
+        throw new AuthError('validation', 'Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
+      }
+      if (!Object.keys(body).length) {
+        throw new AuthError('validation', 'Không có thông tin nào để cập nhật.', { body: 'Không có thông tin nào để cập nhật.' });
+      }
+
+      try {
+        const data = await Api.put('/auth/me', body);
+        Api.session.updateUser(data.user);
+        return data.user;
+      } catch (err) {
+        throw toAuthError(err);
+      }
+    },
+
+    /** PUT /auth/me/avatar (multipart, field "avatar"). The server re-checks the real file content. */
+    async setAvatar(file) {
+      const type = file && file.type ? String(file.type).toLowerCase() : '';
+      let message = null;
+      if (!file) message = 'Vui lòng chọn một ảnh.';
+      else if (!AVATAR_TYPES.includes(type)) message = 'Ảnh đại diện chỉ nhận định dạng PNG, JPEG hoặc WEBP.';
+      else if (!(file.size > 0)) message = 'Tệp ảnh bị trống. Vui lòng chọn ảnh khác.';
+      else if (file.size > AVATAR_MAX_BYTES) message = 'Ảnh đại diện tối đa 5 MB.';
+      if (message) throw new AuthError('validation', message, { avatar: message });
+
+      const form = new FormData();
+      form.append('avatar', file, file.name || 'avatar');
+      try {
+        const data = await Api.upload('/auth/me/avatar', form, { method: 'PUT' });
+        Api.session.updateUser(data.user);
+        return data.user;
+      } catch (err) {
+        throw toAuthError(err);
+      }
+    },
+
+    /** DELETE /auth/me/avatar */
+    async removeAvatar() {
+      try {
+        const data = await Api.del('/auth/me/avatar');
+        Api.session.updateUser(data.user);
+        return data.user;
+      } catch (err) {
+        throw toAuthError(err);
+      }
     },
 
     async changePassword({ currentPassword, newPassword, confirmPassword }) {

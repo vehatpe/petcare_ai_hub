@@ -117,6 +117,53 @@ module.exports = (db) => ({
     return mapProviderProfile(rows[0]) || null;
   },
 
+  async getOverview(providerId, { today, weekEnd }, runner = db) {
+    const p = { id: [T.vstr(50), providerId], today: [T.ymd, today], weekEnd: [T.ymd, weekEnd] };
+    const [b] = await runner.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'pending' THEN 1 ELSE 0 END), 0) AS TPending,
+         COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'confirmed' THEN 1 ELSE 0 END), 0) AS TConfirmed,
+         COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'completed' THEN 1 ELSE 0 END), 0) AS TCompleted,
+         COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'cancelled' THEN 1 ELSE 0 END), 0) AS TCancelled,
+         COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'no_show' THEN 1 ELSE 0 END), 0) AS TNoShow,
+         COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS TTotal,
+         COALESCE(SUM(CASE WHEN Status = 'pending' AND BookingDate >= CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS PendingFrom,
+         COALESCE(SUM(CASE WHEN Status = 'pending' AND BookingDate < CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS PendingBefore,
+         COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming
+       FROM dbo.Bookings WHERE ProviderId = @id`, p);
+    const [v] = await runner.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN Status = 'active' THEN 1 ELSE 0 END), 0) AS Active,
+         COALESCE(SUM(CASE WHEN Status = 'disabled' THEN 1 ELSE 0 END), 0) AS Disabled
+       FROM dbo.Users WHERE Role = 'vet' AND ProviderId = @id`, { id: p.id });
+    const [sv] = await runner.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN IsActive = 1 THEN 1 ELSE 0 END), 0) AS Active,
+         COALESCE(SUM(CASE WHEN IsActive = 0 THEN 1 ELSE 0 END), 0) AS Inactive
+       FROM dbo.Services WHERE ProviderId = @id`, { id: p.id });
+    const n = (x) => Number(x || 0);
+    return {
+      bookings: {
+        today: { pending: n(b.TPending), confirmed: n(b.TConfirmed), completed: n(b.TCompleted),
+                 cancelled: n(b.TCancelled), no_show: n(b.TNoShow), total: n(b.TTotal) },
+        pendingFromToday: n(b.PendingFrom),
+        pendingBeforeToday: n(b.PendingBefore),
+        upcoming7Days: n(b.Upcoming)
+      },
+      vets: { active: n(v.Active), disabled: n(v.Disabled) },
+      services: { active: n(sv.Active), inactive: n(sv.Inactive) }
+    };
+  },
+
+  async listServiceCategories(providerId, runner = db) {
+    const rows = await runner.query(
+      `SELECT Category, MAX(CategoryLabel) AS CategoryLabel, COUNT(*) AS Cnt
+       FROM dbo.Services WHERE ProviderId = @id AND IsActive = 1
+       GROUP BY Category ORDER BY Category ASC`,
+      { id: [T.vstr(50), providerId] });
+    return rows.map((r) => ({ category: r.Category, categoryLabel: r.CategoryLabel, count: Number(r.Cnt) }));
+  },
+
   async getProviderForUpdate(tx, providerId) {
     const rows = await tx.query(
       `SELECT ${PROVIDER_COLS}

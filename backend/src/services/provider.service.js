@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const { notFound, conflict, validation, forbidden, AppError, DuplicateError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
+const { nowInTz, addDays } = require('../utils/time');
 const { assertAllowed } = require('../utils/file-sniff');
 const {
   validateVetInput,
@@ -142,7 +143,29 @@ function createProviderService({ models, config, storageService, clock = () => n
       if (!profile) {
         throw notFound('Không tìm thấy cơ sở đối tác.');
       }
-      return profile;
+      return { ...profile, serviceCategories: await memberModel.listServiceCategories(actorUser.providerId) };
+    },
+
+    async getOverview(actorUser) {
+      assertActiveProvider(actorUser);
+      const today = nowInTz(clock(), config.timezone).date;
+      const weekEnd = addDays(today, 6);
+      const profile = await memberModel.getProviderProfile(actorUser.providerId);
+      if (!profile) throw notFound('Không tìm thấy cơ sở đối tác.');
+      const counts = await memberModel.getOverview(actorUser.providerId, { today, weekEnd });
+      const missing = [];
+      if (!profile.address) missing.push('address');
+      if (!profile.phone) missing.push('phone');
+      if (!profile.description) missing.push('description');
+      if (!profile.licenseNo) missing.push('licenseNo');
+      if (!profile.taxCode) missing.push('taxCode');
+      if (!profile.hasLicenseDocument) missing.push('licenseDocument');
+      return {
+        today,
+        facility: { id: profile.id, name: profile.name, isActive: profile.isActive },
+        ...counts,
+        profile: { missing, hasLicenseDocument: profile.hasLicenseDocument }
+      };
     },
 
     async updateProfile(actorUser, input = {}) {
@@ -217,7 +240,7 @@ function createProviderService({ models, config, storageService, clock = () => n
         throw validation('Dữ liệu hồ sơ cơ sở chưa hợp lệ.', errors);
       }
 
-      return memberModel.transaction(async (tx) => {
+      const updated = await memberModel.transaction(async (tx) => {
         // Kiểm tra user active
         if (actorUser.status !== 'active') {
           throw forbidden('Chỉ đối tác đang hoạt động (active) mới có quyền cập nhật hồ sơ cơ sở.');
@@ -304,6 +327,8 @@ function createProviderService({ models, config, storageService, clock = () => n
           updatedAt
         };
       });
+      updated.serviceCategories = await memberModel.listServiceCategories(actorUser.providerId);
+      return updated;
     },
 
     async setLicenseDocument(actorUser, file) {

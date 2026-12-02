@@ -1,14 +1,18 @@
 'use strict';
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
-const { validateWeight, validateVaccination, validateMedicalRecord, isUuid, isValidYmd } = require('../utils/validators');
-const { todayInTz } = require('../utils/time');
+const { validateWeight, validateVaccination, validateMedicalRecord, isUuid } = require('../utils/validators');
+const { todayInTz, isValidYmd } = require('../utils/time');
 const { evaluateVaccinations } = require('../utils/health');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 
 function createHealthService({ models, config, clock = () => new Date() }) {
   const today = () => todayInTz(clock(), config.timezone);
+  const addDaysYmd = (ymd, deltaDays) => {
+    const [y, m, d] = ymd.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+  };
   const fail = (errors) => { throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', errors); };
   const ownedPet = async (ownerId, petId) => {
     const pet = await models.pets.getByOwner(petId, ownerId);
@@ -78,6 +82,14 @@ function createHealthService({ models, config, clock = () => new Date() }) {
       return { deleted: true };
     },
 
+    async getVetOverview(vet) {
+      const t = today();
+      const weekEnd = addDaysYmd(t, 6);
+      const thirtyDaysAgo = addDaysYmd(t, -29);
+      const overview = await models.bookings.getVetOverview(vet.id, { today: t, weekEnd, thirtyDaysAgo });
+      return { today: t, ...overview };
+    },
+
     async listVetBookings(vet, query = {}) {
       const filters = {};
       const errors = {};
@@ -106,6 +118,15 @@ function createHealthService({ models, config, clock = () => new Date() }) {
         const q = String(query.q).trim();
         if (q.length > 60) errors.q = 'Từ khóa tìm kiếm tối đa 60 ký tự.';
         else if (q.length > 0) filters.q = q;
+      }
+      if (query.record !== undefined && query.record !== '') {
+        if (query.record !== 'none' && query.record !== 'done' && query.record !== 'needed') {
+          errors.record = 'Giá trị lọc bệnh án không hợp lệ (none, done hoặc needed).';
+        } else {
+          filters.record = query.record;
+          // `needed` do server tự áp điều kiện ngày (hôm nay theo config.timezone).
+          if (query.record === 'needed') filters.today = today();
+        }
       }
       if (Object.keys(errors).length) fail(errors);
       const { page, limit, offset } = parsePagination(query);

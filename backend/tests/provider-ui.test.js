@@ -11,7 +11,7 @@ const headerJsCode = fs.readFileSync(headerJsPath, 'utf8');
 const providersJsPath = path.resolve(__dirname, '../../frontend/js/pages/providers.js');
 const providersJsCode = fs.readFileSync(providersJsPath, 'utf8');
 
-test('Provider Nav: contains all 4 items and excludes Booking and AI assistant', () => {
+test('Provider Nav: contains all 5 items and excludes Booking and AI assistant', () => {
   let mainNavHtml = '';
   const mockNav = {
     _defaultNavHtml: '<a href="index.html">Trang chủ</a><a href="services.html">Dịch vụ</a>',
@@ -60,6 +60,10 @@ test('Provider Nav: contains all 4 items and excludes Booking and AI assistant',
 
   // Assert items in mainNavHtml
   assert.ok(mainNavHtml.includes('Trang chủ'), 'Must have Trang chủ');
+  assert.ok(mainNavHtml.includes('Tổng quan'), 'Must have Tổng quan');
+  assert.ok(mainNavHtml.indexOf('Trang chủ') < mainNavHtml.indexOf('Tổng quan'), 'Tổng quan sau Trang chủ');
+  assert.ok(mainNavHtml.indexOf('Tổng quan') < mainNavHtml.indexOf('Lịch hẹn'), 'Tổng quan trước Lịch hẹn');
+  assert.ok(mainNavHtml.includes('provider-dashboard.html'));
   assert.ok(mainNavHtml.includes('Dịch vụ của tôi'), 'Must have Dịch vụ của tôi');
   assert.ok(mainNavHtml.includes('Hồ sơ cơ sở'), 'Must have Hồ sơ cơ sở');
   assert.ok(mainNavHtml.includes('Quản lý bác sĩ'), 'Must have Quản lý bác sĩ');
@@ -88,3 +92,34 @@ test('Landing page bento: booking card has hidden attribute for staff roles (adm
   assert.ok(headerJsCode.includes('el.hidden = isStaff'), 'header.js must set hidden attribute on .bento2-booking for staff');
   assert.ok(landingJsCode.includes('isStaff'), 'landing.js must check isStaff for booking action buttons');
 });
+
+for (const role of ['customer', 'vet', 'admin', 'provider']) {
+  test(`Header (${role}): link tới provider-dashboard.html chỉ dành cho provider (nav + popover + drawer)`, () => {
+    const slots = { header: { innerHTML: '' }, drawer: { innerHTML: '' } };
+    let navHtml = '';
+    const mockNav = { _defaultNavHtml: '<a href="index.html">Trang chủ</a>', get innerHTML() { return navHtml; }, set innerHTML(v) { navHtml = v; } };
+    const sandbox = {
+      window: { location: { pathname: '/pages/account.html', search: '' }, addEventListener() {}, dispatchEvent() {}, matchMedia: () => ({ addEventListener() {} }) },
+      document: {
+        querySelector: (sel) => (sel === '.main-nav' ? mockNav : null),
+        querySelectorAll: (sel) => (sel === '[data-auth-slot="header"]' ? [slots.header] : []),
+        getElementById: () => null, addEventListener() {}
+      },
+      Fmt: { esc: (s) => String(s ?? ''), initials: () => 'AB', firstName: (n) => n },
+      AuthService: {
+        pageUrl: (f) => f, homeUrl: () => '../index.html',
+        currentUser: () => ({ id: 'u1', role, status: 'active', fullName: 'Người Test', email: 'x@y.vn', providerId: role === 'provider' ? 'c1' : undefined }),
+        refresh() {}
+      }
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(headerJsCode, sandbox);
+    const all = navHtml + slots.header.innerHTML;
+    if (role === 'provider') {
+      assert.ok(/provider-dashboard\.html/.test(navHtml), 'nav có Tổng quan');
+      assert.match(slots.header.innerHTML, /provider-dashboard\.html[^<]*<|provider-dashboard\.html">Bảng điều khiển/, 'popover có Bảng điều khiển → dashboard');
+    } else {
+      assert.ok(!/provider-dashboard\.html/.test(all), `${role} không có link tới provider-dashboard.html`);
+    }
+  });
+}

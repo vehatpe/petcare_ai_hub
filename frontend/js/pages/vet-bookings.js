@@ -16,6 +16,7 @@
     const listEl = document.getElementById('vetBookingsList');
     const filterForm = document.getElementById('vetFilterForm');
     const statusEl = document.getElementById('statusFilter');
+    const recordEl = document.getElementById('recordFilter');
     const fromEl = document.getElementById('fromDateFilter');
     const toEl = document.getElementById('toDateFilter');
     const searchEl = document.getElementById('searchFilter');
@@ -31,10 +32,45 @@
       }).format(new Date());
     }
 
+    const VALID_STATUSES = new Set(['pending', 'confirmed', 'completed', 'cancelled', 'no_show']);
+    const VALID_RECORDS = new Set(['none', 'done', 'needed']);
+    function isRealYmd(s) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
+      if (!m) return false;
+      const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+      return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+    }
+    function readUrlFilters() {
+      const q = new URLSearchParams(window.location.search);
+      const out = { status: '', record: '', from: '', to: '', any: false };
+      const st = q.get('status');
+      if (st && VALID_STATUSES.has(st)) { out.status = st; out.any = true; }
+      const rec = q.get('record');
+      if (rec && VALID_RECORDS.has(rec)) { out.record = rec; out.any = true; }
+      const date = q.get('date');
+      if (isRealYmd(date)) {
+        out.from = date;
+        out.to = date;
+        out.any = true;
+      } else {
+        if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
+        if (isRealYmd(q.get('to'))) { out.to = q.get('to'); out.any = true; }
+      }
+      return out;
+    }
+
     let searchTimer = null;
     const today = todayVnIso();
-    fromEl.value = today;
-    toEl.value = today;
+    const urlFilters = readUrlFilters();
+    if (urlFilters.any) {
+      if (statusEl) statusEl.value = urlFilters.status;
+      if (recordEl) recordEl.value = urlFilters.record;
+      fromEl.value = urlFilters.from;
+      toEl.value = urlFilters.to;
+    } else {
+      fromEl.value = today;
+      toEl.value = today;
+    }
 
     function updateQuickButtons() {
       const t = todayVnIso();
@@ -47,14 +83,14 @@
     }
 
     function buildQuery() {
-      const qs = new URLSearchParams();
-      if (statusEl.value) qs.set('status', statusEl.value);
-      if (fromEl.value) qs.set('from', fromEl.value);
-      if (toEl.value) qs.set('to', toEl.value);
+      const query = {};
+      if (statusEl.value) query.status = statusEl.value;
+      if (recordEl && recordEl.value) query.record = recordEl.value;
+      if (fromEl.value) query.from = fromEl.value;
+      if (toEl.value) query.to = toEl.value;
       const q = (searchEl.value || '').trim();
-      if (q) qs.set('q', q);
-      const s = qs.toString();
-      return s ? `?${s}` : '';
+      if (q) query.q = q;
+      return query;
     }
 
     function renderItem(b) {
@@ -91,9 +127,8 @@
     let currentPage = 1;
     let currentMeta = { page: 1, limit: 20, total: 0, totalPages: 1 };
 
-    function renderList(res) {
-      const data = res && res.data ? res.data : res;
-      const meta = res && res.meta ? res.meta : null;
+    function renderList(payload) {
+      const { data, meta } = payload && !Array.isArray(payload) ? payload : { data: payload, meta: null };
       const items = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
       currentMeta = meta || { page: currentPage, limit: 20, total: items.length, totalPages: 1 };
       if (!items.length) {
@@ -113,7 +148,7 @@
       updateQuickButtons();
       return Panel.load(
         listEl,
-        () => Api.get(`/vet/bookings${buildQuery()}`, { page: currentPage, limit: 20 }, { withMeta: true }),
+        () => Api.get('/vet/bookings', { ...buildQuery(), page: currentPage, limit: 20 }, { withMeta: true }),
         renderList,
         { loading: 'Đang tải lịch khám…' }
       );
@@ -125,6 +160,7 @@
     });
 
     statusEl.addEventListener('change', () => loadBookings(1));
+    if (recordEl) recordEl.addEventListener('change', () => loadBookings(1));
     fromEl.addEventListener('change', () => loadBookings(1));
     toEl.addEventListener('change', () => loadBookings(1));
     searchEl.addEventListener('input', () => {
