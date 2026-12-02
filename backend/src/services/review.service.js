@@ -65,21 +65,21 @@ function createReviewService({ models, config, clock = () => new Date() }) {
       let created;
       try {
         created = await models.transaction(async (tx) => {
-          const rev = await tx.reviews.create({
+          const rev = await models.reviews.create({
             id: reviewId,
             bookingId,
             userId: ownerId,
             providerId: booking.providerId,
             rating: value.rating,
             comment: value.comment
-          });
-          await tx.audit.log({
+          }, tx);
+          await models.audit.log({
             actorUserId: ownerId,
             action: 'review_created',
             targetType: 'Review',
             targetId: reviewId,
             detail: JSON.stringify({ rating: value.rating })
-          });
+          }, tx);
           return rev;
         });
       } catch (err) {
