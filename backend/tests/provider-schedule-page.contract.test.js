@@ -27,8 +27,9 @@ function scriptsOf(html) {
 
 function makeEl(id) {
   const listeners = new Map();
+  const subEls = new Map();
   const el = {
-    id, hidden: false, disabled: false, dataset: {}, className: '', value: '', attributes: {}, _html: '', _text: '',
+    id, hidden: false, disabled: false, open: false, dataset: {}, className: '', value: '', attributes: {}, _html: '', _text: '',
     style: { setProperty() {} },
     get innerHTML() { return this._html; },
     set innerHTML(v) { this._html = String(v ?? ''); this._text = this._html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); },
@@ -43,10 +44,16 @@ function makeEl(id) {
       const event = { type: t, target: ev.target || el, preventDefault() {}, ...ev };
       for (const fn of listeners.get(t) || []) fn(event);
     },
+    showModal() { this.open = true; },
+    close() { this.open = false; this.fire('close'); },
     querySelector(sel) {
       if (sel === '[data-panel-retry]' && this._html.includes('data-panel-retry')) {
         if (!this._retry) this._retry = makeEl('retry');
         return this._retry;
+      }
+      if (id === 'dialog' && ['#confirmTitle', '#confirmText', '[data-act="cancel"]', '[data-act="ok"]'].includes(sel)) {
+        if (!subEls.has(sel)) subEls.set(sel, makeEl(sel));
+        return subEls.get(sel);
       }
       return null;
     },
@@ -57,17 +64,24 @@ function makeEl(id) {
   return el;
 }
 
-async function openSchedulePage(app, session, { fetchOverride, confirmResult = true } = {}) {
+async function openSchedulePage(app, session, { fetchOverride } = {}) {
   const elements = new Map();
   const docListeners = new Map();
   const store = new Map();
+  const dialogs = [];
   if (session) {
     store.set('petcare_session', JSON.stringify(session));
   }
 
   const document = {
     documentElement: { classList: { add() {}, remove() {} }, dataset: {}, style: { setProperty() {} } },
-    body: { dataset: { pageAuth: 'provider' }, appendChild(c) { return c; } },
+    body: {
+      dataset: { pageAuth: 'provider' },
+      appendChild(c) {
+        if (c && c.id === 'dialog') dialogs.push(c);
+        return c;
+      }
+    },
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, makeEl(id));
       return elements.get(id);
@@ -146,11 +160,7 @@ async function openSchedulePage(app, session, { fetchOverride, confirmResult = t
     vm.runInContext(fs.readFileSync(file, 'utf8'), vmCtx, { filename: file });
   }
 
-  let confirmCalls = 0;
   let lastToast = null;
-  if (ctx.Dialog) {
-    ctx.Dialog.confirm = async () => { confirmCalls += 1; return confirmResult; };
-  }
   if (ctx.Toast) {
     ctx.Toast.success = (m) => { lastToast = { type: 'success', message: m }; };
     ctx.Toast.error = (m) => { lastToast = { type: 'error', message: m }; };
@@ -166,8 +176,14 @@ async function openSchedulePage(app, session, { fetchOverride, confirmResult = t
     document,
     elements,
     apiCalls,
-    get confirmCalls() { return confirmCalls; },
-    setConfirmResult(v) { confirmResult = v; },
+    dialogs,
+    async respondDialog(act) {
+      const dlg = dialogs[dialogs.length - 1];
+      assert.ok(dlg, 'Expected dialog to be opened');
+      dlg.fire('click', { target: { getAttribute: (k) => (k === 'data-act' ? act : null) } });
+      await new Promise((r) => setTimeout(r, 360));
+      return dlg;
+    },
     get lastToast() { return lastToast; },
     root() { return elements.get('scheduleRoot'); },
     lockAlert() { return elements.get('scheduleLockAlert'); },
@@ -285,23 +301,29 @@ test('provider-schedule.html contract', async (t) => {
     }
   });
 
-  await t.test('(e) tất cả thứ 0 khung -> cảnh báo + Dialog.confirm; hủy -> 0 PUT; xác nhận -> 1 PUT', async () => {
+  await t.test('(e) tất cả thứ 0 khung -> cảnh báo + Dialog.confirm thật; hủy -> 0 PUT; xác nhận -> 1 PUT', async () => {
     const { app, token, user } = await setupProvider();
     try {
-      const page = await openSchedulePage(app, { token, user }, { confirmResult: false });
+      const page = await openSchedulePage(app, { token, user });
       page.root().fire('change', { target: { name: 'scheduleMode', value: 'custom' } });
       for (let wd = 1; wd <= 7; wd += 1) page.clickAction('clear-all-day', { weekday: String(wd) });
       assert.ok(page.root().innerHTML.includes('Cơ sở sẽ không nhận bất kỳ lịch nào'));
 
       page.clickAction('save-weekly');
-      await new Promise((r) => setTimeout(r, 20));
-      assert.equal(page.confirmCalls, 1);
+      await new Promise((r) => setTimeout(r, 10));
+      const dlg1 = page.dialogs[page.dialogs.length - 1];
+      assert.equal(dlg1.querySelector('#confirmTitle').textContent, 'Xác nhận đóng cửa hoàn toàn');
+      assert.equal(dlg1.querySelector('#confirmText').textContent, 'Cơ sở sẽ không nhận bất kỳ lịch nào. Bạn có chắc chắn muốn lưu lịch này?');
+      assert.equal(dlg1.querySelector('[data-act="ok"]').textContent, 'Lưu lịch');
+      assert.equal(dlg1.querySelector('[data-act="cancel"]').textContent, 'Hủy');
+      await page.respondDialog('cancel');
       assert.equal(page.apiCalls.filter((c) => c.method === 'PUT').length, 0);
 
-      page.setConfirmResult(true);
       page.clickAction('save-weekly');
+      await new Promise((r) => setTimeout(r, 10));
+      await page.respondDialog('ok');
       await new Promise((r) => setTimeout(r, 30));
-      assert.equal(page.confirmCalls, 2);
+      assert.equal(page.dialogs.length, 2);
       assert.equal(page.apiCalls.filter((c) => c.method === 'PUT').length, 1);
     } finally {
       await app.close();
@@ -429,19 +451,26 @@ test('provider-schedule.html contract', async (t) => {
     }
   });
 
-  await t.test('(k) xóa ngày nghỉ: hủy confirm -> 0 DELETE; xác nhận -> DELETE, dòng biến mất; 404 -> toast + tải lại', async () => {
+  await t.test('(k) xóa ngày nghỉ: hủy confirm -> 0 DELETE; xác nhận -> DELETE, dòng biến mất', async () => {
     const { app, token, user } = await setupProvider(() => new Date('2026-12-07T02:00:00.000Z'));
     try {
       const created = await app.call('POST', '/provider/days-off', { token, body: { date: '2026-12-11', reason: 'Xóa thử' } });
       const id = created.data.dayOff.id;
 
-      const page = await openSchedulePage(app, { token, user }, { confirmResult: false });
+      const page = await openSchedulePage(app, { token, user });
       page.clickAction('remove-day-off', { id, date: '2026-12-11' });
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 10));
+      const dlg = page.dialogs[page.dialogs.length - 1];
+      assert.equal(dlg.querySelector('#confirmTitle').textContent, 'Xóa ngày nghỉ');
+      assert.equal(dlg.querySelector('#confirmText').textContent, 'Bạn có chắc chắn muốn xóa ngày nghỉ 11/12/2026?');
+      assert.equal(dlg.querySelector('[data-act="ok"]').textContent, 'Xóa');
+      assert.equal(dlg.querySelector('[data-act="cancel"]').textContent, 'Hủy');
+      await page.respondDialog('cancel');
       assert.equal(page.apiCalls.filter((c) => c.method === 'DELETE').length, 0);
 
-      page.setConfirmResult(true);
       page.clickAction('remove-day-off', { id, date: '2026-12-11' });
+      await new Promise((r) => setTimeout(r, 10));
+      await page.respondDialog('ok');
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(page.apiCalls.filter((c) => c.method === 'DELETE').length, 1);
       assert.equal(page.root().innerHTML.includes('Xóa thử'), false);
