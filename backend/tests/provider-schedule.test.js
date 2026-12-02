@@ -8,14 +8,14 @@ const { todayInTz, addDays, weekdayOf } = require('../src/utils/time');
 
 async function setupEnv(clockFn) {
   const app = await startTestApp(clockFn ? { clock: clockFn } : {});
-  const admin = await app.loginSeededAdmin();
+  const admin = await app.loginStaff('admin');
 
   const mkProvider = async (n) => {
     const email = `sched-p${n}@clinic.vn`;
     const reg = await app.call('POST', '/auth/register', {
       body: {
         role: 'provider', fullName: `Chủ ${n}`, email, phone: `09150000${n}0`, password: 'Password123!',
-        orgName: `Cơ sở ${n}`, orgType: 'clinic', orgArea: 'Quận 1, TP.HCM', licenseNo: `GP-S${n}`, taxCode: `03123458${n}0`
+        orgName: `Cơ sở ${n}`, orgType: 'clinic', orgArea: 'Quận 1, TP.HCM', licenseNo: `GP-S${n}`, taxCode: `031234567${n}`
       }
     });
     assert.equal(reg.status, 201);
@@ -25,7 +25,7 @@ async function setupEnv(clockFn) {
     const providerId = login.data.user.providerId;
     const svc = await app.call('POST', '/provider/services', {
       token,
-      body: { name: `Khám ${n}`, category: 'medical', price: 150000, durationMinutes: 30, slotCapacity: 1 }
+      body: { name: `Khám ${n}`, category: 'medical', priceVnd: 150000, unit: 'lượt khám', slotCapacity: 1 }
     });
     assert.equal(svc.status, 201);
     return { token, userId: login.data.user.id, providerId, serviceId: svc.data.id };
@@ -41,7 +41,7 @@ async function setupEnv(clockFn) {
   const cLogin = await app.call('POST', '/auth/login', { body: { identifier: cEmail, password: 'Password123!' } });
   const petRes = await app.call('POST', '/pets', {
     token: cLogin.data.token,
-    body: { name: 'Milo', species: 'dog', breed: 'Poodle', ageMonths: 12, weightKg: 4.5, gender: 'male' }
+    body: app.validPet({ name: 'Milo' })
   });
   assert.equal(petRes.status, 201);
 
@@ -67,7 +67,7 @@ test('Provider schedule & days off', async (t) => {
       assert.deepEqual(res.data.weekly[0].slots, TIME_SLOTS);
       assert.deepEqual(res.data.daysOff, []);
 
-      const tomorrow = addDays(todayInTz(new Date(), app.config.timezone), 1);
+      const tomorrow = addDays(todayInTz(app.clock.current, app.config.timezone), 1);
       const slotsRes = await app.call('GET', `/services/${pA.serviceId}/slots?date=${tomorrow}`);
       assert.equal(slotsRes.status, 200);
       assert.ok(slotsRes.data.every((s) => s.available === true && s.reason === null));
@@ -79,7 +79,7 @@ test('Provider schedule & days off', async (t) => {
   await t.test('(b) PUT custom: đóng chiều thứ Bảy -> slots closed, POST /bookings 409 slot_closed, khung sáng 201', async () => {
     const { app, pA, customer } = await setupEnv();
     try {
-      const today = todayInTz(new Date(), app.config.timezone);
+      const today = todayInTz(app.clock.current, app.config.timezone);
       const sat = nextWeekdayDate(today, 6);
       const morning = ['08:30', '09:30', '10:30'];
 
@@ -123,7 +123,7 @@ test('Provider schedule & days off', async (t) => {
   await t.test('(c) thứ không có dòng trong custom = đóng cả ngày', async () => {
     const { app, pA } = await setupEnv();
     try {
-      const today = todayInTz(new Date(), app.config.timezone);
+      const today = todayInTz(app.clock.current, app.config.timezone);
       const sun = nextWeekdayDate(today, 7);
       await app.call('PUT', '/provider/schedule', {
         token: pA.token,
@@ -154,7 +154,7 @@ test('Provider schedule & days off', async (t) => {
   await t.test('(e) ngày nghỉ: reason day_off, đặt lịch 409; xóa ngày nghỉ thì mở lại', async () => {
     const { app, pA, customer } = await setupEnv();
     try {
-      const today = todayInTz(new Date(), app.config.timezone);
+      const today = todayInTz(app.clock.current, app.config.timezone);
       const offDate = addDays(today, 2);
       const addRes = await app.call('POST', '/provider/days-off', {
         token: pA.token,
@@ -186,7 +186,7 @@ test('Provider schedule & days off', async (t) => {
   await t.test('(f) affectedBookings đếm đúng pending+confirmed, bỏ cancelled; lịch đã có KHÔNG bị đổi trạng thái', async () => {
     const { app, pA, customer } = await setupEnv();
     try {
-      const today = todayInTz(new Date(), app.config.timezone);
+      const today = todayInTz(app.clock.current, app.config.timezone);
       const targetDate = addDays(today, 3);
       const b1 = await app.call('POST', '/bookings', {
         token: customer.token,
@@ -215,7 +215,9 @@ test('Provider schedule & days off', async (t) => {
       assert.equal(addRes.data.affectedBookings, 2);
 
       const listRes = await app.call('GET', '/provider/bookings', { token: pA.token });
-      const statuses = new Map(listRes.data.map((x) => [x.id, x.status]));
+      assert.equal(listRes.status, 200);
+      const rows = Array.isArray(listRes.data) ? listRes.data : listRes.data.items;
+      const statuses = new Map(rows.map((x) => [x.id, x.status]));
       assert.equal(statuses.get(b1.data.id), 'pending');
       assert.equal(statuses.get(b2.data.id), 'confirmed');
       assert.equal(statuses.get(b3.data.id), 'cancelled');
@@ -227,7 +229,7 @@ test('Provider schedule & days off', async (t) => {
   await t.test('(g) validate: weekday lạ/trùng, slot lạ/trùng, ngày quá khứ, quá 365 ngày, reason 201, trùng ngày 409, vượt giới hạn 409', async () => {
     const { app, pA } = await setupEnv();
     try {
-      const today = todayInTz(new Date(), app.config.timezone);
+      const today = todayInTz(app.clock.current, app.config.timezone);
 
       const badWd = await app.call('PUT', '/provider/schedule', {
         token: pA.token,
@@ -291,7 +293,7 @@ test('Provider schedule & days off', async (t) => {
   await t.test('(h) cô lập: provider A không xóa được ngày nghỉ của B (404), lịch của A không ảnh hưởng B', async () => {
     const { app, pA, pB } = await setupEnv();
     try {
-      const today = todayInTz(new Date(), app.config.timezone);
+      const today = todayInTz(app.clock.current, app.config.timezone);
       const d = addDays(today, 4);
       const bOff = await app.call('POST', '/provider/days-off', { token: pB.token, body: { date: d } });
       assert.equal(bOff.status, 201);
@@ -314,10 +316,19 @@ test('Provider schedule & days off', async (t) => {
       assert.equal((await app.call('GET', '/provider/schedule', { token: customer.token })).status, 403);
       assert.equal((await app.call('GET', '/provider/schedule', { token: admin.token })).status, 403);
 
-      await app.call('POST', `/admin/users/${pA.userId}/lock`, { token: admin.token });
+      // Khóa cơ sở nhưng giữ tài khoản active để request vượt qua authenticate và chạm cổng cơ sở.
+      app.testHelpers.state.providers.find((p) => p.id === pA.providerId).isActive = false;
       const lockedPut = await app.call('PUT', '/provider/schedule', { token: pA.token, body: { custom: false } });
       assert.equal(lockedPut.status, 403);
       assert.equal(lockedPut.body.code, 'facility_inactive');
+      const lockedDay = await app.call('POST', '/provider/days-off', { token: pA.token, body: { date: addDays(todayInTz(app.clock.current, app.config.timezone), 2) } });
+      assert.equal(lockedDay.status, 403);
+      assert.equal(lockedDay.body.code, 'facility_inactive');
+
+      // Tài khoản bị admin khóa thì bị chặn ngay ở bước xác thực (mã 'disabled'), không tới cổng cơ sở.
+      const adminCtl = await app.call('POST', `/admin/users/${pA.userId}/disable`, { token: admin.token });
+      assert.equal(adminCtl.status, 200);
+      assert.equal((await app.call('GET', '/provider/schedule', { token: pA.token })).status, 403);
     } finally {
       await app.close();
     }
@@ -377,7 +388,7 @@ test('Provider schedule & days off', async (t) => {
   await t.test('(l) audit: có schedule_updated/day_off_added/day_off_removed, Detail là chuỗi, không chứa reason tự do', async () => {
     const { app, pA } = await setupEnv();
     try {
-      const today = todayInTz(new Date(), app.config.timezone);
+      const today = todayInTz(app.clock.current, app.config.timezone);
       const d = addDays(today, 2);
       await app.call('PUT', '/provider/schedule', { token: pA.token, body: { custom: false } });
       const off = await app.call('POST', '/provider/days-off', {
@@ -386,7 +397,7 @@ test('Provider schedule & days off', async (t) => {
       });
       await app.call('DELETE', `/provider/days-off/${off.data.dayOff.id}`, { token: pA.token });
 
-      const logs = app.models._state().auditLogs;
+      const logs = app.testHelpers.state.auditLogs;
       const actions = logs.map((l) => l.action);
       assert.ok(actions.includes('schedule_updated'));
       assert.ok(actions.includes('day_off_added'));

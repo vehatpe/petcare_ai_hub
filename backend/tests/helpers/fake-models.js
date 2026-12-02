@@ -5,7 +5,7 @@
  * without SQL Server. It mimics the DB rules the services rely on: unique email/phone,
  * pet limit, per-owner scoping, cascade on pet delete, booking capacity + pet-clash check.
  */
-const { AppError, DuplicateError, LimitError } = require('../../src/utils/errors');
+const { AppError, DuplicateError, LimitError, conflict } = require('../../src/utils/errors');
 const { buildMeta } = require('../../src/utils/pagination');
 
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
@@ -1067,7 +1067,7 @@ function createFakeModels() {
       },
       async addDayOff(providerId, { date, reason }) {
         if (s.providerDaysOff.some((d) => d.providerId === providerId && d.date === date)) {
-          throw AppError.conflict('Ngày nghỉ này đã được thiết lập.', { date: 'Ngày nghỉ này đã tồn tại.' }, 'day_off_exists');
+          throw conflict('Ngày nghỉ này đã được thiết lập.', { date: 'Ngày nghỉ này đã tồn tại.' }, 'day_off_exists');
         }
         const item = { id: nextDayOffId++, providerId, date, reason: reason || null };
         s.providerDaysOff.push(item);

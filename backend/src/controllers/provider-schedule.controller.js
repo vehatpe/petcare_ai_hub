@@ -1,37 +1,28 @@
 'use strict';
-const { ok } = require('../utils/http');
+const { wrap, ok } = require('../utils/http');
 
-function createProviderScheduleController(scheduleService) {
-  return {
-    getSchedule: async (req, res, next) => {
-      try {
-        return ok(res, await scheduleService.getSchedule(req.user));
-      } catch (e) {
-        return next(e);
-      }
-    },
-    updateSchedule: async (req, res, next) => {
-      try {
-        return ok(res, await scheduleService.updateSchedule(req.user, req.body), 'Đã cập nhật lịch làm việc.');
-      } catch (e) {
-        return next(e);
-      }
-    },
-    addDayOff: async (req, res, next) => {
-      try {
-        return ok(res, await scheduleService.addDayOff(req.user, req.body), 'Đã thêm ngày nghỉ.', 201);
-      } catch (e) {
-        return next(e);
-      }
-    },
-    removeDayOff: async (req, res, next) => {
-      try {
-        return ok(res, await scheduleService.removeDayOff(req.user, req.params.id), 'Đã xóa ngày nghỉ.');
-      } catch (e) {
-        return next(e);
-      }
-    }
-  };
-}
+module.exports = ({ providerScheduleService }) => ({
+  getSchedule: wrap(async (req, res) => {
+    const data = await providerScheduleService.getSchedule(req.user);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data);
+  }),
 
-module.exports = { createProviderScheduleController };
+  updateSchedule: wrap(async (req, res) => {
+    const data = await providerScheduleService.updateSchedule(req.user, req.body);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Đã cập nhật lịch làm việc.');
+  }),
+
+  addDayOff: wrap(async (req, res) => {
+    const data = await providerScheduleService.addDayOff(req.user, req.body);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Đã thêm ngày nghỉ.', 201);
+  }),
+
+  removeDayOff: wrap(async (req, res) => {
+    const data = await providerScheduleService.removeDayOff(req.user, req.params.id);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Đã xóa ngày nghỉ.');
+  })
+});
