@@ -4,10 +4,9 @@ const { validation, notFound, conflict } = require('../utils/errors');
 const { validateBooking, isUuid } = require('../utils/validators');
 const { nowInTz } = require('../utils/time');
 const { parsePagination, buildMeta } = require('../utils/pagination');
-const { assertTransition, minutesUntil, TERMINAL_STATUSES } = require('../utils/booking-state');
+const { assertTransition, minutesUntil, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 
 const VALID_SCOPES = new Set(['all', 'upcoming', 'history']);
-const VALID_BOOKING_STATUSES = new Set(['pending', 'confirmed', 'completed', 'cancelled', 'no_show']);
 function isYmd(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const d = new Date(`${s}T00:00:00.000Z`);

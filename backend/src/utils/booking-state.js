@@ -12,6 +12,7 @@ const TRANSITIONS = {
   no_show: []
 };
 
+const VALID_BOOKING_STATUSES = new Set(Object.keys(TRANSITIONS));
 const TERMINAL_STATUSES = new Set(['completed', 'cancelled', 'no_show']);
 const TERMINAL = Object.freeze(['completed', 'cancelled', 'no_show']);
 
@@ -71,6 +72,7 @@ function minutesUntil(date, time, clock = () => new Date(), tz = 'Asia/Ho_Chi_Mi
 
 module.exports = {
   TRANSITIONS,
+  VALID_BOOKING_STATUSES,
   TERMINAL,
   TERMINAL_STATUSES,
   canTransition,

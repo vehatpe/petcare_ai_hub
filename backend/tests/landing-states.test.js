@@ -656,10 +656,14 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       assert.equal(text.includes('Duyệt đối tác'), false, 'provider nav must not include Duyệt đối tác');
     });
 
-    await subTest.test('vet -> chỉ có Trang chủ', () => {
+    await subTest.test('vet -> Trang chủ, Tổng quan, Lịch khám của tôi; không có Đặt lịch hẹn/Duyệt đối tác/Quản lý bác sĩ', () => {
       const nav = runHeaderInVm({ fullName: 'Dr. Vet', role: 'vet' }, '/pages/booking.html');
       const text = nav.textContent;
       assert.ok(text.includes('Trang chủ'), 'vet nav must include Trang chủ');
+      assert.ok(text.includes('Tổng quan'), 'vet nav must include Tổng quan');
+      assert.ok(text.includes('Lịch khám của tôi'), 'vet nav must include Lịch khám của tôi');
+      assert.ok(text.indexOf('Trang chủ') < text.indexOf('Tổng quan'), 'Trang chủ trước Tổng quan');
+      assert.ok(text.indexOf('Tổng quan') < text.indexOf('Lịch khám của tôi'), 'Tổng quan trước Lịch khám của tôi');
       assert.equal(text.includes('Đặt lịch hẹn'), false, 'vet nav must not include Đặt lịch hẹn');
       assert.equal(text.includes('Duyệt đối tác'), false, 'vet nav must not include Duyệt đối tác');
       assert.equal(text.includes('Quản lý bác sĩ'), false, 'vet nav must not include Quản lý bác sĩ');

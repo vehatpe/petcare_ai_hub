@@ -146,3 +146,85 @@ test('S33 Việc 1+2: GET /vet/overview & record filter', async (t) => {
   assert.equal(recBad.status, 422);
   assert.ok(recBad.body.errors.record);
 });
+
+test('S33.1 G1: GET /vet/bookings?record=needed khớp đúng thẻ needsRecord', async (t) => {
+  const app = await startTestApp();
+  t.after(app.close);
+  const admin = await app.loginStaff('admin');
+  const prov = await makeProviderAndVet(app, admin, 1, 'Phòng Khám A');
+  const vet = await prov.createVet(1);
+  const cust = await app.registerCustomer();
+  const st = app.testHelpers.state;
+  const today = nowInTz(app.clock.current, app.config.timezone).date;
+  const petId = '11111111-1111-4111-8111-111111111111';
+  st.pets.push({ id: petId, ownerId: cust.user.id, name: 'Mimi', species: 'cat' });
+  const ids = {};
+  let seq = 0;
+  const addBk = (key, date, status) => {
+    seq += 1;
+    const id = `c${String(seq).padStart(7, '0')}-0000-4000-8000-000000000000`;
+    ids[key] = id;
+    st.bookings.push({
+      id, code: `BK-N${seq}`, vetId: vet.user.id, providerId: prov.providerId, ownerId: cust.user.id,
+      petId, petName: 'Mimi', serviceName: 'Khám', date, time: `0${seq}:00`.slice(-5), status, notes: ''
+    });
+  };
+  addBk('confToday', today, 'confirmed');
+  addBk('doneToday', today, 'completed');
+  addBk('confPast', addDays(today, -3), 'confirmed');
+  addBk('pending', today, 'pending');
+  addBk('cancelled', today, 'cancelled');
+  addBk('noShow', today, 'no_show');
+  addBk('future', addDays(today, 2), 'confirmed');
+  // đã có bệnh án -> không "cần"
+  addBk('recorded', today, 'confirmed');
+  st.records.push({ id: 'r1', bookingId: ids.recorded, petId, vetId: vet.user.id, visitDate: today });
+
+  const ov = await app.call('GET', '/vet/overview', { token: vet.token });
+  assert.equal(ov.data.bookings.needsRecord, 3);
+
+  const needed = await app.call('GET', '/vet/bookings?record=needed', { token: vet.token });
+  assert.equal(needed.status, 200);
+  assert.equal(needed.body.meta.total, ov.data.bookings.needsRecord, 'danh sách khớp số trên thẻ');
+  assert.deepEqual(needed.data.items.map((x) => x.id).sort(), [ids.confToday, ids.doneToday, ids.confPast].sort());
+  for (const it of needed.data.items) {
+    assert.ok(it.status === 'confirmed' || it.status === 'completed');
+    assert.equal(it.hasMedicalRecord, false);
+    assert.ok(it.date <= today);
+  }
+  const present = new Set(needed.data.items.map((x) => x.id));
+  for (const k of ['pending', 'cancelled', 'noShow', 'future', 'recorded']) assert.ok(!present.has(ids[k]), `${k} không thuộc needed`);
+
+  // lỗi cũ: record=none trả nhiều hơn hẳn
+  const none = await app.call('GET', '/vet/bookings?record=none', { token: vet.token });
+  assert.ok(none.body.meta.total > needed.body.meta.total);
+
+  // phân trang vẫn cho total đúng
+  const page = await app.call('GET', '/vet/bookings?record=needed&limit=1', { token: vet.token });
+  assert.equal(page.data.items.length, 1);
+  assert.equal(page.body.meta.total, 3);
+
+  // giao với status / from / to
+  const inter = await app.call('GET', '/vet/bookings?record=needed&status=completed', { token: vet.token });
+  assert.equal(inter.status, 200, JSON.stringify(inter.body));
+  assert.deepEqual(inter.data.items.map((x) => x.id), [ids.doneToday]);
+  const range = await app.call('GET', `/vet/bookings?record=needed&from=${today}&to=${today}`, { token: vet.token });
+  assert.equal(range.status, 200, JSON.stringify(range.body));
+  assert.equal(range.body.meta.total, 2);
+  const fut = await app.call('GET', `/vet/bookings?record=needed&date=${addDays(today, 2)}`, { token: vet.token });
+  assert.equal(fut.body.meta.total, 0, 'lịch tương lai không bao giờ vào needed dù lọc đúng ngày đó');
+
+  // ghi 1 bệnh án -> giảm 1
+  const w = await app.call('POST', `/vet/bookings/${ids.confToday}/medical-record`, {
+    token: vet.token, body: { subjective: 'a', objective: 'b', assessment: 'c', plan: 'd' }
+  });
+  assert.equal(w.status, 201);
+  const after = await app.call('GET', '/vet/bookings?record=needed', { token: vet.token });
+  assert.equal(after.body.meta.total, 2);
+  assert.equal((await app.call('GET', '/vet/overview', { token: vet.token })).data.bookings.needsRecord, 2);
+
+  // giá trị lạ -> 422; thông điệp liệt kê đủ 3 giá trị
+  const bad = await app.call('GET', '/vet/bookings?record=lạ', { token: vet.token });
+  assert.equal(bad.status, 422);
+  assert.match(bad.body.errors.record, /needed/);
+});

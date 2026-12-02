@@ -558,10 +558,13 @@ Request body:
   }
 }
 ```
+- `bookings.needsRecord`: số lịch "cần ghi bệnh án" (`confirmed`/`completed`, chưa có bệnh án, `date <= today`); danh sách tương ứng: `GET /vet/bookings?record=needed`.
 - **Lỗi:** `401` (chưa đăng nhập), `403` (không phải `vet` hoặc tài khoản bị khóa/`mustChangePassword`).
 
 ### `GET /vet/bookings`
-- **Query bổ sung (S33):** `record=none|done` (`none`: chưa có bệnh án; `done`: đã có bệnh án; giá trị khác trả `422` `errors.record`).
+- **Query bổ sung (S33, S33.1):** `record=none|done|needed`; giá trị khác trả `422` `errors.record`.
+  - `none`: lịch chưa có bệnh án (mọi trạng thái, mọi ngày). `done`: lịch đã có bệnh án.
+  - `needed`: **"cần ghi bệnh án"** — lịch được gán cho bác sĩ có `status` là `confirmed`/`completed`, chưa có bệnh án và `date <= hôm nay` (theo `config.timezone`). Server tự áp điều kiện; `meta.total` luôn bằng `bookings.needsRecord` của `GET /vet/overview`. Các bộ lọc `status`/`date`/`from`/`to`/`q` gửi kèm vẫn được áp chồng (giao của hai điều kiện).
 
 ## Tổng quan cơ sở & nguồn dữ liệu hồ sơ (S32 — F-3)
 
