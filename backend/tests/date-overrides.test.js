@@ -53,14 +53,14 @@ test('S37 date overrides & vet too_early', async (t) => {
   const d3 = addDays(today, 4); // 2026-07-05
 
   await t.test('(a) legacy row without mode defaults to closed', async () => {
-    app.state.providerDaysOff.push({ id: 9001, providerId: pA.providerId, date: d1, reason: 'Cũ' });
+    app.testHelpers.state.providerDaysOff.push({ id: 9001, providerId: pA.providerId, date: d1, reason: 'Cũ' });
     const sched = await app.call('GET', '/provider/schedule', { token: pA.token });
     assert.equal(sched.status, 200);
     assert.equal(sched.data.limits.rangeMaxDays, 60);
     const found = sched.data.daysOff.find((x) => x.date === d1);
     assert.equal(found.mode, 'closed');
     assert.deepEqual(found.slots, []);
-    const sl = await app.call('GET', `/catalog/services/${pA.serviceId}/slots?date=${d1}`);
+    const sl = await app.call('GET', `/services/${pA.serviceId}/slots?date=${d1}`);
     assert.equal(sl.status, 200);
     assert.ok(sl.data.every((s) => s.available === false && s.reason === 'day_off' && s.note === 'Cũ'));
     await app.call('DELETE', `/provider/days-off/9001`, { token: pA.token });
@@ -81,7 +81,7 @@ test('S37 date overrides & vet too_early', async (t) => {
     assert.equal(ov.data.dayOff.mode, 'custom');
     assert.deepEqual(ov.data.dayOff.slots, ['14:00']);
 
-    const sl = await app.call('GET', `/catalog/services/${pA.serviceId}/slots?date=${d1}`);
+    const sl = await app.call('GET', `/services/${pA.serviceId}/slots?date=${d1}`);
     assert.equal(sl.status, 200);
     const s14 = sl.data.find((x) => x.time === '14:00');
     assert.equal(s14.available, true);
@@ -106,7 +106,7 @@ test('S37 date overrides & vet too_early', async (t) => {
       body: { date: d2, mode: 'custom', slots: ['08:30'], reason: 'Chỉ mở sáng' }
     });
     assert.equal(ov.status, 201);
-    const sl = await app.call('GET', `/catalog/services/${pA.serviceId}/slots?date=${d2}`);
+    const sl = await app.call('GET', `/services/${pA.serviceId}/slots?date=${d2}`);
     const s09 = sl.data.find((x) => x.time === '09:30');
     assert.equal(s09.available, false);
     assert.equal(s09.reason, 'closed');
@@ -176,28 +176,28 @@ test('S37 date overrides & vet too_early', async (t) => {
       token: pB.token, body: { date: d2, mode: 'closed' }
     });
     assert.equal(single.status, 201);
-    const countBefore = app.state.providerDaysOff.filter((x) => x.providerId === pB.providerId).length;
+    const countBefore = app.testHelpers.state.providerDaysOff.filter((x) => x.providerId === pB.providerId).length;
     const rangeRes = await app.call('POST', '/provider/days-off', {
       token: pB.token, body: { from: d1, to: d3, mode: 'custom', slots: ['08:30'] }
     });
     assert.equal(rangeRes.status, 409);
     assert.equal(rangeRes.body.code, 'day_off_exists');
     assert.deepEqual(rangeRes.body.errors.date, [d2]);
-    const countAfter = app.state.providerDaysOff.filter((x) => x.providerId === pB.providerId).length;
+    const countAfter = app.testHelpers.state.providerDaysOff.filter((x) => x.providerId === pB.providerId).length;
     assert.equal(countAfter, countBefore);
     await app.call('DELETE', `/provider/days-off/${single.data.dayOff.id}`, { token: pB.token });
   });
 
   await t.test('(g) limit_reached counts incoming range size', async () => {
     for (let i = 0; i < 198; i += 1) {
-      app.state.providerDaysOff.push({ id: 50000 + i, providerId: pB.providerId, date: addDays(today, 100 + i), mode: 'closed', slots: [] });
+      app.testHelpers.state.providerDaysOff.push({ id: 50000 + i, providerId: pB.providerId, date: addDays(today, 100 + i), mode: 'closed', slots: [] });
     }
     const res = await app.call('POST', '/provider/days-off', {
       token: pB.token, body: { from: d1, to: d3, mode: 'closed' } // +3 > 200
     });
     assert.equal(res.status, 409);
     assert.equal(res.body.code, 'limit_reached');
-    app.state.providerDaysOff = app.state.providerDaysOff.filter((x) => x.providerId !== pB.providerId);
+    app.testHelpers.state.providerDaysOff = app.testHelpers.state.providerDaysOff.filter((x) => x.providerId !== pB.providerId);
   });
 
   await t.test('(h) PUT /provider/days-off/:id: closed<->custom, past -> 409 day_off_past, other/unknown -> 404', async () => {
@@ -227,7 +227,7 @@ test('S37 date overrides & vet too_early', async (t) => {
       token: pA.token, body: { mode: 'closed' }
     })).status, 404);
 
-    app.state.providerDaysOff.push({ id: 9002, providerId: pA.providerId, date: addDays(today, -1), mode: 'closed', slots: [] });
+    app.testHelpers.state.providerDaysOff.push({ id: 9002, providerId: pA.providerId, date: addDays(today, -1), mode: 'closed', slots: [] });
     const pastRes = await app.call('PUT', '/provider/days-off/9002', {
       token: pA.token, body: { mode: 'closed' }
     });
@@ -255,19 +255,19 @@ test('S37 date overrides & vet too_early', async (t) => {
     });
     assert.equal(upd.status, 200);
     assert.equal(upd.data.affectedBookings, 2); // b08 + b14
-    assert.equal(app.state.bookings.find((x) => x.id === b08.id).status, 'pending');
-    assert.equal(app.state.bookings.find((x) => x.id === b14.id).status, 'pending');
+    assert.equal(app.testHelpers.state.bookings.find((x) => x.id === b08.id).status, 'pending');
+    assert.equal(app.testHelpers.state.bookings.find((x) => x.id === b14.id).status, 'pending');
     await app.call('DELETE', `/provider/days-off/${ov.data.dayOff.id}`, { token: pA.token });
   });
 
   await t.test('(j) slots() note is reason or null', async () => {
     const dNote = addDays(today, 20);
-    const sl0 = await app.call('GET', `/catalog/services/${pA.serviceId}/slots?date=${dNote}`);
+    const sl0 = await app.call('GET', `/services/${pA.serviceId}/slots?date=${dNote}`);
     assert.ok(sl0.data.every((s) => s.note === null));
     const ov = await app.call('POST', '/provider/days-off', {
       token: pA.token, body: { date: dNote, mode: 'closed', reason: 'Bảo trì' }
     });
-    const sl1 = await app.call('GET', `/catalog/services/${pA.serviceId}/slots?date=${dNote}`);
+    const sl1 = await app.call('GET', `/services/${pA.serviceId}/slots?date=${dNote}`);
     assert.ok(sl1.data.every((s) => s.note === 'Bảo trì' && s.reason === 'day_off'));
     await app.call('DELETE', `/provider/days-off/${ov.data.dayOff.id}`, { token: pA.token });
   });
@@ -302,7 +302,7 @@ test('S37 date overrides & vet too_early', async (t) => {
     const vetLogin = await app.call('POST', '/auth/login', { body: { identifier: 'ov-vet-lock@clinic.vn', password: 'Password123!' } });
     assert.equal((await app.call('POST', '/provider/days-off', { token: vetLogin.data.token, body: { date: d1 } })).status, 403);
 
-    const prov = app.state.providers.find((x) => x.id === pA.providerId);
+    const prov = app.testHelpers.state.providers.find((x) => x.id === pA.providerId);
     prov.isActive = false;
     assert.equal((await app.call('GET', '/provider/schedule', { token: pA.token })).status, 200);
     const postInact = await app.call('POST', '/provider/days-off', { token: pA.token, body: { date: d1 } });
@@ -314,7 +314,7 @@ test('S37 date overrides & vet too_early', async (t) => {
   await t.test('(m) tenant isolation between pA and pB', async () => {
     const ovA = await app.call('POST', '/provider/days-off', { token: pA.token, body: { date: d3, mode: 'closed' } });
     assert.equal(ovA.status, 201);
-    const slB = await app.call('GET', `/catalog/services/${pB.serviceId}/slots?date=${d3}`);
+    const slB = await app.call('GET', `/services/${pB.serviceId}/slots?date=${d3}`);
     assert.ok(slB.data.every((s) => s.available === true));
     assert.equal((await app.call('PUT', `/provider/days-off/${ovA.data.dayOff.id}`, { token: pB.token, body: { mode: 'closed' } })).status, 404);
     assert.equal((await app.call('DELETE', `/provider/days-off/${ovA.data.dayOff.id}`, { token: pB.token })).status, 404);
@@ -332,31 +332,31 @@ test('S37 date overrides & vet too_early', async (t) => {
   });
 
   await t.test('(o) audit log: one row per range, string Detail without reason, rollback on audit failure', async () => {
-    const beforeLen = app.state.auditLogs.length;
+    const beforeLen = app.testHelpers.state.auditLogs.length;
     const ov = await app.call('POST', '/provider/days-off', {
       token: pA.token, body: { from: addDays(today, 30), to: addDays(today, 31), mode: 'custom', slots: ['08:30'], reason: 'Bí mật nội bộ' }
     });
     assert.equal(ov.status, 201);
-    assert.equal(app.state.auditLogs.length, beforeLen + 1);
-    const log = app.state.auditLogs[app.state.auditLogs.length - 1];
+    assert.equal(app.testHelpers.state.auditLogs.length, beforeLen + 1);
+    const log = app.testHelpers.state.auditLogs[app.testHelpers.state.auditLogs.length - 1];
     assert.equal(log.action, 'day_off_added');
     assert.equal(typeof log.detail, 'string');
     assert.ok(!log.detail.includes('Bí mật'));
 
     await app.call('PUT', `/provider/days-off/${ov.data.dayOff.id}`, { token: pA.token, body: { mode: 'closed' } });
-    assert.equal(app.state.auditLogs[app.state.auditLogs.length - 1].action, 'day_off_updated');
+    assert.equal(app.testHelpers.state.auditLogs[app.testHelpers.state.auditLogs.length - 1].action, 'day_off_updated');
 
     await app.call('DELETE', `/provider/days-off/${ov.data.dayOff.id}`, { token: pA.token });
-    assert.equal(app.state.auditLogs[app.state.auditLogs.length - 1].action, 'day_off_removed');
+    assert.equal(app.testHelpers.state.auditLogs[app.testHelpers.state.auditLogs.length - 1].action, 'day_off_removed');
 
     const origLog = app.models.audit.log;
     app.models.audit.log = async () => { throw new Error('audit_boom'); };
-    const countBefore = app.state.providerDaysOff.length;
+    const countBefore = app.testHelpers.state.providerDaysOff.length;
     const failRes = await app.call('POST', '/provider/days-off', {
       token: pA.token, body: { date: addDays(today, 35), mode: 'closed' }
     });
     assert.equal(failRes.status, 500);
-    assert.equal(app.state.providerDaysOff.length, countBefore);
+    assert.equal(app.testHelpers.state.providerDaysOff.length, countBefore);
     app.models.audit.log = origLog;
   });
 
