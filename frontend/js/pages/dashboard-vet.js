@@ -31,16 +31,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const species = b.petSpecies ? ` (${PetService.speciesLabel(b.petSpecies)})` : '';
     const statusText = STATUS_LABEL[b.status] || b.status;
     return `
-      <li class="booking-item">
-        <div class="booking-item-main">
-          <div class="booking-item-top">
-            <span class="booking-date">${esc(b.date)} · ${esc(b.time)}</span>
+      <li class="vet-booking-item">
+        <div class="vet-booking-item-main">
+          <div class="vet-booking-item-top">
+            <span class="vet-booking-date">${esc(b.date)} · ${esc(b.time)}</span>
             <span class="badge">${esc(statusText)}</span>
           </div>
-          <div class="booking-service">${esc(b.serviceName)}</div>
-          <div class="booking-pet">${esc(b.petName)}${esc(species)}</div>
+          <div class="vet-booking-service">${esc(b.serviceName)}</div>
+          <div class="vet-booking-pet">${esc(b.petName)}${esc(species)}</div>
         </div>
-        <div class="booking-item-actions">
+        <div class="vet-booking-item-actions">
           <a class="btn btn-outline btn-sm" href="vet-booking.html?id=${encodeURIComponent(b.id)}">Mở hồ sơ khám</a>
         </div>
       </li>`;
