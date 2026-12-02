@@ -371,7 +371,7 @@ module.exports = (db) => {
       if (filters.record === 'none') {
         where.push(NO_RECORD_SQL);
       } else if (filters.record === 'needed') {
-                where.push(NEEDS_RECORD_SQL);
+        where.push(NEEDS_RECORD_SQL);
         params.today = [T.ymd, filters.today];
       } else if (filters.record === 'done') {
         where.push('EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)');
