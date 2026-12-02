@@ -610,3 +610,17 @@ Request body:
 - `DELETE /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Xóa ngày nghỉ thuộc cơ sở của người gọi (`404` nếu không tồn tại hoặc thuộc cơ sở khác). Ghi `AuditLog` `day_off_removed`.
 - `GET /services/:id/slots?date=`: Mỗi phần tử trả `{ time, available, reason }` với `reason` là `null` hoặc `'day_off' | 'closed' | 'past' | 'full'` (ưu tiên `day_off > closed > past > full`).
 - `POST /bookings`: Nếu khung giờ đóng hoặc ngày nghỉ, trả `409` với mã `slot_closed`.
+
+---
+
+## Đánh giá sau dịch vụ (S36 — Giai đoạn F-4)
+
+- **Quy tắc chung:** Chỉ chủ của lịch hẹn ở trạng thái `completed`, không phải cơ sở mẫu (`IsSample = 0`), có `ProviderId`, và còn trong **30 ngày** kể từ `BookingDate` (tính theo `APP_TIMEZONE`: ngày thứ 30 còn được, ngày thứ 31 hết hạn) mới được đánh giá. Mỗi lịch hẹn tối đa **1** đánh giá; không hỗ trợ sửa hoặc xóa (không có `PUT`/`DELETE`). Tên người đánh giá hiển thị công khai được rút gọn (`"Nguyễn Văn An"` → `"Nguyễn A."`, 1 từ giữ nguyên, rỗng → `"Ẩn danh"`), không lộ email, SĐT hay `userId`.
+- `POST /bookings/:id/review` *(role: `customer`, `uuidParam('id')`)*: Body `{ rating: 1..5, comment?: string }` (`comment` trim, tối đa 500 ký tự, rỗng → `null`). Trả `201` `{ review: { id, bookingId, rating, comment, createdAt } }`. Ghi `AuditLog` `review_created` (`Detail` JSON chỉ gồm `{ rating }`, không chứa `comment`).
+  - Lỗi: `422` (`errors.rating` / `errors.comment`); `404` nếu lịch không tồn tại hoặc không thuộc người gọi; `409` với mã `not_reviewable` (cơ sở mẫu / thiếu `ProviderId`), `not_completed` (trạng thái ≠ `completed`), `review_window_closed` (quá 30 ngày), `already_reviewed` (đã có đánh giá).
+- `GET /providers/:id/reviews` *(công khai, phân trang `page`/`limit`, mới nhất trước)*: Trả `data: { summary: { avg, count }, items: [{ id, rating, comment, reviewerName, createdAt }] }` và `meta` cấp ngoài. `avg` làm tròn 1 chữ số thập phân, `null` khi `count = 0`. Cơ sở không tồn tại hoặc `IsActive = 0` → `404`; cơ sở mẫu → `200` với `avg = null, count = 0`.
+- `GET /provider/reviews` *(role: `provider`, `Cache-Control: no-store`, phân trang `page`/`limit`)*: Cùng cấu trúc, chỉ trả đánh giá của cơ sở người gọi, mỗi item thêm `bookingCode` và `serviceName`.
+- **Trường cộng thêm (tương thích ngược):**
+  - `GET /providers`: mỗi cơ sở thêm `ratingAvg` (số hoặc `null`) và `ratingCount` (cơ sở mẫu: `null`/`0`).
+  - `GET /services`: mỗi dịch vụ thêm `providerRatingAvg` và `providerRatingCount` (cơ sở mẫu: `null`/`0`).
+  - `GET /bookings` *(customer)*: mỗi lịch hẹn thêm `review: null | { id, rating, comment, createdAt }` và `canReview: boolean`.

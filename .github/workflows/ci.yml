@@ -227,6 +227,19 @@ jobs:
           STORAGE_DRIVER: local
         run: node scripts/smoke-provider-schedule.js
 
+      - name: Smoke test (reviews)
+        working-directory: backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 1433
+          DB_NAME: PetCareAIHub
+          DB_USER: sa
+          DB_PASSWORD: ${{ env.SA_PASSWORD }}
+          DB_ENCRYPT: 'false'
+          DB_TRUST_CERT: 'true'
+          JWT_SECRET: ${{ env.JWT_SECRET }}
+        run: node scripts/smoke-reviews.js
+
       - name: Run tests
         working-directory: backend
         run: npm test

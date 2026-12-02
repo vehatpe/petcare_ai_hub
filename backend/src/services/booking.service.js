@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
 const { validateBooking, isUuid } = require('../utils/validators');
 const { nowInTz } = require('../utils/time');
+const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
@@ -46,7 +47,15 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         scope, petId, today: now.date, time: now.time, offset, limit
       });
       return {
-        items: rows.map((b) => ({ ...b, cancelWindowHours })),
+        items: rows.map((b) => ({
+          ...b,
+          cancelWindowHours,
+          canReview: b.status === 'completed'
+            && !b.review
+            && !b.providerIsSample
+            && Boolean(b.providerId)
+            && isWithinReviewWindow(b.date, now.date)
+        })),
         meta: buildMeta({ page, limit, total })
       };
     },

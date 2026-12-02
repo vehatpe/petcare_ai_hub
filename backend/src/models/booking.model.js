@@ -6,9 +6,11 @@ const SELECT = `
          b.PetName, b.ServiceName, b.ProviderLabel, b.PriceVnd,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CancelReason,
-         b.CreatedAt, p.IsSample AS ProviderIsSample
+         b.CreatedAt, p.IsSample AS ProviderIsSample,
+         rv.ReviewId, rv.Rating AS ReviewRating, rv.Comment AS ReviewComment, rv.CreatedAt AS ReviewCreatedAt
   FROM dbo.Bookings b
-  LEFT JOIN dbo.Providers p ON b.ProviderId = p.ProviderId`;
+  LEFT JOIN dbo.Providers p ON b.ProviderId = p.ProviderId
+  LEFT JOIN dbo.Reviews rv ON rv.BookingId = b.BookingId`;
 
 // Điều kiện dùng chung (alias `b`, tham số `@today`): thẻ "Cần ghi bệnh án" của /vet/overview và `record=needed`.
 const NO_RECORD_SQL = 'NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)';
@@ -34,7 +36,13 @@ const mapCustomer = (r) => r && ({
   cancelledAt: iso(r.CancelledAt),
   cancelledBy: r.CancelledBy || null,
   cancelReason: r.CancelReason || null,
-  createdAt: iso(r.CreatedAt)
+  createdAt: iso(r.CreatedAt),
+  review: r.ReviewId ? {
+    id: lc(r.ReviewId),
+    rating: Number(r.ReviewRating),
+    comment: r.ReviewComment ?? null,
+    createdAt: iso(r.ReviewCreatedAt)
+  } : null
 });
 
 const UPCOMING_EXPR = `CASE WHEN Status IN ('pending','confirmed') AND (BookingDate > CAST(@today AS DATE) OR (BookingDate = CAST(@today AS DATE) AND BookingTime >= @time)) THEN 1 ELSE 0 END`;
