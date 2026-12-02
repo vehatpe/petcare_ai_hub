@@ -130,7 +130,7 @@ module.exports = (db) => {
       const rows = await db.query(
         `${SELECT}
          CROSS APPLY (SELECT ${UPCOMING_EXPR} AS IsUpcoming) u
-         WHERE UserId = @owner AND (@petId IS NULL OR PetId = @petId) ${scopeFilter}
+         WHERE b.UserId = @owner AND (@petId IS NULL OR b.PetId = @petId) ${scopeFilter}
          ORDER BY ${orderBy}
          OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
         params

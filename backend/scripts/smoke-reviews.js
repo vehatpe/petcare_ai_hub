@@ -96,6 +96,9 @@ async function run() {
                (@ssid, @spid, 'medical', N'Khám bệnh', N'Khám mẫu', 150000, N'lượt', 2, 1, 1);
       `);
 
+    const pPhone = `09${String(tag).slice(-8)}`;
+    const cPhone = `08${String(tag).slice(-8)}`;
+
     await pool.request()
       .input('puid', sql.UniqueIdentifier, provUserId)
       .input('cuid', sql.UniqueIdentifier, custUserId)
@@ -103,18 +106,20 @@ async function run() {
       .input('hash', sql.VarChar(255), hash)
       .input('pEmail', sql.VarChar(120), `smoke-rev-p-${tag}@petcare.local`)
       .input('cEmail', sql.VarChar(120), `smoke-rev-c-${tag}@petcare.local`)
+      .input('pPhone', sql.VarChar(20), pPhone)
+      .input('cPhone', sql.VarChar(20), cPhone)
       .query(`
         INSERT INTO dbo.Users (UserId, FullName, Email, Phone, PasswordHash, Role, Status, ProviderId, TokenVersion)
-        VALUES (@puid, N'Chủ cơ sở Smoke', @pEmail, '0900000011', @hash, 'provider', 'active', @pid, 1),
-               (@cuid, N'Nguyễn Văn Smoke', @cEmail, '0900000012', @hash, 'customer', 'active', NULL, 1);
+        VALUES (@puid, N'Chủ cơ sở Smoke', @pEmail, @pPhone, @hash, 'provider', 'active', @pid, 1),
+               (@cuid, N'Nguyễn Văn Smoke', @cEmail, @cPhone, @hash, 'customer', 'active', NULL, 1);
       `);
 
     await pool.request()
       .input('petId', sql.UniqueIdentifier, petId)
       .input('cuid', sql.UniqueIdentifier, custUserId)
       .query(`
-        INSERT INTO dbo.Pets (PetId, UserId, Name, Species, Breed, BirthDate, WeightKg)
-        VALUES (@petId, @cuid, N'Milo Smoke', 'dog', N'Poodle', '2024-01-01', 4.5);
+        INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Breed, Sex, BirthDate)
+        VALUES (@petId, @cuid, N'Milo Smoke', 'dog', N'Poodle', 'male', '2024-01-01');
       `);
 
     await pool.request()
@@ -219,7 +224,7 @@ async function run() {
           DELETE FROM dbo.Reviews WHERE ProviderId IN (@pid, @spid);
           DELETE FROM dbo.AuditLog WHERE ActorUserId IN (@puid, @cuid);
           DELETE FROM dbo.Bookings WHERE ProviderId IN (@pid, @spid);
-          DELETE FROM dbo.Pets WHERE UserId = @cuid;
+          DELETE FROM dbo.Pets WHERE OwnerId = @cuid;
           DELETE FROM dbo.Users WHERE UserId IN (@puid, @cuid);
           DELETE FROM dbo.Services WHERE ProviderId IN (@pid, @spid);
           DELETE FROM dbo.Providers WHERE ProviderId IN (@pid, @spid);
