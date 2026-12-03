@@ -403,6 +403,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
   await t.test('(g) custom without slots -> inline error, 0 POST; range > rangeMaxDays -> disabled submit', async () => {
     const page = await openSchedulePage(app, providerSession);
     page.clickAction('toggle-add-form');
+    assert.ok(page.root.innerHTML.includes('0 / 200'), 'reason counter should show 0 / 200 from server limits');
     page.changeTarget({ id: 'ovDate', value: addDays(today, 10) });
     page.changeTarget({ name: 'ovMode', value: 'custom' });
     page.clickAction('submit-day-off');

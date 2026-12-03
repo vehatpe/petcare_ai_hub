@@ -12,7 +12,12 @@ const TARGET_JS = [
   'frontend/js/pages/vet-booking.js',
   'frontend/js/pages/provider-bookings.js',
   'frontend/js/pages/provider-schedule.js',
-  'frontend/js/pages/booking-flow.js'
+  'frontend/js/pages/booking-flow.js',
+  'frontend/js/components/rating.js',
+  'frontend/js/pages/dashboard-customer.js',
+  'frontend/js/pages/providers.js',
+  'frontend/js/pages/services.js',
+  'frontend/js/pages/provider-reviews.js'
 ];
 
 function loadAllCss() {

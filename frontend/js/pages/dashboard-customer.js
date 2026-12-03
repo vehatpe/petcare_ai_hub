@@ -10,6 +10,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!user || user.role !== 'customer') return; // auth-gate.js handles the redirect
 
   const esc = Fmt.esc;
+  const Rating = window.Rating;
+  const ReviewService = window.ReviewService;
   const todayEl = document.getElementById('todayStrip');
   const petListEl = document.getElementById('petList');
   const bookingListEl = document.getElementById('bookingList');
@@ -149,6 +151,52 @@ document.addEventListener('DOMContentLoaded', () => {
     return (slotMs - Date.now()) >= windowMs;
   }
 
+  let reviewFormState = {
+    bookingId: null,
+    rating: 0,
+    comment: '',
+    busy: false,
+    error: '',
+    fieldErrors: {},
+  };
+
+  function renderReviewSection(b) {
+    if (b.status !== 'completed') return '';
+    if (b.review) {
+      return `
+        <div class="review-box">
+          <div class="review-box-head">
+            <span class="review-box-title">Đánh giá của bạn</span>
+            <span class="review-box-date">${esc(Fmt.dateShort(b.review.createdAt))}</span>
+          </div>
+          ${Rating.stars(b.review.rating)}
+          ${b.review.comment ? `<p class="review-box-comment">${esc(b.review.comment)}</p>` : ''}
+        </div>`;
+    }
+    if (!b.canReview || reviewFormState.bookingId !== b.id) return '';
+    const fe = reviewFormState.fieldErrors || {};
+    return `
+      <div class="review-form" data-review-form="${esc(b.id)}">
+        <div class="form-group">
+          <label>Chọn số sao</label>
+          ${Rating.picker(`reviewRating-${b.id}`, reviewFormState.rating)}
+          ${fe.rating ? `<p class="form-error" role="alert">${esc(fe.rating)}</p>` : ''}
+        </div>
+        <div class="form-group">
+          <label for="reviewComment-${esc(b.id)}">Nhận xét (không bắt buộc)</label>
+          <textarea id="reviewComment-${esc(b.id)}" class="form-control" rows="3" maxlength="500" data-review-comment="${esc(b.id)}" placeholder="Chia sẻ trải nghiệm của bạn…">${esc(reviewFormState.comment)}</textarea>
+          <span class="form-hint" id="reviewCommentCount-${esc(b.id)}">${reviewFormState.comment.length}/500</span>
+          ${fe.comment ? `<p class="form-error" role="alert">${esc(fe.comment)}</p>` : ''}
+        </div>
+        ${reviewFormState.error ? `<p class="form-error" role="alert">${esc(reviewFormState.error)}</p>` : ''}
+        <p class="review-form-note">Đánh giá sẽ hiển thị công khai với tên rút gọn và <strong>không thể sửa hay xóa sau khi gửi</strong>.</p>
+        <div class="review-form-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-action="submit-review" data-booking-id="${esc(b.id)}"${reviewFormState.busy || !reviewFormState.rating ? ' disabled' : ''}>${reviewFormState.busy ? 'Đang gửi…' : 'Gửi đánh giá'}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="cancel-review" data-booking-id="${esc(b.id)}"${reviewFormState.busy ? ' disabled' : ''}>Hủy</button>
+        </div>
+      </div>`;
+  }
+
   function bookingItem(b) {
     const d = Fmt.parseDate(b.date);
     const status = BookingService.STATUS[b.status] || BookingService.STATUS.pending;
@@ -171,6 +219,8 @@ document.addEventListener('DOMContentLoaded', () => {
       actionHtml = `<button type="button" class="btn btn-ghost btn-sm" data-cancel-booking="${esc(b.id)}">Hủy lịch</button>`;
     } else if (b.status === 'confirmed') {
       actionHtml = '<span class="booking-meta">Lịch sát giờ hẹn, vui lòng liên hệ cơ sở</span>';
+    } else if (b.status === 'completed' && !b.review && b.canReview && reviewFormState.bookingId !== b.id) {
+      actionHtml = `<button type="button" class="btn btn-primary btn-sm" data-action="open-review" data-booking-id="${esc(b.id)}">Đánh giá dịch vụ</button>`;
     }
 
     return `
@@ -187,6 +237,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
             ${actionHtml}
           </div>
+          ${renderReviewSection(b)}
         </div>
       </li>`;
   }
@@ -314,6 +365,70 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    const openReviewBtn = e.target.closest('[data-action="open-review"]');
+    if (openReviewBtn) {
+      reviewFormState = {
+        bookingId: openReviewBtn.dataset.bookingId,
+        rating: 0,
+        comment: '',
+        busy: false,
+        error: '',
+        fieldErrors: {},
+      };
+      renderBookings();
+      return;
+    }
+
+    const cancelReviewBtn = e.target.closest('[data-action="cancel-review"]');
+    if (cancelReviewBtn) {
+      reviewFormState.bookingId = null;
+      renderBookings();
+      return;
+    }
+
+    const submitReviewBtn = e.target.closest('[data-action="submit-review"]');
+    if (submitReviewBtn) {
+      const bookingId = submitReviewBtn.dataset.bookingId;
+      if (reviewFormState.busy || !reviewFormState.rating) return;
+      reviewFormState.busy = true;
+      reviewFormState.error = '';
+      reviewFormState.fieldErrors = {};
+      renderBookings();
+      const body = { rating: reviewFormState.rating };
+      const trimmed = reviewFormState.comment.trim();
+      if (trimmed) body.comment = trimmed;
+      try {
+        const res = await ReviewService.submit(bookingId, body);
+        Toast.success('Đã gửi đánh giá');
+        const target = bookingState.items.find((x) => x.id === bookingId);
+        if (target && res && res.review) {
+          target.review = res.review;
+          target.canReview = false;
+        }
+        reviewFormState.bookingId = null;
+        renderBookings();
+      } catch (err) {
+        reviewFormState.busy = false;
+        if (err && err.status === 422) {
+          reviewFormState.fieldErrors = err.errors || {};
+          reviewFormState.error = err.errors ? '' : (err.message || 'Dữ liệu không hợp lệ.');
+          renderBookings();
+        } else if (
+          err &&
+          ((err.status === 409 && ['already_reviewed', 'review_window_closed', 'not_completed', 'not_reviewable'].includes(err.code)) ||
+            err.status === 404)
+        ) {
+          Toast.error(err.message || 'Không thể đánh giá lịch hẹn này.');
+          reviewFormState.bookingId = null;
+          loadAll();
+        } else {
+          reviewFormState.error = (err && err.message) || 'Không thể gửi đánh giá.';
+          renderBookings();
+        }
+      }
+      return;
+    }
+
     const btn = e.target.closest('[data-cancel-booking]');
     if (!btn) return;
     const reason = await openCancelModal(btn.dataset.cancelBooking);
@@ -327,6 +442,23 @@ document.addEventListener('DOMContentLoaded', () => {
       Toast.show({ title: 'Chưa hủy được lịch', message: err.message, type: 'danger' });
       loadAll();
     }
+  });
+
+  bookingListEl.addEventListener('change', (e) => {
+    if (!e.target.matches('.rating-picker-input')) return;
+    reviewFormState.rating = Number(e.target.value) || 0;
+    if (reviewFormState.fieldErrors && reviewFormState.fieldErrors.rating) {
+      delete reviewFormState.fieldErrors.rating;
+    }
+    renderBookings();
+  });
+
+  bookingListEl.addEventListener('input', (e) => {
+    const id = e.target.dataset && e.target.dataset.reviewComment;
+    if (!id) return;
+    reviewFormState.comment = e.target.value;
+    const countEl = document.getElementById(`reviewCommentCount-${id}`);
+    if (countEl) countEl.textContent = `${reviewFormState.comment.length}/500`;
   });
 
   /* ---------- Load ---------- */

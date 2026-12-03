@@ -80,6 +80,7 @@
           ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-users.html')}">Quản lý tài khoản</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-bookings.html')}">Lịch hẹn</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-services.html')}">Dịch vụ của tôi</a>` : ''}
+          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-reviews.html')}">Đánh giá</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-schedule.html')}">Giờ làm việc</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-profile.html')}">Hồ sơ cơ sở</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-vets.html')}">Quản lý bác sĩ</a>` : ''}
@@ -154,6 +155,11 @@
         href: url('provider-services.html'),
         text: 'Dịch vụ của tôi',
         isActive: currentFile === 'provider-services.html'
+      });
+      items.push({
+        href: url('provider-reviews.html'),
+        text: 'Đánh giá',
+        isActive: currentFile === 'provider-reviews.html'
       });
       items.push({
         href: url('provider-schedule.html'),
@@ -253,6 +259,7 @@
           ${user.role === 'admin' ? `<li><a href="${url('admin-users.html')}">Quản lý tài khoản</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-bookings.html')}">Lịch hẹn</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-services.html')}">Dịch vụ của tôi</a></li>` : ''}
+          ${user.role === 'provider' ? `<li><a href="${url('provider-reviews.html')}">Đánh giá</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-schedule.html')}">Giờ làm việc</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-profile.html')}">Hồ sơ cơ sở</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-vets.html')}">Quản lý bác sĩ</a></li>` : ''}
@@ -408,6 +415,7 @@
       ${user.role === 'admin' ? `<a href="${url('admin-users.html')}" class="btn btn-secondary">Quản lý tài khoản</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-bookings.html')}" class="btn btn-secondary">Lịch hẹn</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-services.html')}" class="btn btn-secondary">Dịch vụ của tôi</a>` : ''}
+      ${user.role === 'provider' ? `<a href="${url('provider-reviews.html')}" class="btn btn-secondary">Đánh giá</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-schedule.html')}" class="btn btn-secondary">Giờ làm việc</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-profile.html')}" class="btn btn-secondary">Hồ sơ cơ sở</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-vets.html')}" class="btn btn-secondary">Quản lý bác sĩ</a>` : ''}
