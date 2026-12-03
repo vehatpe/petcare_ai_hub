@@ -6,7 +6,7 @@ const { nowInTz } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { parsePagination, buildMeta } = require('../utils/pagination');
-const { assertTransition, minutesUntil, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
+const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 
 const VALID_SCOPES = new Set(['all', 'upcoming', 'history']);
 function isYmd(s) {
@@ -225,13 +225,24 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         else if (q.length > 0) filters.q = q;
       }
 
+      if (query.awaitingClose !== undefined && query.awaitingClose !== '') {
+        if (String(query.awaitingClose) !== '1') {
+          errors.awaitingClose = 'Giá trị lọc chờ hoàn tất không hợp lệ (chỉ nhận 1).';
+        } else {
+          filters.awaitingClose = true;
+          const now = nowInTz(clock(), config.timezone);
+          filters.today = now.date;
+          filters.nowTime = now.time;
+        }
+      }
+
       if (Object.keys(errors).length > 0) {
         throw validation('Tham số lọc không hợp lệ.', errors);
       }
 
       const { page, limit, offset } = parsePagination(query);
       const { items, summary, total } = await models.bookings.listByProvider(providerId, filters, { offset, limit });
-      return { items, summary, meta: buildMeta({ page, limit, total }) };
+      return { items: items.map((item) => this._withAwaitingClose(item)), summary, meta: buildMeta({ page, limit, total }) };
     },
 
     async _requireActiveFacility(providerId) {
@@ -266,7 +277,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         });
       }
 
-      return models.bookings.getByIdForProvider(id, providerId);
+      return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId));
     },
 
     async confirmByProvider(providerId, actorUserId, id) {
@@ -299,6 +310,47 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         },
         buildFields: () => ({ completedAt: clock().toISOString() })
       });
+    },
+
+    _withAwaitingClose(item) {
+      if (!item) return item;
+      return {
+        ...item,
+        awaitingClose: isAwaitingClose({ status: item.status, date: item.date, time: item.time }, clock, config.timezone)
+      };
+    },
+
+    async completeByVet(vetUser, id) {
+      await this._requireActiveFacility(vetUser.providerId);
+      const b = await models.bookings.getForVet(id, vetUser.id);
+      if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
+      if (b.status === 'pending') {
+        throw conflict('Lịch chưa được cơ sở xác nhận.', undefined, 'invalid_transition');
+      }
+      assertTransition(b.status, 'completed');
+      if (minutesUntil(b.date, b.time, clock, config.timezone) > 0) {
+        throw conflict('Chưa đến giờ hẹn, chưa thể hoàn tất.', undefined, 'too_early');
+      }
+      const completedAt = clock().toISOString();
+      await models.db.transaction(async (tx) => {
+        const transitioned = await models.bookings.transition(tx, id, {
+          from: 'confirmed',
+          to: 'completed',
+          fields: { completedAt }
+        });
+        if (!transitioned) {
+          throw conflict('Trạng thái lịch hẹn đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+        }
+        await models.audit.log({
+          actorUserId: vetUser.id,
+          action: 'booking_complete',
+          targetType: 'booking',
+          targetId: id,
+          detail: JSON.stringify({ by: 'vet' })
+        }, tx);
+      });
+      const updated = await models.bookings.getForVet(id, vetUser.id);
+      return this._withAwaitingClose(updated);
     },
 
     async noShowByProvider(providerId, actorUserId, id) {
@@ -387,7 +439,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         });
       }
 
-      return models.bookings.getByIdForProvider(id, providerId);
+      return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId));
     }
   };
 }

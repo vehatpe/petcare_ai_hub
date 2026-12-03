@@ -629,3 +629,18 @@ Request body:
   - `GET /providers`: mỗi cơ sở thêm `ratingAvg` (số hoặc `null`) và `ratingCount` (cơ sở mẫu: `null`/`0`).
   - `GET /services`: mỗi dịch vụ thêm `providerRatingAvg` và `providerRatingCount` (cơ sở mẫu: `null`/`0`).
   - `GET /bookings` *(customer)*: mỗi lịch hẹn thêm `review: null | { id, rating, comment, createdAt }` và `canReview: boolean`.
+
+
+---
+
+## S40 — Bác sĩ hoàn tất lịch hẹn & Cờ `awaitingClose`
+
+- **`PATCH /api/v1/vet/bookings/:id/complete`** (role: `vet`):
+  - Hoàn tất lịch hẹn `confirmed` đã đến/quá giờ hẹn (`minutesUntil <= 0`) được gán cho bác sĩ gọi API.
+  - Lỗi: `404` (không tồn tại hoặc của bác sĩ khác), `409 facility_inactive`, `409 invalid_transition` (pending / đã kết thúc), `409 too_early` (chưa đến giờ hẹn).
+  - Trả về DTO chi tiết lịch hẹn kiểu bác sĩ (`awaitingClose: false`).
+- **Cờ `awaitingClose` (`boolean`)**:
+  - Có mặt trong DTO item của `GET /api/v1/provider/bookings`, `GET /api/v1/vet/bookings`, `GET /api/v1/vet/bookings/:id` và kết quả các thao tác chuyển trạng thái provider/vet. Không có trong DTO customer.
+  - `GET /api/v1/provider/overview` và `GET /api/v1/vet/overview` bổ sung trường `awaitingClose` (số lượng lịch `confirmed` đã đến/quá giờ hẹn).
+- **Bộ lọc `awaitingClose=1`**:
+  - Hỗ trợ trên `GET /api/v1/provider/bookings?awaitingClose=1` và `GET /api/v1/vet/bookings?awaitingClose=1`. Giá trị khác `1` trả `422` (`errors.awaitingClose`).

@@ -15,6 +15,8 @@ const SELECT = `
 // Điều kiện dùng chung (alias `b`, tham số `@today`): thẻ "Cần ghi bệnh án" của /vet/overview và `record=needed`.
 const NO_RECORD_SQL = 'NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)';
 const NEEDS_RECORD_SQL = `b.Status IN ('confirmed','completed') AND b.BookingDate <= CAST(@today AS DATE) AND ${NO_RECORD_SQL}`;
+const AWAITING_CLOSE_SQL = (alias = 'b') =>
+  `(${alias}.Status = 'confirmed' AND (${alias}.BookingDate < CAST(@today AS DATE) OR (${alias}.BookingDate = CAST(@today AS DATE) AND ${alias}.BookingTime <= @nowTime)))`;
 
 const mapCustomer = (r) => r && ({
   id: lc(r.BookingId),
@@ -312,6 +314,11 @@ module.exports = (db) => {
         itemWhere.push('b.VetId = @vetId');
         params.vetId = [T.guid, filters.vetId];
       }
+      if (filters.awaitingClose) {
+        itemWhere.push(AWAITING_CLOSE_SQL('b'));
+        params.today = [T.ymd, filters.today];
+        params.nowTime = [T.vstr(5), filters.nowTime];
+      }
       if (filters.q) {
         const escapedQ = filters.q.replace(/[\\%_[]/g, (ch) => `\\${ch}`);
         itemWhere.push("(b.BookingCode LIKE @q ESCAPE '\\' OR b.PetName LIKE @q ESCAPE '\\')");
@@ -384,6 +391,11 @@ module.exports = (db) => {
       } else if (filters.record === 'done') {
         where.push('EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)');
       }
+      if (filters.awaitingClose) {
+        where.push(AWAITING_CLOSE_SQL('b'));
+        params.today = [T.ymd, filters.today];
+        params.nowTime = [T.vstr(5), filters.nowTime];
+      }
       if (filters.q) {
         where.push('(b.BookingCode LIKE @q OR b.PetName LIKE @q OR u.FullName LIKE @q OR b.ServiceName LIKE @q)');
         params.q = [T.str(100), `%${filters.q}%`];
@@ -428,10 +440,11 @@ module.exports = (db) => {
       if (!r) return null;
       return { ...mapVet(r), providerId: r.ProviderId, providerName: r.ProviderName || null };
     },
-    async getVetOverview(vetId, { today, weekEnd, thirtyDaysAgo }, runner = db) {
+    async getVetOverview(vetId, { today, nowTime, weekEnd, thirtyDaysAgo }, runner = db) {
       const p = {
         vetId: [T.guid, vetId],
         today: [T.ymd, today],
+        nowTime: [T.vstr(5), nowTime],
         weekEnd: [T.ymd, weekEnd],
         thirtyDaysAgo: [T.ymd, thirtyDaysAgo]
       };
@@ -443,8 +456,9 @@ module.exports = (db) => {
            COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'cancelled' THEN 1 ELSE 0 END), 0) AS TCancelled,
            COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'no_show' THEN 1 ELSE 0 END), 0) AS TNoShow,
            COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS TTotal,
-           COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming
-         FROM dbo.Bookings WHERE VetId = @vetId`,
+           COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming,
+           COALESCE(SUM(CASE WHEN ${AWAITING_CLOSE_SQL('b')} THEN 1 ELSE 0 END), 0) AS AwaitingClose
+         FROM dbo.Bookings b WHERE b.VetId = @vetId`,
         p
       );
       const [nr] = await runner.query(
@@ -481,6 +495,7 @@ module.exports = (db) => {
       const n = (x) => Number(x || 0);
       return {
         vet: { name: uRow?.VetName || '' },
+        awaitingClose: n(b?.AwaitingClose),
         facility: uRow?.ProviderId
           ? { id: uRow.ProviderId, name: uRow.FacilityName || '', isActive: Boolean(uRow.FacilityIsActive) }
           : null,
@@ -515,3 +530,4 @@ module.exports = (db) => {
     }
   };
 };
+module.exports.AWAITING_CLOSE_SQL = AWAITING_CLOSE_SQL;

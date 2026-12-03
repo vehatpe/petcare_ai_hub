@@ -501,12 +501,13 @@ function createFakeModels() {
           }
         }
       },
-      async getOverview(providerId, { today, weekEnd }) {
+      async getOverview(providerId, { today, nowTime, weekEnd }) {
         const bs = s.bookings.filter((b) => b.providerId === providerId);
         const onToday = bs.filter((b) => b.date === today);
         const cnt = (st) => onToday.filter((b) => b.status === st).length;
         const vets = s.users.filter((u) => u.role === 'vet' && u.providerId === providerId);
         const svs = s.services.filter((x) => x.providerId === providerId);
+        const awaitingClose = bs.filter((b) => b.status === 'confirmed' && (b.date < today || (b.date === today && b.time <= nowTime))).length;
         return {
           bookings: {
             today: { pending: cnt('pending'), confirmed: cnt('confirmed'), completed: cnt('completed'),
@@ -516,7 +517,8 @@ function createFakeModels() {
             upcoming7Days: bs.filter((b) => ['pending', 'confirmed'].includes(b.status) && b.date >= today && b.date <= weekEnd).length
           },
           vets: { active: vets.filter((u) => u.status === 'active').length, disabled: vets.filter((u) => u.status === 'disabled').length },
-          services: { active: svs.filter((x) => x.active !== false).length, inactive: svs.filter((x) => x.active === false).length }
+          services: { active: svs.filter((x) => x.active !== false).length, inactive: svs.filter((x) => x.active === false).length },
+          awaitingClose
         };
       },
       async listServiceCategories(providerId) {
@@ -987,6 +989,7 @@ function createFakeModels() {
         const filtered = dateFiltered.filter((b) => {
           if (filters.status && b.status !== filters.status) return false;
           if (filters.vetId && b.vetId !== filters.vetId) return false;
+          if (filters.awaitingClose && !(b.status === 'confirmed' && (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime)))) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
             if (!b.code.toLowerCase().includes(qLower) && !b.petName.toLowerCase().includes(qLower)) return false;
@@ -1031,6 +1034,7 @@ function createFakeModels() {
             (b.status === 'confirmed' || b.status === 'completed') && b.date <= filters.today &&
             !s.records.some((r) => r.bookingId === b.id)
           )) return false;
+          if (filters.awaitingClose && !(b.status === 'confirmed' && (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime)))) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
             const customer = s.users.find((u) => u.id === b.ownerId);
@@ -1055,7 +1059,7 @@ function createFakeModels() {
           providerId: b.providerId, providerName: provider ? provider.name : null
         };
       },
-      async getVetOverview(vetId, { today, weekEnd, thirtyDaysAgo }) {
+      async getVetOverview(vetId, { today, nowTime, weekEnd, thirtyDaysAgo }) {
         const myBookings = s.bookings.filter((b) => b.vetId === vetId);
         const todayBookings = myBookings.filter((b) => b.date === today);
         const countStatus = (st) => todayBookings.filter((b) => b.status === st).length;
@@ -1083,6 +1087,7 @@ function createFakeModels() {
         const pr = u && u.providerId ? s.providers.find((p) => p.id === u.providerId) : null;
         return {
           vet: { name: u ? u.fullName : '' },
+          awaitingClose: myBookings.filter((b) => b.status === 'confirmed' && (b.date < today || (b.date === today && b.time <= nowTime))).length,
           facility: pr ? { id: pr.id, name: pr.name, isActive: pr.isActive !== false } : null,
           bookings: {
             today: {

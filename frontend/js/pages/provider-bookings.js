@@ -33,9 +33,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function readUrlFilters() {
     const q = new URLSearchParams(window.location.search);
-    const out = { status: '', from: '', to: '', any: false };
+    const out = { status: '', from: '', to: '', awaitingClose: false, any: false };
     const st = q.get('status');
     if (st && statusTabs && statusTabs.querySelector(`[data-status="${st}"]`)) { out.status = st; out.any = true; }
+    if (q.get('awaitingClose') === '1') { out.awaitingClose = true; out.any = true; }
     const date = q.get('date');
     if (isRealYmd(date)) { out.from = date; out.to = date; out.any = true; return out; }
     if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
@@ -53,6 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let isLocked = false;
   let activeStatus = urlFilters.status;
+  let awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
   let activeVets = [];
   let bookings = [];
   let searchTimer = null;
@@ -129,6 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="booking-foot">
             <strong>${esc(b.time)}</strong> · <span>${esc(Fmt.dateShort(b.date))}</span>
             <span class="badge ${st.badge}">${esc(st.label)}</span>
+            ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
@@ -155,6 +158,22 @@ document.addEventListener('DOMContentLoaded', () => {
     Pager.bind(listEl, (nextPage) => loadBookings(nextPage));
   }
 
+  const quickAwaitingCloseBtn = document.getElementById('quickAwaitingCloseBtn');
+  if (quickAwaitingCloseBtn) {
+    quickAwaitingCloseBtn.addEventListener('click', () => {
+      awaitingCloseFilter = !awaitingCloseFilter;
+      if (awaitingCloseFilter) {
+        if (fromInput) fromInput.value = '';
+        if (toInput) toInput.value = '';
+      }
+      const u = new URL(window.location.href);
+      if (awaitingCloseFilter) u.searchParams.set('awaitingClose', '1');
+      else u.searchParams.delete('awaitingClose');
+      if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
+      loadBookings(1);
+    });
+  }
+
   let currentPage = 1;
   let currentMeta = { page: 1, limit: 20, total: 0, totalPages: 1 };
 
@@ -162,6 +181,7 @@ document.addEventListener('DOMContentLoaded', () => {
     currentPage = Math.max(1, Number(page) || 1);
     const params = new URLSearchParams();
     if (activeStatus) params.set('status', activeStatus);
+    if (awaitingCloseFilter) params.set('awaitingClose', '1');
     if (fromInput && fromInput.value) params.set('from', fromInput.value);
     if (toInput && toInput.value) params.set('to', toInput.value);
     if (vetSelect && vetSelect.value) params.set('vetId', vetSelect.value);

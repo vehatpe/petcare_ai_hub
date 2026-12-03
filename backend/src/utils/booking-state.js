@@ -70,6 +70,11 @@ function minutesUntil(date, time, clock = () => new Date(), tz = 'Asia/Ho_Chi_Mi
   return diffDays * 1440 + (slotH - curH) * 60 + (slotM - curMin);
 }
 
+function isAwaitingClose({ status, date, time }, clock = () => new Date(), tz = 'Asia/Ho_Chi_Minh') {
+  if (status !== 'confirmed' || !date || !time) return false;
+  return minutesUntil(date, time, clock, tz) <= 0;
+}
+
 module.exports = {
   TRANSITIONS,
   VALID_BOOKING_STATUSES,
@@ -77,5 +82,6 @@ module.exports = {
   TERMINAL_STATUSES,
   canTransition,
   assertTransition,
-  minutesUntil
+  minutesUntil,
+  isAwaitingClose
 };
