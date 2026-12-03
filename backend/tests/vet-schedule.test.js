@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestContext, jsonRequest } = require('./helpers/test-harness');
+const { createTestApp, request, makeToken } = require('./helpers/test-harness');
 const { isVetSlotOpen, isBookingHoldingVet, HELD_VET_SQL, ACTIVE_HOLD_SQL } = require('../src/utils/vet-availability');
 const { toScheduleCheck } = require('../src/utils/schedule');
 const { addDays, weekdayOf } = require('../src/utils/time');
@@ -37,144 +37,108 @@ test('utils/vet-availability: isVetSlotOpen & isBookingHoldingVet', () => {
 });
 
 test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, confirm, assignVet, completeByVet', async () => {
-  const ctx = await createTestContext({ now: new Date('2026-06-01T01:00:00.000Z') }); // 08:00 VN
-  try {
-    const p1 = ctx.testHelpers.seedProvider({ id: 'p-b2-1', name: 'Clinic 1', area: 'Q1', isSample: false });
-    const p2 = ctx.testHelpers.seedProvider({ id: 'p-b2-2', name: 'Clinic 2', area: 'Q2', isSample: false });
-    const pSample = ctx.testHelpers.seedProvider({ id: 'p-b2-sample', name: 'Sample', area: 'Q3', isSample: true });
-    const s1 = ctx.testHelpers.seedService({ id: 's-b2-1', providerId: p1.id, name: 'Kham 1', slotCapacity: 3 });
-    const s1b = ctx.testHelpers.seedService({ id: 's-b2-1b', providerId: p1.id, name: 'Spa 1', slotCapacity: 3 });
-    const s2 = ctx.testHelpers.seedService({ id: 's-b2-2', providerId: p2.id, name: 'Kham 2', slotCapacity: 3 });
-    const sSample = ctx.testHelpers.seedService({ id: 's-b2-sample', providerId: pSample.id, name: 'Sample Svc', slotCapacity: 3 });
+  const fixedNow = new Date('2026-06-01T01:00:00.000Z'); // 08:00 giờ VN
+  const { app, state, config } = createTestApp({ clock: () => fixedNow });
+  const api = (method, path, body, token) => request(app, method, `/api/v1${path}`, body, token);
+  const mkProvider = (id, name, isSample = false) => ({ id, name, area: 'Quận 1', type: 'clinic', isActive: true, isSample });
+  const mkService = (id, providerId, name) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, isSample: false, active: true });
+  state.providers.push(mkProvider('p-b2-1', 'Clinic 1'), mkProvider('p-b2-2', 'Clinic 2'), mkProvider('p-b2-sample', 'Sample', true));
+  state.services.push(
+    mkService('s-b2-1', 'p-b2-1', 'Kham 1'), mkService('s-b2-1b', 'p-b2-1', 'Spa 1'),
+    mkService('s-b2-2', 'p-b2-2', 'Kham 2'), { ...mkService('s-b2-sample', 'p-b2-sample', 'Sample Svc'), isSample: true }
+  );
+  const mkUser = (n, role, extra = {}) => ({
+    id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`, role, status: 'active',
+    fullName: `User ${n}`, email: `u${n}@b2.test`, phone: `09100000${String(n).padStart(2, '0')}`, providerId: null, ...extra
+  });
+  const prov1 = mkUser(1, 'provider', { providerId: 'p-b2-1' });
+  const prov2 = mkUser(2, 'provider', { providerId: 'p-b2-2' });
+  const vet1 = mkUser(3, 'vet', { providerId: 'p-b2-1', fullName: 'BS Mot' });
+  const vet2 = mkUser(4, 'vet', { providerId: 'p-b2-2', fullName: 'BS Hai' });
+  const cust1 = mkUser(5, 'customer', { fullName: 'Khach 1' });
+  const cust2 = mkUser(6, 'customer', { fullName: 'Khach 2' });
+  state.users.push(prov1, prov2, vet1, vet2, cust1, cust2);
+  const tok = (u) => makeToken(u, config);
+  const link = (vetId, providerId) => state.vetFacilities.push({ vetId, providerId, status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+  link(vet1.id, 'p-b2-1'); link(vet1.id, 'p-b2-2'); link(vet2.id, 'p-b2-2');
 
-    const prov1 = await ctx.createUser({ email: 'p1@b2.test', role: 'provider', providerId: p1.id });
-    const prov2 = await ctx.createUser({ email: 'p2@b2.test', role: 'provider', providerId: p2.id });
-    const vet1 = await ctx.createUser({ email: 'v1@b2.test', role: 'vet', providerId: p1.id, fullName: 'BS Mot' });
-    const vet2 = await ctx.createUser({ email: 'v2@b2.test', role: 'vet', providerId: p2.id, fullName: 'BS Hai' });
-    const cust1 = await ctx.createUser({ email: 'c1@b2.test', role: 'customer', fullName: 'Khach 1' });
-    const cust2 = await ctx.createUser({ email: 'c2@b2.test', role: 'customer', fullName: 'Khach 2' });
+  const petRes1 = await api('POST', '/pets', { name: 'Milo', species: 'dog', sex: 'male', birthDate: '2024-01-15' }, tok(cust1));
+  const petRes2 = await api('POST', '/pets', { name: 'Luna', species: 'cat', sex: 'female', birthDate: '2024-02-15' }, tok(cust2));
+  assert.equal(petRes1.status, 201);
+  assert.equal(petRes2.status, 201);
+  const pet1 = petRes1.body.data;
+  const pet2 = petRes2.body.data;
 
-    await ctx.models.vetFacilities.createActive(vet1.user.id, p1.id, prov1.user.id);
-    await ctx.models.vetFacilities.createActive(vet1.user.id, p2.id, prov2.user.id);
-    await ctx.models.vetFacilities.createActive(vet2.user.id, p2.id, prov2.user.id);
+  const d1 = addDays('2026-06-01', 2);
+  const wd1 = weekdayOf(d1);
 
-    const pet1 = await ctx.models.pets.create(cust1.user.id, { name: 'Milo', species: 'dog', ageMonths: 12, weightKg: 5 });
-    const pet2 = await ctx.models.pets.create(cust2.user.id, { name: 'Luna', species: 'cat', ageMonths: 10, weightKg: 3 });
+  // 1. Role guard & unlinked facility 404
+  assert.equal((await api('GET', '/vet/schedule', null, tok(cust1))).status, 403);
+  assert.equal((await api('GET', '/vet/schedule?providerId=p-b2-1', null, tok(vet2))).status, 404);
 
-    const d1 = addDays('2026-06-01', 2); // 2026-06-03
-    const wd1 = weekdayOf(d1);
+  // 2. Vet schedule PUT custom:true + conflictsWithFacility
+  const facPut = await api('PUT', '/provider/schedule', { custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '09:30', '10:30'] }] }, tok(prov1));
+  assert.equal(facPut.status, 200);
+  const putSched = await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '14:00'] }] }, tok(vet1));
+  assert.equal(putSched.status, 200);
+  assert.deepEqual(putSched.body.data.conflictsWithFacility, [{ weekday: wd1, time: '14:00' }]);
 
-    // 1. Role guard & unlinked facility 404
-    const nonVet = await jsonRequest(ctx.baseUrl, 'GET', '/vet/schedule', { token: cust1.token });
-    assert.equal(nonVet.status, 403);
-    const unlinked = await jsonRequest(ctx.baseUrl, 'GET', `/vet/schedule?providerId=${p1.id}`, { token: vet2.token });
-    assert.equal(unlinked.status, 404);
+  // 3. Public /services/:id/vets
+  const pubSample = await api('GET', `/services/s-b2-sample/vets?date=${d1}`);
+  assert.equal(pubSample.status, 200);
+  assert.deepEqual(pubSample.body.data.vets, []);
+  assert.equal((await api('GET', '/services/s-b2-1/vets?date=2026-05-01')).status, 422);
 
-    // 2. Vet schedule PUT custom:true + conflictsWithFacility
-    await jsonRequest(ctx.baseUrl, 'PUT', '/provider/schedule', {
-      token: prov1.token,
-      body: { custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '09:30', '10:30'] }] }
-    });
-    const putSched = await jsonRequest(ctx.baseUrl, 'PUT', '/vet/schedule', {
-      token: vet1.token,
-      body: { providerId: p1.id, custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '14:00'] }] }
-    });
-    assert.equal(putSched.status, 200);
-    assert.deepEqual(putSched.body.data.conflictsWithFacility, [{ weekday: wd1, time: '14:00' }]);
+  const pubVets = await api('GET', `/services/s-b2-1/vets?date=${d1}`);
+  assert.equal(pubVets.status, 200);
+  assert.equal(pubVets.body.data.vets.length, 1);
+  const slotsOf = (v) => Object.fromEntries(v.slots.map((s) => [s.time, s]));
+  assert.equal(slotsOf(pubVets.body.data.vets[0])['08:30'].available, true);
+  assert.equal(slotsOf(pubVets.body.data.vets[0])['09:30'].reason, 'vet_off');
+  assert.equal(slotsOf(pubVets.body.data.vets[0])['14:00'].reason, 'closed');
 
-    // 3. Public /services/:id/vets
-    const pubSample = await jsonRequest(ctx.baseUrl, 'GET', `/services/${sSample.id}/vets?date=${d1}`);
-    assert.equal(pubSample.status, 200);
-    assert.deepEqual(pubSample.body.data.vets, []);
+  // custom:false
+  assert.equal((await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: false }, tok(vet1))).status, 200);
 
-    const pubBadDate = await jsonRequest(ctx.baseUrl, 'GET', `/services/${s1.id}/vets?date=2026-05-01`);
-    assert.equal(pubBadDate.status, 422);
+  // 4. Absences CRUD + isolation
+  assert.equal((await api('POST', '/vet/absences', { from: '2026-05-30', to: '2026-05-30', mode: 'closed' }, tok(vet1))).status, 422);
+  const absAdd = await api('POST', '/vet/absences', { from: d1, to: d1, mode: 'custom', slots: ['10:30'], reason: 'Rieng tu' }, tok(vet1));
+  assert.equal(absAdd.status, 201);
+  const absId = absAdd.body.data.id;
+  assert.equal((await api('DELETE', `/vet/absences/${absId}`, null, tok(vet2))).status, 404);
+  assert.ok(!state.auditLogs.map((l) => String(l.detail || l.Detail || '')).join('|').includes('Rieng tu'));
 
-    const pubVets = await jsonRequest(ctx.baseUrl, 'GET', `/services/${s1.id}/vets?date=${d1}`);
-    assert.equal(pubVets.status, 200);
-    assert.equal(pubVets.body.data.vets.length, 1);
-    assert.equal(pubVets.body.data.vets[0].slots.find((s) => s.time === '08:30').available, true);
-    assert.equal(pubVets.body.data.vets[0].slots.find((s) => s.time === '09:30').reason, 'vet_off');
-    assert.equal(pubVets.body.data.vets[0].slots.find((s) => s.time === '14:00').reason, 'closed');
+  // 5. preferredVetId + đua hai khách
+  const [r1, r2] = await Promise.all([
+    api('POST', '/bookings', { petId: pet1.id, serviceId: 's-b2-1', date: d1, time: '08:30', preferredVetId: vet1.id }, tok(cust1)),
+    api('POST', '/bookings', { petId: pet2.id, serviceId: 's-b2-1b', date: d1, time: '08:30', preferredVetId: vet1.id }, tok(cust2))
+  ]);
+  assert.deepEqual([r1.status, r2.status].sort(), [201, 409]);
+  const winner = r1.status === 201 ? r1.body.data : r2.body.data;
+  assert.equal(winner.preferredVet.id, vet1.id);
 
-    // Reset to custom:false
-    await jsonRequest(ctx.baseUrl, 'PUT', '/vet/schedule', {
-      token: vet1.token,
-      body: { providerId: p1.id, custom: false }
-    });
+  // vet_busy ở cơ sở 2
+  const pubP2 = await api('GET', `/services/s-b2-2/vets?date=${d1}`);
+  const v1AtP2 = pubP2.body.data.vets.find((v) => v.vetId === vet1.id);
+  assert.equal(slotsOf(v1AtP2)['08:30'].reason, 'vet_busy');
 
-    // 4. Vet absences CRUD + isolation
-    const absPast = await jsonRequest(ctx.baseUrl, 'POST', '/vet/absences', {
-      token: vet1.token,
-      body: { from: '2026-05-30', to: '2026-05-30', mode: 'closed' }
-    });
-    assert.equal(absPast.status, 422);
+  // Xác nhận tự gán preferredVetId
+  const conf = await api('PATCH', `/bookings/${winner.id}/confirm`, null, tok(prov1));
+  assert.equal(conf.status, 200);
+  assert.equal(conf.body.data.vet.id, vet1.id);
 
-    const absAdd = await jsonRequest(ctx.baseUrl, 'POST', '/vet/absences', {
-      token: vet1.token,
-      body: { from: d1, to: d1, mode: 'custom', slots: ['10:30'], reason: 'Rieng tu' }
-    });
-    assert.equal(absAdd.status, 201);
-    const absId = absAdd.body.data.id;
+  // /provider/vets/options ở p2 có bác sĩ liên kết
+  const opts = await api('GET', '/provider/vets/options', null, tok(prov2));
+  assert.equal(opts.status, 200);
+  assert.ok(opts.body.data.vets.some((v) => v.id === vet1.id && v.isPrimary === false));
 
-    // Other vet cannot update/delete -> 404
-    const absOther = await jsonRequest(ctx.baseUrl, 'DELETE', `/vet/absences/${absId}`, { token: vet2.token });
-    assert.equal(absOther.status, 404);
-
-    // 5. Booking with preferredVetId + concurrent race
-    const [r1, r2] = await Promise.all([
-      jsonRequest(ctx.baseUrl, 'POST', '/bookings', {
-        token: cust1.token,
-        body: { petId: pet1.id, serviceId: s1.id, date: d1, time: '08:30', preferredVetId: vet1.user.id }
-      }),
-      jsonRequest(ctx.baseUrl, 'POST', '/bookings', {
-        token: cust2.token,
-        body: { petId: pet2.id, serviceId: s1b.id, date: d1, time: '08:30', preferredVetId: vet1.user.id }
-      })
-    ]);
-    assert.deepEqual([r1.status, r2.status].sort(), [201, 409]);
-    const winner = r1.status === 201 ? r1.body.data : r2.body.data;
-    assert.equal(winner.preferredVet.id, vet1.user.id);
-
-    // Cross-facility vet_busy at p2
-    const pubP2 = await jsonRequest(ctx.baseUrl, 'GET', `/services/${s2.id}/vets?date=${d1}`);
-    const v1AtP2 = pubP2.body.data.vets.find((v) => v.vetId === vet1.user.id);
-    assert.equal(v1AtP2.slots.find((s) => s.time === '08:30').reason, 'vet_busy');
-
-    // Confirm auto-assigns preferredVetId
-    const conf = await jsonRequest(ctx.baseUrl, 'PATCH', `/bookings/${winner.id}/confirm`, { token: prov1.token });
-    assert.equal(conf.status, 200);
-    assert.equal(conf.body.data.vet.id, vet1.user.id);
-
-    // /provider/vets/options at p2 includes linked vet1
-    const opts = await jsonRequest(ctx.baseUrl, 'GET', '/provider/vets/options', { token: prov2.token });
-    assert.equal(opts.status, 200);
-    assert.ok(opts.body.data.some((v) => v.id === vet1.user.id && v.isPrimary === false));
-
-    // completeByVet at linked facility p2
-    const bP2 = await ctx.models.bookings.create({
-      id: '00000000-0000-4000-8000-000000000b21',
-      code: 'BK-B2LINK1',
-      ownerId: cust1.user.id,
-      petId: pet1.id,
-      petName: pet1.name,
-      serviceId: s2.id,
-      providerId: p2.id,
-      serviceName: s2.name,
-      providerName: p2.name,
-      priceVnd: s2.priceVnd,
-      date: '2026-05-31',
-      time: '08:30',
-      notes: null,
-      status: 'confirmed',
-      vetId: vet1.user.id,
-      createdAt: '2026-05-30T00:00:00.000Z'
-    }, { capacity: 3 });
-    assert.equal(bP2.ok, true);
-    const comp = await jsonRequest(ctx.baseUrl, 'PATCH', `/vet/bookings/${bP2.booking.id}/complete`, { token: vet1.token });
-    assert.equal(comp.status, 200);
-    assert.equal(comp.body.data.status, 'completed');
-  } finally {
-    await ctx.close();
-  }
+  // completeByVet ở cơ sở liên kết (không phải cơ sở chính)
+  const bP2 = await (async (b) => { state.bookings.push(b); return b; })({
+    id: '00000000-0000-4000-8000-000000000b21', code: 'BK-B2LINK1', ownerId: cust1.id, petId: pet1.id, petName: pet1.name,
+    serviceId: 's-b2-2', providerId: 'p-b2-2', serviceName: 'Kham 2', providerName: 'Clinic 2', priceVnd: 100000,
+    date: '2026-05-31', time: '08:30', notes: null, status: 'confirmed', vetId: vet1.id, createdAt: '2026-05-30T00:00:00.000Z'
+  });
+  const comp = await api('PATCH', `/vet/bookings/${bP2.id}/complete`, null, tok(vet1));
+  assert.equal(comp.status, 200);
+  assert.equal(comp.body.data.status, 'completed');
 });

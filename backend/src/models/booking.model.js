@@ -52,7 +52,10 @@ const mapCustomer = (r) => r && ({
   } : null
 });
 
-const UPCOMING_EXPR = `CASE WHEN Status IN ('pending','confirmed') AND (BookingDate > CAST(@today AS DATE) OR (BookingDate = CAST(@today AS DATE) AND BookingTime >= @time)) THEN 1 ELSE 0 END`;
+const upcomingExpr = (a = '') => {
+  const p = a ? `${a}.` : '';
+  return `CASE WHEN ${p}Status IN ('pending','confirmed') AND (${p}BookingDate > CAST(@today AS DATE) OR (${p}BookingDate = CAST(@today AS DATE) AND ${p}BookingTime >= @time)) THEN 1 ELSE 0 END`;
+};
 
 const mapProvider = (r) => r && ({
   id: lc(r.BookingId),
@@ -115,13 +118,13 @@ module.exports = (db) => {
     async listByOwner(ownerId, { scope = 'all', petId = null, today, time, offset = 0, limit = 20 } = {}) {
       const scopeFilter = scope === 'upcoming' ? 'AND u.IsUpcoming = 1' : scope === 'history' ? 'AND u.IsUpcoming = 0' : '';
       const orderBy = scope === 'upcoming'
-        ? 'BookingDate ASC, BookingTime ASC, BookingId ASC'
+        ? 'b.BookingDate ASC, b.BookingTime ASC, b.BookingId ASC'
         : scope === 'history'
-          ? 'BookingDate DESC, BookingTime DESC, BookingId DESC'
+          ? 'b.BookingDate DESC, b.BookingTime DESC, b.BookingId DESC'
           : `u.IsUpcoming DESC,
-             CASE WHEN u.IsUpcoming = 1 THEN CONVERT(CHAR(10), BookingDate, 23) + ' ' + BookingTime END ASC,
-             CASE WHEN u.IsUpcoming = 0 THEN CONVERT(CHAR(10), BookingDate, 23) + ' ' + BookingTime END DESC,
-             BookingId ASC`;
+             CASE WHEN u.IsUpcoming = 1 THEN CONVERT(CHAR(10), b.BookingDate, 23) + ' ' + b.BookingTime END ASC,
+             CASE WHEN u.IsUpcoming = 0 THEN CONVERT(CHAR(10), b.BookingDate, 23) + ' ' + b.BookingTime END DESC,
+             b.BookingId ASC`;
       const params = {
         owner: [T.guid, ownerId],
         petId: [T.guid, petId],
@@ -133,13 +136,13 @@ module.exports = (db) => {
       const [countRow] = await db.query(
         `SELECT COUNT(*) AS total
          FROM dbo.Bookings
-         CROSS APPLY (SELECT ${UPCOMING_EXPR} AS IsUpcoming) u
+         CROSS APPLY (SELECT ${upcomingExpr()} AS IsUpcoming) u
          WHERE UserId = @owner AND (@petId IS NULL OR PetId = @petId) ${scopeFilter}`,
         params
       );
       const rows = await db.query(
         `${SELECT}
-         CROSS APPLY (SELECT ${UPCOMING_EXPR} AS IsUpcoming) u
+         CROSS APPLY (SELECT ${upcomingExpr('b')} AS IsUpcoming) u
          WHERE b.UserId = @owner AND (@petId IS NULL OR b.PetId = @petId) ${scopeFilter}
          ORDER BY ${orderBy}
          OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
@@ -150,7 +153,7 @@ module.exports = (db) => {
     async countsByOwner(ownerId, { today, time }) {
       const [row] = await db.query(
         `SELECT COUNT(*) AS total,
-                SUM(${UPCOMING_EXPR}) AS upcomingCount
+                SUM(${upcomingExpr()}) AS upcomingCount
          FROM dbo.Bookings
          WHERE UserId = @owner`,
         { owner: [T.guid, ownerId], today: [T.ymd, today], time: [T.vstr(5), time] }

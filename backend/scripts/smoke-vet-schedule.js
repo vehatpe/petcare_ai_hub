@@ -92,30 +92,30 @@ async function run() {
       ('${p2Id}', N'Smoke B2 Clinic 2', 'clinic', N'Q2', 1, 0);
     `);
     await pool.request().query(`
-      INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, SlotCapacity, IsActive) VALUES
-      ('${s1Id}', '${p1Id}', 'medical', N'Khám', N'Khám tổng quát B2', 200000, 3, 1),
-      ('${s1bId}', '${p1Id}', 'grooming', N'Spa', N'Tắm gội B2', 150000, 3, 1),
-      ('${s2Id}', '${p2Id}', 'medical', N'Khám', N'Khám P2 B2', 200000, 3, 1);
+      INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive) VALUES
+      ('${s1Id}', '${p1Id}', 'medical', N'Khám', N'Khám tổng quát B2', 200000, N'lần', 3, 1),
+      ('${s1bId}', '${p1Id}', 'grooming', N'Spa', N'Tắm gội B2', 150000, N'lần', 3, 1),
+      ('${s2Id}', '${p2Id}', 'medical', N'Khám', N'Khám P2 B2', 200000, N'lần', 3, 1);
     `);
     await pool.request().query(`
-      INSERT INTO dbo.Users (UserId, Email, PasswordHash, Role, Status, FullName, ProviderId) VALUES
-      ('${prov1Id}', 'smk-b2-p1-${tag}@test.local', '${pwHash}', 'provider', 'active', N'Provider 1', '${p1Id}'),
-      ('${prov2Id}', 'smk-b2-p2-${tag}@test.local', '${pwHash}', 'provider', 'active', N'Provider 2', '${p2Id}'),
-      ('${vetId}',   'smk-b2-v-${tag}@test.local',  '${pwHash}', 'vet',      'active', N'BS Smoke B2', '${p1Id}'),
-      ('${cust1Id}', 'smk-b2-c1-${tag}@test.local', '${pwHash}', 'customer', 'active', N'Khách 1', NULL),
-      ('${cust2Id}', 'smk-b2-c2-${tag}@test.local', '${pwHash}', 'customer', 'active', N'Khách 2', NULL);
+      INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, Role, Status, FullName, ProviderId) VALUES
+      ('${prov1Id}', 'smk-b2-p1-${tag}@test.local', '09${String(Date.now()).slice(-7)}0', '${pwHash}', 'provider', 'active', N'Provider 1', '${p1Id}'),
+      ('${prov2Id}', 'smk-b2-p2-${tag}@test.local', '09${String(Date.now()).slice(-7)}1', '${pwHash}', 'provider', 'active', N'Provider 2', '${p2Id}'),
+      ('${vetId}',   'smk-b2-v-${tag}@test.local', '09${String(Date.now()).slice(-7)}2',  '${pwHash}', 'vet',      'active', N'BS Smoke B2', '${p1Id}'),
+      ('${cust1Id}', 'smk-b2-c1-${tag}@test.local', '09${String(Date.now()).slice(-7)}3', '${pwHash}', 'customer', 'active', N'Khách 1', NULL),
+      ('${cust2Id}', 'smk-b2-c2-${tag}@test.local', '09${String(Date.now()).slice(-7)}4', '${pwHash}', 'customer', 'active', N'Khách 2', NULL);
     `);
     await pool.request().query(`
       INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status) VALUES ('${vetId}', '${p1Id}', 'active');
     `);
     await pool.request().query(`
-      INSERT INTO dbo.Pets (PetId, UserId, Name, Species) VALUES
-      ('${pet1Id}', '${cust1Id}', N'Milo', 'dog'),
-      ('${pet2Id}', '${cust2Id}', N'Luna', 'cat');
+      INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Sex, BirthDate) VALUES
+      ('${pet1Id}', '${cust1Id}', N'Milo', 'dog', 'male', '2024-01-15'),
+      ('${pet2Id}', '${cust2Id}', N'Luna', 'cat', 'female', '2024-02-15');
     `);
 
     const login = async (email) => {
-      const r = await req(baseUrl, 'POST', '/auth/login', null, { email, password: 'Smoke@12345' });
+      const r = await req(baseUrl, 'POST', '/auth/login', null, { identifier: email, password: 'Smoke@12345' });
       assert.equal(r.status, 200, `Login failed for ${email}`);
       return r.json.data.token;
     };
@@ -259,7 +259,7 @@ async function run() {
     // (j) /provider/vets/options at p2 includes linked vet
     const opts = await req(baseUrl, 'GET', '/provider/vets/options', tProv2);
     assert.equal(opts.status, 200);
-    assert.ok(opts.json.data.some((v) => v.id === vetId.toLowerCase()));
+    assert.ok(opts.json.data.vets.some((v) => v.id === vetId.toLowerCase()));
     console.log('[j] /provider/vets/options verified');
 
     // (k) AuditLog lengths and no user-entered reason

@@ -28,7 +28,7 @@ function createRouter({ services, mw, config, models }) {
     health: mk('health', services), booking: mk('booking', services), review: mk('review', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
     admin: mk('admin', services), provider: mk('provider', services),
     providerSchedule: mk('provider-schedule', services),
-    vetSchedule: mk('vet-schedule', services),
+    vetSchedule: require('../controllers/vet-schedule.controller')(services.vetScheduleService),
     vetLink: require('../controllers/vet-link.controller')(services.vetLinkService),
     knowledgeReview: mk('knowledge-review', services)
   };
