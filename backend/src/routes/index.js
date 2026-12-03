@@ -28,6 +28,7 @@ function createRouter({ services, mw, config, models }) {
     health: mk('health', services), booking: mk('booking', services), review: mk('review', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
     admin: mk('admin', services), provider: mk('provider', services),
     providerSchedule: mk('provider-schedule', services),
+    vetSchedule: mk('vet-schedule', services),
     vetLink: require('../controllers/vet-link.controller')(services.vetLinkService),
     knowledgeReview: mk('knowledge-review', services)
   };
@@ -65,6 +66,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/services', c.catalog.services);
   r.get('/services/:id', c.catalog.service);
   r.get('/services/:id/slots', c.catalog.slots);
+  r.get('/services/:id/vets', c.catalog.vets);
 
   r.get('/pets', customer, c.pet.list);
   r.post('/pets', customer, c.pet.create);
@@ -101,6 +103,11 @@ function createRouter({ services, mw, config, models }) {
   r.get('/vet/facilities', vet, c.vetLink.listMyFacilities);
   r.post('/vet/facilities/requests', vet, c.vetLink.requestLink);
   r.post('/vet/facilities/:id/leave', vet, providerIdParam, c.vetLink.leaveFacility);
+  r.get('/vet/schedule', vet, c.vetSchedule.getSchedule);
+  r.put('/vet/schedule', vet, c.vetSchedule.updateSchedule);
+  r.post('/vet/absences', vet, c.vetSchedule.addAbsence);
+  r.put('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.updateAbsence);
+  r.delete('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.removeAbsence);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
   r.post('/vet/bookings/:id/vaccinations', vet, uuidParam('id'), c.health.addVaccinationForBooking);
 

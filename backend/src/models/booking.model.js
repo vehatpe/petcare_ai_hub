@@ -1,16 +1,19 @@
 'use strict';
 const { T, lc, iso, isUniqueViolation } = require('./db');
 const { conflict } = require('../utils/errors');
+const { HELD_VET_SQL, ACTIVE_HOLD_SQL } = require('../utils/vet-availability');
 
 const SELECT = `
-  SELECT b.BookingId, b.BookingCode, b.UserId, b.PetId, b.ServiceId, b.ProviderId, b.VetId,
+  SELECT b.BookingId, b.BookingCode, b.UserId, b.PetId, b.ServiceId, b.ProviderId, b.VetId, b.PreferredVetId,
          b.PetName, b.ServiceName, b.ProviderLabel, b.PriceVnd,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CancelReason,
          b.CreatedAt, p.IsSample AS ProviderIsSample,
+         pv.FullName AS PreferredVetName,
          rv.ReviewId, rv.Rating AS ReviewRating, rv.Comment AS ReviewComment, rv.CreatedAt AS ReviewCreatedAt
   FROM dbo.Bookings b
   LEFT JOIN dbo.Providers p ON b.ProviderId = p.ProviderId
+  LEFT JOIN dbo.Users pv ON pv.UserId = b.PreferredVetId
   LEFT JOIN dbo.Reviews rv ON rv.BookingId = b.BookingId`;
 
 // Điều kiện dùng chung (alias `b`, tham số `@today`): thẻ "Cần ghi bệnh án" của /vet/overview và `record=needed`.
@@ -40,6 +43,7 @@ const mapCustomer = (r) => r && ({
   cancelledBy: r.CancelledBy || null,
   cancelReason: r.CancelReason || null,
   createdAt: iso(r.CreatedAt),
+  preferredVet: r.PreferredVetId ? { id: lc(r.PreferredVetId), fullName: r.PreferredVetName || null } : null,
   review: r.ReviewId ? {
     id: lc(r.ReviewId),
     rating: Number(r.ReviewRating),
@@ -63,6 +67,7 @@ const mapProvider = (r) => r && ({
   customerName: r.CustomerName,
   customerPhone: r.CustomerPhone || null,
   vet: r.VetId ? { id: lc(r.VetId), name: r.VetName } : null,
+  preferredVet: r.PreferredVetId ? { id: lc(r.PreferredVetId), fullName: r.PreferredVetName || null } : null,
   notes: r.Notes,
   cancelledBy: r.CancelledBy || null,
   cancelReason: r.CancelReason || null,
@@ -88,17 +93,19 @@ const mapVet = (r) => r && ({
 });
 
 const PROVIDER_SELECT = `
-  SELECT b.BookingId, b.BookingCode, b.ProviderId, b.VetId,
+  SELECT b.BookingId, b.BookingCode, b.ProviderId, b.VetId, b.PreferredVetId,
          b.PetName, b.ServiceName, b.PriceVnd,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledBy, b.CancelReason, b.CreatedAt,
          pt.Species AS PetSpecies,
          u.FullName AS CustomerName, u.Phone AS CustomerPhone,
-         v.FullName AS VetName
+         v.FullName AS VetName,
+         pv.FullName AS PreferredVetName
   FROM dbo.Bookings b
   LEFT JOIN dbo.Pets pt ON b.PetId = pt.PetId
   INNER JOIN dbo.Users u ON b.UserId = u.UserId
-  LEFT JOIN dbo.Users v ON b.VetId = v.UserId`;
+  LEFT JOIN dbo.Users v ON b.VetId = v.UserId
+  LEFT JOIN dbo.Users pv ON pv.UserId = b.PreferredVetId`;
 
 module.exports = (db) => {
   const getByOwner = async (id, ownerId) =>
@@ -175,11 +182,27 @@ module.exports = (db) => {
         { svc: [T.vstr(50), serviceId], d: [T.ymd, date] });
       return Object.fromEntries(rows.map((r) => [r.BookingTime, r.n]));
     },
+    async acquireVetSlotLock(tx, vetId, date, time) {
+      const resource = `vet:${String(vetId).toLowerCase()}:${date}:${time}`;
+      const rows = await tx.query(
+        `DECLARE @res INT;
+         EXEC @res = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 3000;
+         SELECT @res AS LockResult;`,
+        { resource: [T.str(255), resource] }
+      );
+      return Number(rows[0]?.LockResult ?? -1) >= 0;
+    },
     /** Capacity check + insert in one transaction; UPDLOCK+HOLDLOCK range-locks the slot so two users cannot overbook. */
     async create(b, { capacity }) {
       try {
         return await db.transaction(async (tx) => {
           const p = { svc: [T.vstr(50), b.serviceId], pet: [T.guid, b.petId], d: [T.ymd, b.date], t: [T.vstr(5), b.time] };
+          if (b.preferredVetId) {
+            const locked = await this.acquireVetSlotLock(tx, b.preferredVetId, b.date, b.time);
+            if (!locked) return { ok: false, reason: 'vet_slot_taken' };
+            const vetTaken = await this.hasVetSlotConflict(b.preferredVetId, b.date, b.time, null, tx);
+            if (vetTaken) return { ok: false, reason: 'vet_slot_taken' };
+          }
           const [clash] = await tx.query(
             `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
              WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'`, p);
@@ -189,12 +212,13 @@ module.exports = (db) => {
              WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'`, p);
           if (used.n >= capacity) return { ok: false, reason: 'full' };
           await tx.query(
-            `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, PetName, ServiceName, ProviderLabel,
+            `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, PreferredVetId, PetName, ServiceName, ProviderLabel,
                                        PriceVnd, BookingDate, BookingTime, Notes, Status)
-             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, @notes, 'pending')`,
+             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, @notes, 'pending')`,
             {
               ...p, id: [T.guid, b.id], code: [T.vstr(11), b.code], owner: [T.guid, b.ownerId],
               providerId: [T.vstr(50), b.providerId],
+              preferredVetId: [T.guid, b.preferredVetId || null],
               petName: [T.str(40), b.petName],
               svcName: [T.str(200), b.serviceName], provider: [T.str(260), b.providerName], price: [T.int, b.priceVnd],
               notes: [T.str(500), b.notes]
@@ -386,21 +410,21 @@ module.exports = (db) => {
       return rows.length > 0 && Boolean(rows[0].IsActive);
     },
     async hasVetSlotConflict(vetId, date, time, excludeBookingId, runner = db) {
+      const params = {
+        vetId: [T.guid, vetId],
+        date: [T.ymd, date],
+        time: [T.vstr(5), time]
+      };
+      const excludeSql = excludeBookingId ? ' AND BookingId <> @excludeId' : '';
+      if (excludeBookingId) params.excludeId = [T.guid, excludeBookingId];
       const rows = await runner.query(
         `SELECT TOP 1 1 AS Found
          FROM dbo.Bookings
-         WHERE VetId = @vetId
+         WHERE ${HELD_VET_SQL()} = @vetId
            AND BookingDate = CAST(@date AS DATE)
            AND BookingTime = @time
-           AND Status <> 'cancelled'
-           AND Status <> 'no_show'
-           AND BookingId <> @excludeId`,
-        {
-          vetId: [T.guid, vetId],
-          date: [T.ymd, date],
-          time: [T.vstr(5), time],
-          excludeId: [T.guid, excludeBookingId]
-        }
+           AND ${ACTIVE_HOLD_SQL()}${excludeSql}`,
+        params
       );
       return rows.length > 0;
     },

@@ -1,0 +1,306 @@
+'use strict';
+/**
+ * B2 smoke (SQL Server thật): lịch làm việc & lịch vắng bác sĩ, khách chọn bác sĩ, chống trùng giờ (sp_getapplock).
+ * Cách chạy: node backend/scripts/smoke-vet-schedule.js  (cần migration 016 đã áp dụng)
+ */
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+
+const sql = require('mssql');
+const bcrypt = require('bcryptjs');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const { loadConfig } = require('../src/config');
+const { createSqlModels } = require('../src/models');
+const { createApp } = require('../src/app');
+const { nowInTz, addDays, weekdayOf } = require('../src/utils/time');
+
+async function getCounts(pool) {
+  const r = await pool.request().query(`
+    SELECT
+      (SELECT COUNT(*) FROM dbo.Users) AS u,
+      (SELECT COUNT(*) FROM dbo.Providers) AS p,
+      (SELECT COUNT(*) FROM dbo.Services) AS s,
+      (SELECT COUNT(*) FROM dbo.Bookings) AS b,
+      (SELECT COUNT(*) FROM dbo.Vet_Facilities) AS vf
+  `);
+  return r.recordset[0];
+}
+
+async function req(baseUrl, method, path, token, body) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  });
+  const json = await res.json().catch(() => ({}));
+  return { status: res.status, json };
+}
+
+async function run() {
+  console.log('=== PETCARE AI HUB B2 VET-SCHEDULE SMOKE (REAL SQL SERVER) ===');
+  const config = loadConfig();
+  const { models, pool: appPool } = await createSqlModels(config.db);
+  const app = createApp({ models, config });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
+
+  const pool = await new sql.ConnectionPool({
+    server: config.db.server,
+    database: config.db.database,
+    user: config.db.user,
+    password: config.db.password,
+    port: config.db.port,
+    options: { encrypt: config.db.encrypt, trustServerCertificate: config.db.trustServerCertificate }
+  }).connect();
+
+  const baseline = await getCounts(pool);
+  const tag = Date.now().toString(36);
+  const p1Id = `smk-b2-p1-${tag}`;
+  const p2Id = `smk-b2-p2-${tag}`;
+  const s1Id = `smk-b2-s1-${tag}`;
+  const s1bId = `smk-b2-s1b-${tag}`;
+  const s2Id = `smk-b2-s2-${tag}`;
+  const prov1Id = crypto.randomUUID();
+  const prov2Id = crypto.randomUUID();
+  const vetId = crypto.randomUUID();
+  const cust1Id = crypto.randomUUID();
+  const cust2Id = crypto.randomUUID();
+  const pet1Id = crypto.randomUUID();
+  const pet2Id = crypto.randomUUID();
+  const createdUserIds = [prov1Id, prov2Id, vetId, cust1Id, cust2Id];
+  const createdBookingIds = [];
+
+  try {
+    // (a) Check migration 016 schema objects
+    const colCheck = await pool.request().query(`SELECT COL_LENGTH('dbo.Vet_Facilities', 'ScheduleCustom') AS ColLen`);
+    assert.ok(colCheck.recordset[0].ColLen !== null, 'Vet_Facilities.ScheduleCustom missing');
+    const idxCheck = await pool.request().query(`
+      SELECT name FROM sys.indexes
+      WHERE name IN ('IX_Bookings_PreferredVet', 'IX_VetAbsences_Vet')
+    `);
+    assert.equal(idxCheck.recordset.length, 2, 'Expected 2 indexes from migration 016');
+    console.log('[a] Migration 016 schema verified');
+
+    const pwHash = await bcrypt.hash('Smoke@12345', 10);
+    await pool.request().query(`
+      INSERT INTO dbo.Providers (ProviderId, Name, Type, Area, IsActive, IsSample) VALUES
+      ('${p1Id}', N'Smoke B2 Clinic 1', 'clinic', N'Q1', 1, 0),
+      ('${p2Id}', N'Smoke B2 Clinic 2', 'clinic', N'Q2', 1, 0);
+    `);
+    await pool.request().query(`
+      INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, SlotCapacity, IsActive) VALUES
+      ('${s1Id}', '${p1Id}', 'medical', N'Khám', N'Khám tổng quát B2', 200000, 3, 1),
+      ('${s1bId}', '${p1Id}', 'grooming', N'Spa', N'Tắm gội B2', 150000, 3, 1),
+      ('${s2Id}', '${p2Id}', 'medical', N'Khám', N'Khám P2 B2', 200000, 3, 1);
+    `);
+    await pool.request().query(`
+      INSERT INTO dbo.Users (UserId, Email, PasswordHash, Role, Status, FullName, ProviderId) VALUES
+      ('${prov1Id}', 'smk-b2-p1-${tag}@test.local', '${pwHash}', 'provider', 'active', N'Provider 1', '${p1Id}'),
+      ('${prov2Id}', 'smk-b2-p2-${tag}@test.local', '${pwHash}', 'provider', 'active', N'Provider 2', '${p2Id}'),
+      ('${vetId}',   'smk-b2-v-${tag}@test.local',  '${pwHash}', 'vet',      'active', N'BS Smoke B2', '${p1Id}'),
+      ('${cust1Id}', 'smk-b2-c1-${tag}@test.local', '${pwHash}', 'customer', 'active', N'Khách 1', NULL),
+      ('${cust2Id}', 'smk-b2-c2-${tag}@test.local', '${pwHash}', 'customer', 'active', N'Khách 2', NULL);
+    `);
+    await pool.request().query(`
+      INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status) VALUES ('${vetId}', '${p1Id}', 'active');
+    `);
+    await pool.request().query(`
+      INSERT INTO dbo.Pets (PetId, UserId, Name, Species) VALUES
+      ('${pet1Id}', '${cust1Id}', N'Milo', 'dog'),
+      ('${pet2Id}', '${cust2Id}', N'Luna', 'cat');
+    `);
+
+    const login = async (email) => {
+      const r = await req(baseUrl, 'POST', '/auth/login', null, { email, password: 'Smoke@12345' });
+      assert.equal(r.status, 200, `Login failed for ${email}`);
+      return r.json.data.token;
+    };
+    const tProv1 = await login(`smk-b2-p1-${tag}@test.local`);
+    const tProv2 = await login(`smk-b2-p2-${tag}@test.local`);
+    const tVet = await login(`smk-b2-v-${tag}@test.local`);
+    const tCust1 = await login(`smk-b2-c1-${tag}@test.local`);
+    const tCust2 = await login(`smk-b2-c2-${tag}@test.local`);
+
+    const now = nowInTz(new Date(), config.timezone);
+    const d1 = addDays(now.date, 3);
+    const d2 = addDays(now.date, 4);
+    const wd1 = weekdayOf(d1);
+
+    // (b) Vet custom schedule: only 08:30 & 09:30 on wd1
+    const putSched = await req(baseUrl, 'PUT', '/vet/schedule', tVet, {
+      providerId: p1Id,
+      custom: true,
+      weekly: [{ weekday: wd1, slots: ['08:30', '09:30'] }]
+    });
+    assert.equal(putSched.status, 200);
+    const pubVets = await req(baseUrl, 'GET', `/services/${s1Id}/vets?date=${d1}`);
+    assert.equal(pubVets.status, 200);
+    const vEntry = pubVets.json.data.vets.find((v) => v.vetId === vetId.toLowerCase());
+    assert.ok(vEntry, 'Vet should appear in public list');
+    assert.equal(vEntry.slots.find((s) => s.time === '08:30').available, true);
+    assert.equal(vEntry.slots.find((s) => s.time === '10:30').reason, 'vet_off');
+
+    const resetSched = await req(baseUrl, 'PUT', '/vet/schedule', tVet, { providerId: p1Id, custom: false });
+    assert.equal(resetSched.status, 200);
+    const pubVets2 = await req(baseUrl, 'GET', `/services/${s1Id}/vets?date=${d1}`);
+    assert.equal(pubVets2.json.data.vets[0].slots.find((s) => s.time === '10:30').available, true);
+    console.log('[b] Vet custom schedule & reset verified');
+
+    // (c) Vet absences (closed & custom) + no reason leaked
+    const absRes = await req(baseUrl, 'POST', '/vet/absences', tVet, {
+      from: d2,
+      to: d2,
+      mode: 'custom',
+      slots: ['14:00'],
+      reason: 'Rieng tu ca nhan'
+    });
+    assert.equal(absRes.status, 201);
+    const pubD2 = await req(baseUrl, 'GET', `/services/${s1Id}/vets?date=${d2}`);
+    assert.equal(pubD2.json.data.vets[0].slots.find((s) => s.time === '14:00').reason, 'vet_off');
+    assert.ok(!JSON.stringify(pubD2.json).includes('Rieng tu ca nhan'), 'Reason must not leak');
+    console.log('[c] Vet absence verified');
+
+    // (d) Customer A books with preferredVetId; Customer B concurrent/same slot -> 409 vet_slot_taken
+    const b1 = await req(baseUrl, 'POST', '/bookings', tCust1, {
+      petId: pet1Id, serviceId: s1Id, date: d1, time: '08:30', preferredVetId: vetId
+    });
+    assert.equal(b1.status, 201);
+    createdBookingIds.push(b1.json.data.id);
+
+    const b2 = await req(baseUrl, 'POST', '/bookings', tCust2, {
+      petId: pet2Id, serviceId: s1bId, date: d1, time: '08:30', preferredVetId: vetId
+    });
+    assert.equal(b2.status, 409);
+    assert.equal(b2.json.code, 'vet_slot_taken');
+
+    // Concurrent race on 09:30
+    const [r1, r2] = await Promise.all([
+      req(baseUrl, 'POST', '/bookings', tCust1, { petId: pet1Id, serviceId: s1Id, date: d1, time: '09:30', preferredVetId: vetId }),
+      req(baseUrl, 'POST', '/bookings', tCust2, { petId: pet2Id, serviceId: s1bId, date: d1, time: '09:30', preferredVetId: vetId })
+    ]);
+    const statuses = [r1.status, r2.status].sort();
+    assert.deepEqual(statuses, [201, 409], 'Concurrent booking must allow exactly one');
+    const winner = r1.status === 201 ? r1.json.data : r2.json.data;
+    createdBookingIds.push(winner.id);
+    console.log('[d] PreferredVet booking & applock race verified');
+
+    // (e) Pending booking holds vet for assignVet; cancelling releases slot
+    const bNoVet = await req(baseUrl, 'POST', '/bookings', tCust2, {
+      petId: pet2Id, serviceId: s1bId, date: d1, time: '08:30'
+    });
+    assert.equal(bNoVet.status, 201);
+    createdBookingIds.push(bNoVet.json.data.id);
+
+    const assignConflict = await req(baseUrl, 'PATCH', `/bookings/${bNoVet.json.data.id}/vet`, tProv1, { vetId });
+    assert.equal(assignConflict.status, 409);
+    assert.equal(assignConflict.json.code, 'vet_slot_taken');
+
+    const cancelB1 = await req(baseUrl, 'PATCH', `/bookings/${b1.json.data.id}/cancel`, tCust1, {});
+    assert.equal(cancelB1.status, 200);
+    const pubAfterCancel = await req(baseUrl, 'GET', `/services/${s1Id}/vets?date=${d1}`);
+    assert.equal(pubAfterCancel.json.data.vets[0].slots.find((s) => s.time === '08:30').available, true);
+    console.log('[e] Pending hold & cancel release verified');
+
+    // (f) Link vet to p2; busy at p1 -> vet_busy at p2
+    const reqLink = await req(baseUrl, 'POST', '/vet/facilities/requests', tVet, { providerId: p2Id });
+    assert.equal(reqLink.status, 201);
+    const appLink = await req(baseUrl, 'POST', `/provider/vet-links/${vetId}/approve`, tProv2, {});
+    assert.equal(appLink.status, 200);
+    const pubP2 = await req(baseUrl, 'GET', `/services/${s2Id}/vets?date=${d1}`);
+    assert.equal(pubP2.json.data.vets[0].slots.find((s) => s.time === '09:30').reason, 'vet_busy');
+    console.log('[f] Cross-facility vet_busy verified');
+
+    // (g) Absence added AFTER pending booking -> confirm still 200 without assigning; valid -> auto-assigns
+    const confirmValid = await req(baseUrl, 'PATCH', `/bookings/${winner.id}/confirm`, tProv1, {});
+    assert.equal(confirmValid.status, 200);
+    assert.equal(confirmValid.json.data.vet.id, vetId.toLowerCase());
+
+    const b3 = await req(baseUrl, 'POST', '/bookings', tCust1, {
+      petId: pet1Id, serviceId: s1Id, date: d2, time: '15:30', preferredVetId: vetId
+    });
+    assert.equal(b3.status, 201);
+    createdBookingIds.push(b3.json.data.id);
+
+    const absLate = await req(baseUrl, 'POST', '/vet/absences', tVet, {
+      from: d2, to: d2, mode: 'custom', slots: ['15:30'], reason: 'Dot xuat'
+    });
+    assert.equal(absLate.status, 201);
+    assert.equal(absLate.json.data.affectedBookings, 1);
+
+    const confirmWithAbs = await req(baseUrl, 'PATCH', `/bookings/${b3.json.data.id}/confirm`, tProv1, {});
+    assert.equal(confirmWithAbs.status, 200);
+    assert.equal(confirmWithAbs.json.data.vet, null);
+    assert.equal(confirmWithAbs.json.data.preferredVet.id, vetId.toLowerCase());
+    console.log('[g] Confirm auto-assign & graceful fallback verified');
+
+    // (h) assignVet on absent vet -> 409 vet_unavailable
+    const assignAbs = await req(baseUrl, 'PATCH', `/bookings/${b3.json.data.id}/vet`, tProv1, { vetId });
+    assert.equal(assignAbs.status, 409);
+    assert.equal(assignAbs.json.code, 'vet_unavailable');
+    console.log('[h] assignVet vet_unavailable verified');
+
+    // (i) completeByVet at linked facility p2 (not primary p1)
+    const pastBookingId = crypto.randomUUID();
+    createdBookingIds.push(pastBookingId);
+    const pastDate = addDays(now.date, -1);
+    await pool.request().query(`
+      INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status)
+      VALUES ('${pastBookingId}', 'BK-SMKB2001', '${cust1Id}', '${pet1Id}', '${s2Id}', '${p2Id}', '${vetId}', N'Milo', N'Khám P2 B2', N'Smoke B2 Clinic 2', 200000, '${pastDate}', '08:30', 'confirmed');
+    `);
+    const compRes = await req(baseUrl, 'PATCH', `/vet/bookings/${pastBookingId}/complete`, tVet, {});
+    assert.equal(compRes.status, 200);
+    assert.equal(compRes.json.data.status, 'completed');
+    console.log('[i] completeByVet at linked facility verified');
+
+    // (j) /provider/vets/options at p2 includes linked vet
+    const opts = await req(baseUrl, 'GET', '/provider/vets/options', tProv2);
+    assert.equal(opts.status, 200);
+    assert.ok(opts.json.data.some((v) => v.id === vetId.toLowerCase()));
+    console.log('[j] /provider/vets/options verified');
+
+    // (k) AuditLog lengths and no user-entered reason
+    const auditRows = await pool.request().query(`
+      SELECT Action, TargetType, TargetId, Detail
+      FROM dbo.AuditLog
+      WHERE ActorUserId IN (${createdUserIds.map((id) => `'${id}'`).join(',')})
+    `);
+    for (const row of auditRows.recordset) {
+      assert.ok(row.TargetId.length <= 50, `TargetId too long: ${row.TargetId}`);
+      if (row.Detail !== null) {
+        assert.equal(typeof row.Detail, 'string');
+        assert.ok(!row.Detail.includes('Rieng tu ca nhan') && !row.Detail.includes('Dot xuat'));
+      }
+    }
+    console.log('[k] AuditLog verified');
+    console.log('ALL B2 SMOKE CHECKS PASSED!');
+  } finally {
+    const userList = createdUserIds.map((id) => `'${id}'`).join(',');
+    await pool.request().query(`DELETE FROM dbo.AuditLog WHERE ActorUserId IN (${userList});`);
+    await pool.request().query(`DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId IN (SELECT AbsenceId FROM dbo.Vet_Absences WHERE VetId = '${vetId}');`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Absences WHERE VetId = '${vetId}';`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Schedules WHERE VetId = '${vetId}';`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId = '${vetId}';`);
+    if (createdBookingIds.length) {
+      await pool.request().query(`DELETE FROM dbo.Bookings WHERE BookingId IN (${createdBookingIds.map((id) => `'${id}'`).join(',')});`);
+    }
+    await pool.request().query(`DELETE FROM dbo.Pets WHERE PetId IN ('${pet1Id}', '${pet2Id}');`);
+    await pool.request().query(`DELETE FROM dbo.Services WHERE ServiceId IN ('${s1Id}', '${s1bId}', '${s2Id}');`);
+    await pool.request().query(`DELETE FROM dbo.Users WHERE UserId IN (${userList});`);
+    await pool.request().query(`DELETE FROM dbo.Providers WHERE ProviderId IN ('${p1Id}', '${p2Id}');`);
+
+    const after = await getCounts(pool);
+    assert.deepEqual(after, baseline, `Baseline mismatch after cleanup: ${JSON.stringify({ baseline, after })}`);
+    await pool.close();
+    await appPool.close();
+    server.close();
+  }
+}
+
+run().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

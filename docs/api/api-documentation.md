@@ -662,3 +662,24 @@ Request body:
   - `GET /api/v1/provider/vet-links?status=&page=&limit=`: danh sách bác sĩ liên kết (không trả SĐT/email).
   - `POST /api/v1/provider/vet-links/:vetId/approve|reject|remove`: `409 facility_inactive`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`, `404`.
 - **Chỉ mục toàn cục bác sĩ**: `PATCH /api/v1/bookings/:id/vet` trả `409 vet_slot_taken` nếu bác sĩ đã có lịch khác cùng ngày giờ.
+
+---
+
+## Giai đoạn F-5 (B2): Lịch làm việc & lịch vắng bác sĩ, chọn bác sĩ khi đặt lịch
+
+### Quy ước giữ chỗ bác sĩ
+Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId) = X` và `Status NOT IN ('cancelled', 'no_show')`. Khi cơ sở gán `VetId` khác `PreferredVetId`, bác sĩ ưu tiên được nhả chỗ.
+
+### Lịch làm việc & lịch vắng của bác sĩ (`vet`)
+- `GET /api/v1/vet/schedule?providerId=` (mặc định cơ sở chính; cơ sở chưa liên kết `active` → `404`): trả `{ providerId, providerName, custom, weekly, facilityWeekly, absences, limits }`.
+- `PUT /api/v1/vet/schedule`: body `{ providerId?, custom: boolean, weekly?: [{ weekday: 1..7, slots: ['HH:MM'] }] }`. Khi `custom: false`, xóa lịch riêng và theo lịch cơ sở. Trả thêm `conflictsWithFacility` và `affectedBookings`.
+- `POST /api/v1/vet/absences`, `PUT /api/v1/vet/absences/:id`, `DELETE /api/v1/vet/absences/:id`: body `{ from, to, mode: 'closed'|'custom', slots?: ['HH:MM'], reason? }`. Giới hạn: `from..to` ≤ 60 ngày, trong 365 ngày, tối đa 200 bản ghi/bác sĩ, `reason` ≤ 200 ký tự. Lịch vắng áp dụng cho mọi cơ sở của bác sĩ.
+
+### Công khai: danh sách bác sĩ & khung giờ trống theo dịch vụ
+- `GET /api/v1/services/:id/vets?date=YYYY-MM-DD`: trả `{ vets: [{ vetId, fullName, slots: [{ time, available, reason }] }] }` (tối đa 50 bác sĩ `active`, cơ sở mẫu trả `[]`). `reason` ∈ `day_off | closed | past | full | vet_off | vet_busy | null`. Không lộ email, SĐT, lý do vắng hay thông tin lịch của khách khác.
+
+### Đặt lịch với `preferredVetId` & xác nhận/gán bác sĩ
+- `POST /api/v1/bookings`: nhận thêm `preferredVetId` (tùy chọn UUID). Lỗi: `422` (`errors.preferredVetId`) nếu sai UUID hoặc bác sĩ không liên kết `active`; `409 vet_unavailable` nếu ngoài lịch/vắng; `409 vet_slot_taken` nếu đã bị giữ chỗ (bảo vệ đồng thời bằng `sp_getapplock`). DTO khách & cơ sở có thêm `preferredVet: { id, fullName } | null`.
+- `PATCH /api/v1/bookings/:id/confirm`: nếu có `preferredVet` và chưa gán `vet`, tự động gán `VetId = PreferredVetId` nếu bác sĩ còn hợp lệ; nếu không hợp lệ vẫn xác nhận bình thường (`200`).
+- `PATCH /api/v1/bookings/:id/vet`: kiểm tra liên kết `Vet_Facilities.Status='active'`, lịch làm việc/vắng (`409 vet_unavailable`) và giữ chỗ (`409 vet_slot_taken`).
+- `GET /api/v1/provider/vets/options`: trả bác sĩ `Vet_Facilities.Status='active'` ∧ `Users.Status='active'` (gồm bác sĩ liên kết từ cơ sở khác), kèm `isPrimary`.
