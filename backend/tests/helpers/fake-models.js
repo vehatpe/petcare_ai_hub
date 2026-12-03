@@ -11,7 +11,7 @@ const { buildMeta } = require('../../src/utils/pagination');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
+  const s = { users: [], providers: [], vetFacilities: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
   let seq = 0;
   let nextDayOffId = 1;
   let profileWrites = 0;
@@ -391,6 +391,28 @@ function createFakeModels() {
 
       async logAudit(tx, logEntry) {
         await models.audit.log(logEntry);
+      },
+
+      async getProviderChainInfo(providerId) {
+        const p = s.providers.find((x) => x.id === providerId);
+        if (!p) return null;
+        return {
+          providerId: p.id,
+          name: p.name,
+          isSample: Boolean(p.isSample),
+          isActive: p.isActive !== false && p.active !== false,
+          parentProviderId: p.parentProviderId || null
+        };
+      },
+      async listProviderBranches(providerId) {
+        return s.providers
+          .filter((x) => x.parentProviderId === providerId)
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((x) => ({ providerId: x.id, name: x.name, isActive: x.isActive !== false && x.active !== false }));
+      },
+      async setProviderParent(providerId, parentProviderId) {
+        const p = s.providers.find((x) => x.id === providerId);
+        if (p) p.parentProviderId = parentProviderId;
       },
 
       async overview() {
@@ -1011,6 +1033,16 @@ function createFakeModels() {
         const p = s.providers.find((x) => x.id === providerId);
         return Boolean(p && p.isActive !== false);
       },
+      async hasVetSlotConflict(vetId, date, time, excludeBookingId) {
+        return s.bookings.some((b) =>
+          b.vetId === vetId &&
+          b.date === date &&
+          b.time === time &&
+          b.status !== 'cancelled' &&
+          b.status !== 'no_show' &&
+          b.id !== excludeBookingId
+        );
+      },
       async listForVet(vetId, filters = {}, { offset = 0, limit = 20 } = {}) {
         const toVetDto = (b) => {
           const pet = s.pets.find((p) => p.id === b.petId);
@@ -1525,6 +1557,92 @@ function createFakeModels() {
     }
   };
   models._state = s;
+  models.vetFacilities = {
+    async getFacilitySummary(providerId) {
+      const p = s.providers.find((x) => x.id === providerId);
+      if (!p) return null;
+      return { providerId: p.id, name: p.name, isActive: p.isActive !== false && p.active !== false, isSample: Boolean(p.isSample) };
+    },
+    async listByVet(vetId) {
+      const u = s.users.find((x) => x.id === vetId);
+      return s.vetFacilities
+        .filter((vf) => vf.vetId === vetId)
+        .map((vf) => {
+          const p = s.providers.find((x) => x.id === vf.providerId);
+          return {
+            providerId: vf.providerId,
+            providerName: p ? p.name : '',
+            status: vf.status,
+            isPrimary: Boolean(u && u.providerId === vf.providerId),
+            requestedAt: vf.requestedAt,
+            decidedAt: vf.decidedAt || null
+          };
+        });
+    },
+    async getLink(vetId, providerId) {
+      const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId);
+      if (!vf) return null;
+      const u = s.users.find((x) => x.id === vetId);
+      return {
+        vetId: vf.vetId,
+        providerId: vf.providerId,
+        status: vf.status,
+        isPrimary: Boolean(u && u.providerId === vf.providerId),
+        requestedAt: vf.requestedAt,
+        decidedAt: vf.decidedAt || null
+      };
+    },
+    async countPendingByVet(vetId) {
+      return s.vetFacilities.filter((x) => x.vetId === vetId && x.status === 'pending').length;
+    },
+    async hasFutureBookings(vetId, providerId, today) {
+      return s.bookings.some((b) =>
+        b.vetId === vetId &&
+        b.providerId === providerId &&
+        (b.status === 'pending' || b.status === 'confirmed') &&
+        b.date >= today
+      );
+    },
+    async upsertRequest(vetId, providerId) {
+      const existing = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId);
+      if (existing) {
+        existing.status = 'pending';
+        existing.requestedAt = tick();
+        existing.decidedBy = null;
+        existing.decidedAt = null;
+      } else {
+        s.vetFacilities.push({ vetId, providerId, status: 'pending', requestedAt: tick(), decidedBy: null, decidedAt: null });
+      }
+    },
+    async insertActive(vetId, providerId, decidedBy) {
+      if (!s.vetFacilities.some((x) => x.vetId === vetId && x.providerId === providerId)) {
+        s.vetFacilities.push({ vetId, providerId, status: 'active', requestedAt: tick(), decidedBy: decidedBy || null, decidedAt: tick() });
+      }
+    },
+    async updateStatus(vetId, providerId, { from, to, decidedBy }) {
+      const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === from);
+      if (!vf) return false;
+      vf.status = to;
+      vf.decidedBy = decidedBy || null;
+      vf.decidedAt = tick();
+      return true;
+    },
+    async listByProvider(providerId, { status, offset = 0, limit = 20 } = {}) {
+      const filtered = s.vetFacilities.filter((vf) => vf.providerId === providerId && (!status || vf.status === status));
+      const rows = filtered.slice(offset, offset + limit).map((vf) => {
+        const u = s.users.find((x) => x.id === vf.vetId);
+        return {
+          vetId: vf.vetId,
+          vetName: u ? u.fullName : '',
+          status: vf.status,
+          requestedAt: vf.requestedAt,
+          decidedAt: vf.decidedAt || null,
+          isPrimary: Boolean(u && u.providerId === vf.providerId)
+        };
+      });
+      return { rows, total: filtered.length };
+    }
+  };
   return { models, testHelpers };
 }
 

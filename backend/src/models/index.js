@@ -19,6 +19,7 @@ async function createSqlModels(dbConfig) {
     health: require('./health.model')(db),
     bookings: require('./booking.model')(db),
     reviews: require('./review.model')(db),
+    vetFacilities: require('./vet-facility.model')(db),
     schedule: require('./schedule.model')(db),
     knowledge: require('./knowledge.model')(db),
     chat: require('./chat.model')(db),

@@ -644,3 +644,21 @@ Request body:
   - `GET /api/v1/provider/overview` và `GET /api/v1/vet/overview` bổ sung trường `awaitingClose` (số lượng lịch `confirmed` đã đến/quá giờ hẹn).
 - **Bộ lọc `awaitingClose=1`**:
   - Hỗ trợ trên `GET /api/v1/provider/bookings?awaitingClose=1` và `GET /api/v1/vet/bookings?awaitingClose=1`. Giá trị khác `1` trả `422` (`errors.awaitingClose`).
+
+
+---
+
+## B1 — Chuỗi chi nhánh & Liên kết bác sĩ–cơ sở
+
+- **`PATCH /api/v1/admin/providers/:id/parent`** (role: `admin`):
+  - Body: `{ parentProviderId: string | null }`.
+  - Lỗi: `404` (cơ sở không tồn tại), `422` (`errors.parentProviderId`: tự trỏ / cha không tồn tại / thiếu trường), `409 sample_provider`, `409 chain_depth` (tối đa 2 cấp), `409 chain_has_branches` (đang có chi nhánh con).
+- **`GET /api/v1/admin/providers/:id/branches`** (role: `admin`): danh sách chi nhánh con `[{ providerId, name, isActive }]`.
+- **Liên kết bác sĩ (`vet`)**:
+  - `GET /api/v1/vet/facilities`: danh sách cơ sở liên kết (`providerId, providerName, status, isPrimary, requestedAt, decidedAt`).
+  - `POST /api/v1/vet/facilities/requests` body `{ providerId }` → `201`. Lỗi: `404`, `409 link_pending`, `409 link_exists`, `409 too_many_requests` (tối đa 10 pending).
+  - `POST /api/v1/vet/facilities/:id/leave` → `200`. Lỗi: `404`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`.
+- **Duyệt liên kết (`provider`)**:
+  - `GET /api/v1/provider/vet-links?status=&page=&limit=`: danh sách bác sĩ liên kết (không trả SĐT/email).
+  - `POST /api/v1/provider/vet-links/:vetId/approve|reject|remove`: `409 facility_inactive`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`, `404`.
+- **Chỉ mục toàn cục bác sĩ**: `PATCH /api/v1/bookings/:id/vet` trả `409 vet_slot_taken` nếu bác sĩ đã có lịch khác cùng ngày giờ.

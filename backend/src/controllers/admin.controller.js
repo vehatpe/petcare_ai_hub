@@ -38,5 +38,11 @@ module.exports = ({ adminService }) => ({
       'X-Content-Type-Options': 'nosniff'
     });
     res.send(buffer);
-  })
+  }),
+
+  setProviderParent: wrap(async (req, res) =>
+    ok(res, await adminService.setProviderParent(req.user, req.params.id, req.body), 'Đã cập nhật cơ sở cha.')),
+
+  listProviderBranches: wrap(async (req, res) =>
+    ok(res, await adminService.listProviderBranches(req.params.id)))
 });

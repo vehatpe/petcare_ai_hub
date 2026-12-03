@@ -297,6 +297,65 @@ function createAdminService({ models, config, storageService, clock = () => new 
         ...counts,
         rag: { requireApproved: Boolean(config.rag.requireApproved) }
       };
+    },
+
+    async setProviderParent(actorUser, id, input = {}) {
+      if (!input || !Object.prototype.hasOwnProperty.call(input, 'parentProviderId')) {
+        throw validation('Thiếu thông tin cơ sở cha.', { parentProviderId: 'Vui lòng truyền parentProviderId (chuỗi hoặc null).' });
+      }
+      const rawParent = input.parentProviderId;
+      if (rawParent !== null && (typeof rawParent !== 'string' || !rawParent.trim())) {
+        throw validation('Mã cơ sở cha không hợp lệ.', { parentProviderId: 'Mã cơ sở cha không hợp lệ.' });
+      }
+      const parentProviderId = rawParent === null ? null : rawParent.trim();
+
+      const target = await adminModel.getProviderChainInfo(id);
+      if (!target) throw notFound('Không tìm thấy cơ sở.');
+      if (target.isSample) throw conflict('Cơ sở mẫu không tham gia chuỗi chi nhánh.', undefined, 'sample_provider');
+
+      if (parentProviderId !== null) {
+        if (parentProviderId === id) {
+          throw validation('Cơ sở không thể tự làm chi nhánh của chính mình.', { parentProviderId: 'Không thể tự trỏ làm cơ sở cha.' });
+        }
+        const parent = await adminModel.getProviderChainInfo(parentProviderId);
+        if (!parent) {
+          throw validation('Cơ sở cha không tồn tại.', { parentProviderId: 'Cơ sở cha không tồn tại.' });
+        }
+        if (parent.isSample) {
+          throw conflict('Cơ sở mẫu không tham gia chuỗi chi nhánh.', undefined, 'sample_provider');
+        }
+        if (parent.parentProviderId) {
+          throw conflict('Chuỗi chi nhánh chỉ hỗ trợ tối đa 2 cấp.', undefined, 'chain_depth');
+        }
+        const ownBranches = await adminModel.listProviderBranches(id);
+        if (ownBranches.length > 0) {
+          throw conflict('Cơ sở đang có chi nhánh con, không thể trở thành chi nhánh của cơ sở khác.', undefined, 'chain_has_branches');
+        }
+      }
+
+      await db.transaction(async (tx) => {
+        await adminModel.setProviderParent(id, parentProviderId, tx);
+        await auditModel.log({
+          actorUserId: actorUser.id,
+          action: 'provider_set_parent',
+          targetType: 'provider',
+          targetId: id,
+          detail: JSON.stringify({ parentProviderId })
+        }, tx);
+      });
+
+      const branches = await adminModel.listProviderBranches(id);
+      return {
+        providerId: id,
+        parentProviderId,
+        branches: branches.map((b) => ({ providerId: b.providerId, name: b.name }))
+      };
+    },
+
+    async listProviderBranches(id) {
+      const target = await adminModel.getProviderChainInfo(id);
+      if (!target) throw notFound('Không tìm thấy cơ sở.');
+      return adminModel.listProviderBranches(id);
     }
   };
 }

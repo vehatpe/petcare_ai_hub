@@ -22,7 +22,8 @@ const EXPECTED_HASHES = {
   'database/migrations/011_Knowledge_Review.sql': 'c788bc35ca9ca5ceacfb6827a8f1ca01a45871e1d508596b084d9f644490008c',
   'database/migrations/012_Provider_Schedules.sql': 'ad0cef5a4f99b14c6606ea39f74d958a9189a36678bfdfa2c482b879f64a59d4',
   'database/migrations/013_Reviews.sql': '3913235b6090ea7926956ba89aa7798ebce57f1aa46dd6190ebd74850e37d369',
-  'database/migrations/014_Date_Overrides.sql': 'e278b41b37a232527d3ec0c6c73ebe24e9fb8efcc285c8e39291109281f1ee63'
+  'database/migrations/014_Date_Overrides.sql': 'e278b41b37a232527d3ec0c6c73ebe24e9fb8efcc285c8e39291109281f1ee63',
+  'database/migrations/015_Vet_Chain_Foundation.sql': '7e01cc22f8258b3a0eaf6c58477a007d003842cff81cdb0831f01fc488161bba'
 };
 
 function computeChecksum(filePath) {

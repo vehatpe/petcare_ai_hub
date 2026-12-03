@@ -1,0 +1,168 @@
+'use strict';
+const { T, lc, iso } = require('./db');
+
+module.exports = (db) => ({
+  async getFacilitySummary(providerId, runner = db) {
+    const [r] = await runner.query(
+      `SELECT ProviderId, Name, IsActive, IsSample
+       FROM dbo.Providers WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId] }
+    );
+    if (!r) return null;
+    return {
+      providerId: r.ProviderId,
+      name: r.Name,
+      isActive: Boolean(r.IsActive),
+      isSample: Boolean(r.IsSample)
+    };
+  },
+
+  async listByVet(vetId, runner = db) {
+    const rows = await runner.query(
+      `SELECT vf.ProviderId, p.Name AS ProviderName, vf.Status, vf.RequestedAt, vf.DecidedAt,
+              CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
+       FROM dbo.Vet_Facilities vf
+       INNER JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
+       INNER JOIN dbo.Users u ON u.UserId = vf.VetId
+       WHERE vf.VetId = @vetId
+       ORDER BY IsPrimary DESC, p.Name ASC, vf.ProviderId ASC`,
+      { vetId: [T.guid, vetId] }
+    );
+    return rows.map((r) => ({
+      providerId: r.ProviderId,
+      providerName: r.ProviderName,
+      status: r.Status,
+      isPrimary: Boolean(r.IsPrimary),
+      requestedAt: iso(r.RequestedAt),
+      decidedAt: iso(r.DecidedAt)
+    }));
+  },
+
+  async getLink(vetId, providerId, runner = db) {
+    const [r] = await runner.query(
+      `SELECT vf.VetId, vf.ProviderId, vf.Status, vf.RequestedAt, vf.DecidedAt,
+              CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
+       FROM dbo.Vet_Facilities vf
+       INNER JOIN dbo.Users u ON u.UserId = vf.VetId
+       WHERE vf.VetId = @vetId AND vf.ProviderId = @providerId`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+    );
+    if (!r) return null;
+    return {
+      vetId: lc(r.VetId),
+      providerId: r.ProviderId,
+      status: r.Status,
+      isPrimary: Boolean(r.IsPrimary),
+      requestedAt: iso(r.RequestedAt),
+      decidedAt: iso(r.DecidedAt)
+    };
+  },
+
+  async countPendingByVet(vetId, runner = db) {
+    const [r] = await runner.query(
+      `SELECT COUNT(*) AS total
+       FROM dbo.Vet_Facilities
+       WHERE VetId = @vetId AND Status = 'pending'`,
+      { vetId: [T.guid, vetId] }
+    );
+    return Number(r?.total || 0);
+  },
+
+  async hasFutureBookings(vetId, providerId, today, runner = db) {
+    const [r] = await runner.query(
+      `SELECT TOP 1 1 AS Found
+       FROM dbo.Bookings
+       WHERE VetId = @vetId
+         AND ProviderId = @providerId
+         AND Status IN ('pending', 'confirmed')
+         AND BookingDate >= CAST(@today AS DATE)`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId], today: [T.ymd, today] }
+    );
+    return Boolean(r?.Found);
+  },
+
+  async upsertRequest(vetId, providerId, runner = db) {
+    const [existing] = await runner.query(
+      `SELECT Status FROM dbo.Vet_Facilities WHERE VetId = @vetId AND ProviderId = @providerId`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+    );
+    if (existing) {
+      await runner.query(
+        `UPDATE dbo.Vet_Facilities
+         SET Status = 'pending', RequestedAt = SYSUTCDATETIME(), DecidedBy = NULL, DecidedAt = NULL
+         WHERE VetId = @vetId AND ProviderId = @providerId`,
+        { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+      );
+    } else {
+      await runner.query(
+        `INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status)
+         VALUES (@vetId, @providerId, 'pending')`,
+        { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+      );
+    }
+  },
+
+  async insertActive(vetId, providerId, decidedBy, runner = db) {
+    await runner.query(
+      `IF NOT EXISTS (SELECT 1 FROM dbo.Vet_Facilities WHERE VetId = @vetId AND ProviderId = @providerId)
+       BEGIN
+         INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedBy, DecidedAt)
+         VALUES (@vetId, @providerId, 'active', @decidedBy, SYSUTCDATETIME());
+       END`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId], decidedBy: [T.guid, decidedBy || null] }
+    );
+  },
+
+  async updateStatus(vetId, providerId, { from, to, decidedBy }, runner = db) {
+    const rows = await runner.query(
+      `UPDATE dbo.Vet_Facilities
+       SET Status = @to, DecidedBy = @decidedBy, DecidedAt = SYSUTCDATETIME()
+       OUTPUT INSERTED.Status
+       WHERE VetId = @vetId AND ProviderId = @providerId AND Status = @from`,
+      {
+        vetId: [T.guid, vetId],
+        providerId: [T.vstr(50), providerId],
+        from: [T.vstr(10), from],
+        to: [T.vstr(10), to],
+        decidedBy: [T.guid, decidedBy || null]
+      }
+    );
+    return rows.length > 0;
+  },
+
+  async listByProvider(providerId, { status, offset = 0, limit = 20 } = {}, runner = db) {
+    const where = ['vf.ProviderId = @providerId'];
+    const params = { providerId: [T.vstr(50), providerId] };
+    if (status) {
+      where.push('vf.Status = @status');
+      params.status = [T.vstr(10), status];
+    }
+    const [countRow] = await runner.query(
+      `SELECT COUNT(*) AS total
+       FROM dbo.Vet_Facilities vf
+       WHERE ${where.join(' AND ')}`,
+      params
+    );
+    const rows = await runner.query(
+      `SELECT vf.VetId, u.FullName AS VetName, vf.Status, vf.RequestedAt, vf.DecidedAt,
+              CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
+       FROM dbo.Vet_Facilities vf
+       INNER JOIN dbo.Users u ON u.UserId = vf.VetId
+       WHERE ${where.join(' AND ')}
+       ORDER BY vf.RequestedAt DESC, u.FullName ASC
+       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
+      { ...params, offset: [T.int, offset], limit: [T.int, limit] }
+    );
+    return {
+      rows: rows.map((r) => ({
+        vetId: lc(r.VetId),
+        vetName: r.VetName,
+        status: r.Status,
+        requestedAt: iso(r.RequestedAt),
+        decidedAt: iso(r.DecidedAt),
+        isPrimary: Boolean(r.IsPrimary)
+      })),
+      total: Number(countRow?.total || 0)
+    };
+  }
+});

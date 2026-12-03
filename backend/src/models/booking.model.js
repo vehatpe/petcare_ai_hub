@@ -1,5 +1,6 @@
 'use strict';
 const { T, lc, iso, isUniqueViolation } = require('./db');
+const { conflict } = require('../utils/errors');
 
 const SELECT = `
   SELECT b.BookingId, b.BookingCode, b.UserId, b.PetId, b.ServiceId, b.ProviderId, b.VetId,
@@ -266,7 +267,15 @@ module.exports = (db) => {
           SET ${setClauses.join(', ')}
           WHERE BookingId = @id AND Status = @from
         `;
-        const r = await tx.exec(query, params);
+        let r;
+        try {
+          r = await tx.exec(query, params);
+        } catch (e) {
+          if (isUniqueViolation(e) && /UX_Bookings_Vet_GlobalSlot/.test(e.message)) {
+            throw conflict('Bác sĩ này đã có lịch khác cùng ngày giờ.', undefined, 'vet_slot_taken');
+          }
+          throw e;
+        }
         if (!r.rowsAffected || r.rowsAffected[0] === 0) {
           return null;
         }
@@ -375,6 +384,25 @@ module.exports = (db) => {
         { providerId: [T.vstr(50), providerId] }
       );
       return rows.length > 0 && Boolean(rows[0].IsActive);
+    },
+    async hasVetSlotConflict(vetId, date, time, excludeBookingId, runner = db) {
+      const rows = await runner.query(
+        `SELECT TOP 1 1 AS Found
+         FROM dbo.Bookings
+         WHERE VetId = @vetId
+           AND BookingDate = CAST(@date AS DATE)
+           AND BookingTime = @time
+           AND Status <> 'cancelled'
+           AND Status <> 'no_show'
+           AND BookingId <> @excludeId`,
+        {
+          vetId: [T.guid, vetId],
+          date: [T.ymd, date],
+          time: [T.vstr(5), time],
+          excludeId: [T.guid, excludeBookingId]
+        }
+      );
+      return rows.length > 0;
     },
     async listForVet(vetId, filters = {}, { offset = 0, limit = 20 } = {}) {
       const where = ['b.VetId = @vetId'];

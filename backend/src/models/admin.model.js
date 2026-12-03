@@ -378,5 +378,43 @@ module.exports = (db) => ({
         approvedChunks: Number(kr.approvedChunks) || 0
       }
     };
+  },
+
+  async getProviderChainInfo(providerId, runner = db) {
+    const [r] = await runner.query(
+      `SELECT ProviderId, Name, IsSample, IsActive, ParentProviderId
+       FROM dbo.Providers WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId] }
+    );
+    if (!r) return null;
+    return {
+      providerId: r.ProviderId,
+      name: r.Name,
+      isSample: Boolean(r.IsSample),
+      isActive: Boolean(r.IsActive),
+      parentProviderId: r.ParentProviderId || null
+    };
+  },
+
+  async listProviderBranches(providerId, runner = db) {
+    const rows = await runner.query(
+      `SELECT ProviderId, Name, IsActive
+       FROM dbo.Providers
+       WHERE ParentProviderId = @id
+       ORDER BY Name ASC, ProviderId ASC`,
+      { id: [T.vstr(50), providerId] }
+    );
+    return rows.map((r) => ({
+      providerId: r.ProviderId,
+      name: r.Name,
+      isActive: Boolean(r.IsActive)
+    }));
+  },
+
+  async setProviderParent(providerId, parentProviderId, runner = db) {
+    await runner.query(
+      `UPDATE dbo.Providers SET ParentProviderId = @parentId WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId], parentId: [T.vstr(50), parentProviderId] }
+    );
   }
 });

@@ -411,6 +411,10 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         if (!validVet) {
           throw validation('Bác sĩ không thuộc cơ sở hoặc chưa được kích hoạt.', { vetId: 'Bác sĩ không thuộc cơ sở hoặc chưa được kích hoạt.' });
         }
+        const slotTaken = await models.bookings.hasVetSlotConflict(vetId, b.date, b.time, id);
+        if (slotTaken) {
+          throw conflict('Bác sĩ này đã có lịch khác cùng ngày giờ.', undefined, 'vet_slot_taken');
+        }
       }
 
       if (b.vet && b.vet.id !== vetId) {
