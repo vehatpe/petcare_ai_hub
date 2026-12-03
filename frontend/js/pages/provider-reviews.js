@@ -51,7 +51,7 @@
       listEl,
       () => ReviewService.listMine({ page: currentPage, limit: PAGE_LIMIT }),
       (res) => {
-        const data = (res && res.data) || {};
+        const { data = {} } = res || {};
         const summary = data.summary || { avg: null, count: 0 };
         const items = data.items || [];
         renderSummary(summary);

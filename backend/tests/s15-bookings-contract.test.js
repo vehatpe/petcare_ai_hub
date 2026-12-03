@@ -331,12 +331,12 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     assert.ok(getEl('__footerSlot').innerHTML.includes('Lịch hẹn của tôi'));
     assert.ok(!navEl.innerHTML.includes('Lịch hẹn của tôi'), 'desktop main-nav must not add Lịch hẹn của tôi');
 
-    // Provider check: 7 nav items (S32.1: thêm "Tổng quan" sau Trang chủ; S35: thêm "Giờ làm việc")
+    // Provider check: 8 nav items (S32.1: thêm "Tổng quan"; S35: thêm "Giờ làm việc"; S39: thêm "Đánh giá")
     currentRole = 'provider';
     ctx.window.addEventListener = () => {};
     vm.runInContext(headerJs, ctx);
     const navLinks = (navEl.innerHTML.match(/<a /g) || []).length;
-    assert.equal(navLinks, 7, 'Provider main-nav must have exactly 7 items');
+    assert.equal(navLinks, 8, 'Provider main-nav must have exactly 8 items');
     const navHrefs = [...navEl.innerHTML.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(/provider-dashboard\.html$/.test(navHrefs[1]), 'Tổng quan đứng thứ 2, sau Trang chủ');
     assert.ok(/provider-bookings\.html$/.test(navHrefs[2]), 'Lịch hẹn đứng sau Tổng quan');
