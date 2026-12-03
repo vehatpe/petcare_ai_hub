@@ -325,7 +325,7 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     // Switch to "All" so tomorrow's booking is included
     const allBtn = dom1.document.createElement('button');
     allBtn.dataset.action = 'filter-all';
-    allBtn.closest = () => allBtn;
+    allBtn.closest = (sel) => (sel === '[data-action]' ? allBtn : null);
     await dom1.document.fire('click', { target: allBtn });
     await flush();
 
