@@ -1,5 +1,6 @@
 'use strict';
 const { T, lc, iso } = require('./db');
+const { AWAITING_CLOSE_SQL } = require('./booking.model');
 const { buildMeta } = require('../utils/pagination');
 
 const VET_COLS = `u.UserId, u.Role, u.Status, u.FullName, u.Email, u.Phone, u.CreatedAt,
@@ -117,8 +118,8 @@ module.exports = (db) => ({
     return mapProviderProfile(rows[0]) || null;
   },
 
-  async getOverview(providerId, { today, weekEnd }, runner = db) {
-    const p = { id: [T.vstr(50), providerId], today: [T.ymd, today], weekEnd: [T.ymd, weekEnd] };
+  async getOverview(providerId, { today, nowTime, weekEnd }, runner = db) {
+    const p = { id: [T.vstr(50), providerId], today: [T.ymd, today], nowTime: [T.vstr(5), nowTime], weekEnd: [T.ymd, weekEnd] };
     const [b] = await runner.query(
       `SELECT
          COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) AND Status = 'pending' THEN 1 ELSE 0 END), 0) AS TPending,
@@ -129,8 +130,9 @@ module.exports = (db) => ({
          COALESCE(SUM(CASE WHEN BookingDate = CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS TTotal,
          COALESCE(SUM(CASE WHEN Status = 'pending' AND BookingDate >= CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS PendingFrom,
          COALESCE(SUM(CASE WHEN Status = 'pending' AND BookingDate < CAST(@today AS DATE) THEN 1 ELSE 0 END), 0) AS PendingBefore,
-         COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming
-       FROM dbo.Bookings WHERE ProviderId = @id`, p);
+         COALESCE(SUM(CASE WHEN Status IN ('pending','confirmed') AND BookingDate >= CAST(@today AS DATE) AND BookingDate <= CAST(@weekEnd AS DATE) THEN 1 ELSE 0 END), 0) AS Upcoming,
+         COALESCE(SUM(CASE WHEN ${AWAITING_CLOSE_SQL('b')} THEN 1 ELSE 0 END), 0) AS AwaitingClose
+       FROM dbo.Bookings b WHERE b.ProviderId = @id`, p);
     const [v] = await runner.query(
       `SELECT
          COALESCE(SUM(CASE WHEN Status = 'active' THEN 1 ELSE 0 END), 0) AS Active,
@@ -151,7 +153,8 @@ module.exports = (db) => ({
         upcoming7Days: n(b.Upcoming)
       },
       vets: { active: n(v.Active), disabled: n(v.Disabled) },
-      services: { active: n(sv.Active), inactive: n(sv.Inactive) }
+      services: { active: n(sv.Active), inactive: n(sv.Inactive) },
+      awaitingClose: n(b.AwaitingClose)
     };
   },
 

@@ -96,6 +96,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/vet/overview', vet, c.health.getVetOverview);
   r.get('/vet/bookings', vet, c.health.listVetBookings);
   r.get('/vet/bookings/:id', vet, uuidParam('id'), c.health.getVetBookingDetail);
+  r.patch('/vet/bookings/:id/complete', vet, uuidParam('id'), c.booking.completeByVet);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
   r.post('/vet/bookings/:id/vaccinations', vet, uuidParam('id'), c.health.addVaccinationForBooking);
 

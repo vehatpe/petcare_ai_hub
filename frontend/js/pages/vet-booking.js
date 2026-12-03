@@ -322,6 +322,13 @@
             <p class="booking-meta">Ngày hẹn: ${esc(booking.date ? Fmt.dateLong(booking.date) : "")} lúc ${esc(booking.time || "")}</p>
             <p class="booking-meta">Chủ nuôi: ${esc(booking.customerName || "—")}</p>
             ${booking.notes ? `<p class="booking-meta">Ghi chú: ${esc(booking.notes)}</p>` : ""}
+            ${
+              booking.status === "confirmed"
+                ? booking.awaitingClose
+                  ? `<div class="booking-actions"><button type="button" class="btn btn-primary" data-action="complete-booking" id="completeBookingBtn">Hoàn tất lịch hẹn</button></div>`
+                  : `<p class="text-muted">Có thể hoàn tất sau giờ hẹn</p>`
+                : ""
+            }
           </div>
         </section>
 
@@ -348,6 +355,58 @@
           <div class="panel-header"><h2>Lịch sử cân nặng</h2></div>
           <div class="panel-body">${renderWeightHistory(weights)}</div>
         </section>`;
+
+      const completeBtn = document.getElementById("completeBookingBtn");
+      if (completeBtn) {
+        completeBtn.addEventListener("click", async () => {
+          if (completeBtn.disabled) return;
+          const hasMr = Boolean(booking.hasMedicalRecord || existingMr);
+          const baseText =
+            "Xác nhận đã hoàn tất lượt khám? Sau khi hoàn tất, chủ nuôi có thể đánh giá dịch vụ và không thể hoàn tác.";
+          const text = hasMr
+            ? baseText
+            : `${baseText} Bạn chưa ghi bệnh án cho lượt khám này.`;
+          const ok = await Dialog.confirm({
+            title: "Hoàn tất lịch hẹn",
+            text,
+            confirmLabel: "Hoàn tất",
+            cancelLabel: "Giữ lại",
+          });
+          if (!ok) return;
+          completeBtn.disabled = true;
+          try {
+            await Api.patch(
+              `/vet/bookings/${encodeURIComponent(bookingId)}/complete`,
+              {},
+            );
+            Toast.show({
+              title: "Thành công",
+              message: "Đã hoàn tất lịch hẹn.",
+              type: "success",
+            });
+            await loadDetail();
+          } catch (err) {
+            completeBtn.disabled = false;
+            if (err && err.status === 404) {
+              Toast.show({
+                title: "Không tìm thấy",
+                message: err.message || "Không tìm thấy lịch hẹn.",
+                type: "danger",
+              });
+              window.location.href = "vet-bookings.html";
+              return;
+            }
+            Toast.show({
+              title: "Không thể hoàn tất",
+              message: (err && err.message) || "Vui lòng thử lại.",
+              type: "danger",
+            });
+            if (err && err.status === 409) {
+              await loadDetail();
+            }
+          }
+        });
+      }
 
       const mrForm = document.getElementById("medicalRecordForm");
       if (mrForm) {

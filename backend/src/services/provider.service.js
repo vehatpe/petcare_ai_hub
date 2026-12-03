@@ -148,11 +148,11 @@ function createProviderService({ models, config, storageService, clock = () => n
 
     async getOverview(actorUser) {
       assertActiveProvider(actorUser);
-      const today = nowInTz(clock(), config.timezone).date;
+      const { date: today, time: nowTime } = nowInTz(clock(), config.timezone);
       const weekEnd = addDays(today, 6);
       const profile = await memberModel.getProviderProfile(actorUser.providerId);
       if (!profile) throw notFound('Không tìm thấy cơ sở đối tác.');
-      const counts = await memberModel.getOverview(actorUser.providerId, { today, weekEnd });
+      const counts = await memberModel.getOverview(actorUser.providerId, { today, nowTime, weekEnd });
       const missing = [];
       if (!profile.address) missing.push('address');
       if (!profile.phone) missing.push('phone');

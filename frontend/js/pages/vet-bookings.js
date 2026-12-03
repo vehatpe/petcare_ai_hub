@@ -42,11 +42,12 @@
     }
     function readUrlFilters() {
       const q = new URLSearchParams(window.location.search);
-      const out = { status: '', record: '', from: '', to: '', any: false };
+      const out = { status: '', record: '', from: '', to: '', awaitingClose: false, any: false };
       const st = q.get('status');
       if (st && VALID_STATUSES.has(st)) { out.status = st; out.any = true; }
       const rec = q.get('record');
       if (rec && VALID_RECORDS.has(rec)) { out.record = rec; out.any = true; }
+      if (q.get('awaitingClose') === '1') { out.awaitingClose = true; out.any = true; }
       const date = q.get('date');
       if (isRealYmd(date)) {
         out.from = date;
@@ -60,11 +61,13 @@
     }
 
     let searchTimer = null;
+    let awaitingCloseFilter = false;
     const today = todayVnIso();
     const urlFilters = readUrlFilters();
     if (urlFilters.any) {
       if (statusEl) statusEl.value = urlFilters.status;
       if (recordEl) recordEl.value = urlFilters.record;
+      awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
       fromEl.value = urlFilters.from;
       toEl.value = urlFilters.to;
     } else {
@@ -86,6 +89,7 @@
       const query = {};
       if (statusEl.value) query.status = statusEl.value;
       if (recordEl && recordEl.value) query.record = recordEl.value;
+      if (awaitingCloseFilter) query.awaitingClose = '1';
       if (fromEl.value) query.from = fromEl.value;
       if (toEl.value) query.to = toEl.value;
       const q = (searchEl.value || '').trim();
@@ -121,6 +125,7 @@
             <p class="booking-meta">${petInfo}${ownerInfo ? ` · ${ownerInfo}` : ''}</p>
             <div class="booking-foot">
               <span class="badge ${st.badge}">${esc(st.label)}</span>
+              ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
               ${mrBadge}
               <a class="btn btn-outline btn-sm booking-action" href="vet-booking.html?id=${encodeURIComponent(b.id)}">Mở hồ sơ khám</a>
             </div>
@@ -177,14 +182,29 @@
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const action = btn.dataset.action;
-      if (action === 'filter-today') {
+      if (action === 'filter-awaiting-close') {
+        awaitingCloseFilter = !awaitingCloseFilter;
+        if (awaitingCloseFilter) {
+          fromEl.value = '';
+          toEl.value = '';
+        }
+        const u = new URL(window.location.href);
+        if (awaitingCloseFilter) u.searchParams.set('awaitingClose', '1');
+        else u.searchParams.delete('awaitingClose');
+        if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
+        loadBookings(1);
+      } else if (action === 'filter-today') {
         const t = todayVnIso();
         fromEl.value = t;
         toEl.value = t;
         loadBookings();
       } else if (action === 'filter-all') {
+        awaitingCloseFilter = false;
         fromEl.value = '';
         toEl.value = '';
+        const u = new URL(window.location.href);
+        u.searchParams.delete('awaitingClose');
+        if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
         loadBookings();
       }
     });

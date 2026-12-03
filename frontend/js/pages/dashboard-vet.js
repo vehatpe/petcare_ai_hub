@@ -108,6 +108,9 @@ document.addEventListener('DOMContentLoaded', () => {
             : `<dl class="admin-stat-dl">
                 ${stat('Hồ sơ chờ ghi', needsRecord, 'vet-bookings.html?record=needed')}
               </dl>`}
+          <dl class="admin-stat-dl">
+            ${stat('Chờ hoàn tất', Number(data.awaitingClose || 0), 'vet-bookings.html?awaitingClose=1')}
+          </dl>
         </section>
 
         <section class="dash-section admin-stat-card" aria-labelledby="vdRecordsHeading">

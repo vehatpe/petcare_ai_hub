@@ -109,6 +109,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <dl class="admin-stat-dl">
             ${stat('Chờ xác nhận từ hôm nay', b.pendingFromToday || 0, `provider-bookings.html?status=pending&from=${today}`)}
             ${stat('Lịch 7 ngày tới', b.upcoming7Days || 0)}
+            ${stat('Chờ hoàn tất', Number(data.awaitingClose || 0), 'provider-bookings.html?awaitingClose=1')}
           </dl>
         </section>
 
