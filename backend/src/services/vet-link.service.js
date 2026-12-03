@@ -49,7 +49,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
         throw conflict(`Chỉ được gửi tối đa ${MAX_PENDING_REQUESTS} yêu cầu liên kết đang chờ duyệt.`, undefined, 'too_many_requests');
       }
 
-      await models.db.transaction(async (tx) => {
+      await models.transaction(async (tx) => {
         await models.vetFacilities.upsertRequest(vetUser.id, providerId, tx);
         await models.audit.log({
           actorUserId: vetUser.id,
@@ -77,7 +77,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
         throw conflict('Bạn vẫn còn lịch hẹn sắp tới tại cơ sở này.', undefined, 'has_active_bookings');
       }
 
-      await models.db.transaction(async (tx) => {
+      await models.transaction(async (tx) => {
         const ok = await models.vetFacilities.updateStatus(vetUser.id, providerId, {
           from: 'active',
           to: 'removed',
@@ -116,7 +116,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       if (link.status !== 'pending') {
         throw conflict('Chỉ có thể duyệt yêu cầu đang chờ.', undefined, 'invalid_transition');
       }
-      await models.db.transaction(async (tx) => {
+      await models.transaction(async (tx) => {
         const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
           from: 'pending',
           to: 'active',
@@ -141,7 +141,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       if (link.status !== 'pending') {
         throw conflict('Chỉ có thể từ chối yêu cầu đang chờ.', undefined, 'invalid_transition');
       }
-      await models.db.transaction(async (tx) => {
+      await models.transaction(async (tx) => {
         const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
           from: 'pending',
           to: 'rejected',
@@ -173,7 +173,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       if (hasFuture) {
         throw conflict('Bác sĩ vẫn còn lịch hẹn sắp tới tại cơ sở này.', undefined, 'has_active_bookings');
       }
-      await models.db.transaction(async (tx) => {
+      await models.transaction(async (tx) => {
         const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
           from: 'active',
           to: 'removed',

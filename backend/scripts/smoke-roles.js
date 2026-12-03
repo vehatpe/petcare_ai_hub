@@ -572,6 +572,11 @@ async function main() {
         const idList = createdUserIds.map((id) => `'${id}'`).join(',');
         await pool.request().query(`UPDATE dbo.Users SET ApprovedBy = NULL WHERE UserId IN (${idList}) OR ApprovedBy = '${testAdminId}'`);
         await pool.request().query(`DELETE FROM dbo.AuditLog WHERE ActorUserId IN (${idList}) OR TargetId IN (${idList})`);
+        await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId IN (${idList})`);
+        if (createdProviderIds.length > 0) {
+          const vfPids = createdProviderIds.map((id) => `'${id}'`).join(',');
+          await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE ProviderId IN (${vfPids})`);
+        }
         await pool.request().query(`DELETE FROM dbo.Users WHERE UserId IN (${idList})`);
         console.log(`[CLEANUP] Deleted ${createdUserIds.length} test user(s) and cleared FK relationships.`);
       }

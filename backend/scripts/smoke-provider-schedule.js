@@ -249,13 +249,13 @@ async function run() {
       token: pToken,
       body: { fullName: 'Smoke Vet Sched', email: `smoke-vet-sched-${Date.now()}@clinic.vn`, phone: `0988${String(Date.now()).slice(-6)}` }
     });
-    if (vetRes.status === 201 && vetRes.data?.id) {
-      const vetId = vetRes.data.id;
+    if (vetRes.status === 201 && vetRes.data?.vet?.id) {
+      const vetId = vetRes.data.vet.id;
       await pool.request().input('vid', sql.UniqueIdentifier, vetId)
         .query('UPDATE dbo.Users SET MustChangePassword = 0 WHERE UserId = @vid;');
       await api('PATCH', `/bookings/${openBookingId}/vet`, { token: pToken, body: { vetId } });
       const vetToken = (await api('POST', '/auth/login', {
-        body: { identifier: vetRes.data.email, password: vetRes.data.tempPassword }
+        body: { identifier: vetRes.data.vet.email, password: vetRes.data.tempPassword }
       })).data?.token;
       if (vetToken) {
         const mrEarly = await api('POST', `/vet/bookings/${openBookingId}/medical-record`, {
@@ -266,6 +266,7 @@ async function run() {
       }
       await pool.request().input('vid', sql.UniqueIdentifier, vetId).query('DELETE FROM dbo.Bookings WHERE VetId = @vid;');
       await pool.request().input('vid', sql.UniqueIdentifier, vetId).query('DELETE FROM dbo.AuditLog WHERE ActorUserId = @vid;');
+      await pool.request().input('vid', sql.UniqueIdentifier, vetId).query('DELETE FROM dbo.Vet_Facilities WHERE VetId = @vid;');
       await pool.request().input('vid', sql.UniqueIdentifier, vetId).query('DELETE FROM dbo.Users WHERE UserId = @vid;');
     }
 
@@ -275,6 +276,7 @@ async function run() {
     await pool.request().input('pid', sql.VarChar(50), providerId).query('DELETE FROM dbo.Bookings WHERE ProviderId = @pid;');
     await pool.request().input('pid', sql.VarChar(50), providerId)
       .query('DELETE FROM dbo.AuditLog WHERE ActorUserId IN (SELECT UserId FROM dbo.Users WHERE ProviderId = @pid);');
+    await pool.request().input('pid', sql.VarChar(50), providerId).query('DELETE FROM dbo.Vet_Facilities WHERE ProviderId = @pid;');
     await pool.request().input('pid', sql.VarChar(50), providerId).query('DELETE FROM dbo.Users WHERE ProviderId = @pid;');
     await pool.request()
       .input('u1', sql.UniqueIdentifier, providerUserId)

@@ -543,7 +543,7 @@ function createProviderService({ models, config, storageService, clock = () => n
         try {
           await userModel.create(user, tx);
           if (models.vetFacilities) {
-            await models.vetFacilities.insertActive(userId, targetProviderId, actorUser.id, tx);
+            await models.vetFacilities.insertActive(vetId, targetProviderId, actorUser.id, tx);
           }
         } catch (e) {
           if (e instanceof DuplicateError) throw dupError(e.field);
