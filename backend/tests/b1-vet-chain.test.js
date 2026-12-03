@@ -98,4 +98,40 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
     assert.equal(assignClash.status, 409);
     assert.equal(assignClash.body.code, 'vet_slot_taken');
   });
+
+  it('audit.log for all 5 vet-link actions uses 36-char vetId and JSON detail even with 50-char providerId', async () => {
+    const { app, state, config } = createTestApp();
+    const longPid = 'p-' + 'x'.repeat(48); // length 50
+    assert.equal(longPid.length, 50);
+    state.providers.push({ id: longPid, name: 'Long Clinic', isActive: true, isSample: false });
+    const prov = { id: '22222222-2222-4222-8222-222222222229', role: 'provider', providerId: longPid, status: 'active', fullName: 'P Long' };
+    const vet = { id: '33333333-3333-4333-8333-333333333339', role: 'vet', providerId: 'p-other', status: 'active', fullName: 'Vet Long' };
+    state.users.push(prov, vet);
+
+    const pTok = makeToken(prov, config);
+    const vTok = makeToken(vet, config);
+
+    // 1. request
+    assert.equal((await request(app, 'POST', '/api/v1/vet/facilities/requests', { providerId: longPid }, vTok)).status, 201);
+    // 2. reject
+    assert.equal((await request(app, 'POST', `/api/v1/provider/vet-links/${vet.id}/reject`, {}, pTok)).status, 200);
+    // 3. re-request -> approve -> leave
+    assert.equal((await request(app, 'POST', '/api/v1/vet/facilities/requests', { providerId: longPid }, vTok)).status, 201);
+    assert.equal((await request(app, 'POST', `/api/v1/provider/vet-links/${vet.id}/approve`, {}, pTok)).status, 200);
+    assert.equal((await request(app, 'POST', `/api/v1/vet/facilities/${longPid}/leave`, {}, vTok)).status, 200);
+    // 4. re-request -> approve -> remove
+    assert.equal((await request(app, 'POST', '/api/v1/vet/facilities/requests', { providerId: longPid }, vTok)).status, 201);
+    assert.equal((await request(app, 'POST', `/api/v1/provider/vet-links/${vet.id}/approve`, {}, pTok)).status, 200);
+    assert.equal((await request(app, 'POST', `/api/v1/provider/vet-links/${vet.id}/remove`, {}, pTok)).status, 200);
+
+    for (const action of ['vet_link_request', 'vet_link_reject', 'vet_link_approve', 'vet_link_leave', 'vet_link_remove']) {
+      const rows = state.auditLogs.filter((a) => a.action === action);
+      assert.ok(rows.length >= 1, `Missing audit for ${action}`);
+      for (const row of rows) {
+        assert.equal(row.targetId, vet.id);
+        assert.equal(row.targetId.length, 36);
+        assert.equal(row.detail, JSON.stringify({ providerId: longPid }));
+      }
+    }
+  });
 });
