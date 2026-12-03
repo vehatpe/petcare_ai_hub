@@ -333,9 +333,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
         }
       }
 
-      await db.transaction(async (tx) => {
+      await models.transaction(async (tx) => {
         await adminModel.setProviderParent(id, parentProviderId, tx);
-        await auditModel.log({
+        await models.audit.log({
           actorUserId: actorUser.id,
           action: 'provider_set_parent',
           targetType: 'provider',
