@@ -5,3 +5,17 @@ Executed in alphabetical order by `backend/scripts/migrate.js`.
 - `012_Provider_Schedules.sql`: Thêm `Providers.ScheduleCustom` (BIT, mặc định 0) và hai bảng `dbo.ProviderSchedules`, `dbo.ProviderDaysOff` cho lịch làm việc theo tuần và ngày nghỉ của cơ sở.
 - `013_Reviews.sql`: Tạo bảng `dbo.Reviews` (`ReviewId`, `BookingId` UNIQUE, `UserId`, `ProviderId`, `Rating` 1–5, `Comment` NVARCHAR(500), `CreatedAt`) và index `IX_Reviews_Provider_Created (ProviderId, CreatedAt DESC)`. Ba khóa ngoại (`Bookings`, `Users`, `Providers`) đều `NO ACTION` để tránh multiple cascade paths; mọi script dọn dẹp phải xóa `Reviews` TRƯỚC `Bookings`/`Users`/`Providers`.
 - `014_Date_Overrides.sql`: Thêm cột `ProviderDaysOff.Mode` (`VARCHAR(10)`, mặc định `'closed'`, CHECK `IN ('closed', 'custom')`) và bảng `dbo.ProviderDayOffSlots (DayOffId, SlotTime)` (`ON DELETE CASCADE`) để hỗ trợ ngày ngoại lệ đóng cả ngày hoặc mở khung giờ riêng.
+
+
+### 015_Vet_Chain_Foundation.sql (B1)
+- Thêm `Providers.ParentProviderId`, `Vet_Facilities`, `Vet_Schedules`, `Vet_Absences`, `Vet_AbsenceSlots`, `Bookings.PreferredVetId`.
+- Backfill `Vet_Facilities` cho mọi `Users` có `Role='vet' AND ProviderId IS NOT NULL`.
+- Tạo `UX_Bookings_Vet_GlobalSlot` trên `Bookings(VetId, BookingDate, BookingTime)` (nếu dữ liệu cũ trùng giờ sẽ `THROW 51015`).
+- Truy vấn chẩn đoán chỉ-đọc khi gặp `THROW 51015`:
+```sql
+SELECT VetId, BookingDate, BookingTime, COUNT(*) AS Cnt
+FROM dbo.Bookings
+WHERE VetId IS NOT NULL AND Status <> 'cancelled' AND Status <> 'no_show'
+GROUP BY VetId, BookingDate, BookingTime
+HAVING COUNT(*) > 1;
+```

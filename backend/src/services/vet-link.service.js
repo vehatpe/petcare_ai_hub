@@ -1,0 +1,196 @@
+'use strict';
+const { validation, notFound, conflict } = require('../utils/errors');
+const { todayInTz } = require('../utils/time');
+const { parsePagination, buildMeta } = require('../utils/pagination');
+
+const VALID_LINK_STATUSES = new Set(['pending', 'active', 'rejected', 'removed']);
+const MAX_PENDING_REQUESTS = 10;
+
+function createVetLinkService({ models, config, clock = () => new Date() }) {
+  const today = () => todayInTz(clock(), config.timezone);
+
+  async function _requireActiveFacility(providerId) {
+    if (!providerId) throw notFound('Không tìm thấy cơ sở.');
+    const fac = await models.vetFacilities.getFacilitySummary(providerId);
+    if (!fac) throw notFound('Không tìm thấy cơ sở.');
+    if (!fac.isActive) {
+      throw conflict('Cơ sở đang tạm khóa, không thể thao tác liên kết.', undefined, 'facility_inactive');
+    }
+    return fac;
+  }
+
+  return {
+    async listMyFacilities(vetUser) {
+      return models.vetFacilities.listByVet(vetUser.id);
+    },
+
+    async requestLink(vetUser, input = {}) {
+      const providerId = input && typeof input.providerId === 'string' ? input.providerId.trim() : '';
+      if (!providerId) {
+        throw validation('Vui lòng chọn cơ sở.', { providerId: 'Mã cơ sở là bắt buộc.' });
+      }
+      const fac = await models.vetFacilities.getFacilitySummary(providerId);
+      if (!fac || !fac.isActive || fac.isSample) {
+        throw notFound('Không tìm thấy cơ sở hợp lệ.');
+      }
+
+      const existing = await models.vetFacilities.getLink(vetUser.id, providerId);
+      if (existing) {
+        if (existing.status === 'pending') {
+          throw conflict('Bạn đã gửi yêu cầu liên kết tới cơ sở này.', undefined, 'link_pending');
+        }
+        if (existing.status === 'active') {
+          throw conflict('Bạn đã liên kết với cơ sở này.', undefined, 'link_exists');
+        }
+      }
+
+      const pendingCount = await models.vetFacilities.countPendingByVet(vetUser.id);
+      if (pendingCount >= MAX_PENDING_REQUESTS) {
+        throw conflict(`Chỉ được gửi tối đa ${MAX_PENDING_REQUESTS} yêu cầu liên kết đang chờ duyệt.`, undefined, 'too_many_requests');
+      }
+
+      await models.db.transaction(async (tx) => {
+        await models.vetFacilities.upsertRequest(vetUser.id, providerId, tx);
+        await models.audit.log({
+          actorUserId: vetUser.id,
+          action: 'vet_link_request',
+          targetType: 'vet_facility',
+          targetId: `${vetUser.id}:${providerId}`,
+          detail: null
+        }, tx);
+      });
+
+      return models.vetFacilities.getLink(vetUser.id, providerId);
+    },
+
+    async leaveFacility(vetUser, providerId) {
+      const link = await models.vetFacilities.getLink(vetUser.id, providerId);
+      if (!link) throw notFound('Không tìm thấy liên kết với cơ sở này.');
+      if (link.status !== 'active') {
+        throw conflict('Chỉ có thể rời khỏi cơ sở đang liên kết.', undefined, 'invalid_transition');
+      }
+      if (link.isPrimary) {
+        throw conflict('Không thể rời khỏi cơ sở chính.', undefined, 'primary_link');
+      }
+      const hasFuture = await models.vetFacilities.hasFutureBookings(vetUser.id, providerId, today());
+      if (hasFuture) {
+        throw conflict('Bạn vẫn còn lịch hẹn sắp tới tại cơ sở này.', undefined, 'has_active_bookings');
+      }
+
+      await models.db.transaction(async (tx) => {
+        const ok = await models.vetFacilities.updateStatus(vetUser.id, providerId, {
+          from: 'active',
+          to: 'removed',
+          decidedBy: vetUser.id
+        }, tx);
+        if (!ok) throw conflict('Trạng thái liên kết đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+        await models.audit.log({
+          actorUserId: vetUser.id,
+          action: 'vet_link_leave',
+          targetType: 'vet_facility',
+          targetId: `${vetUser.id}:${providerId}`,
+          detail: null
+        }, tx);
+      });
+
+      return models.vetFacilities.getLink(vetUser.id, providerId);
+    },
+
+    async listProviderVetLinks(providerUser, query = {}) {
+      const filters = {};
+      if (query.status !== undefined && query.status !== '') {
+        if (!VALID_LINK_STATUSES.has(query.status)) {
+          throw validation('Trạng thái liên kết không hợp lệ.', { status: 'Trạng thái không hợp lệ.' });
+        }
+        filters.status = query.status;
+      }
+      const { page, limit, offset } = parsePagination(query);
+      const { rows, total } = await models.vetFacilities.listByProvider(providerUser.providerId, { ...filters, offset, limit });
+      return { items: rows, meta: buildMeta({ page, limit, total }) };
+    },
+
+    async approveLink(providerUser, vetId) {
+      await _requireActiveFacility(providerUser.providerId);
+      const link = await models.vetFacilities.getLink(vetId, providerUser.providerId);
+      if (!link) throw notFound('Không tìm thấy yêu cầu liên kết này.');
+      if (link.status !== 'pending') {
+        throw conflict('Chỉ có thể duyệt yêu cầu đang chờ.', undefined, 'invalid_transition');
+      }
+      await models.db.transaction(async (tx) => {
+        const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
+          from: 'pending',
+          to: 'active',
+          decidedBy: providerUser.id
+        }, tx);
+        if (!ok) throw conflict('Trạng thái liên kết đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+        await models.audit.log({
+          actorUserId: providerUser.id,
+          action: 'vet_link_approve',
+          targetType: 'vet_facility',
+          targetId: `${vetId}:${providerUser.providerId}`,
+          detail: null
+        }, tx);
+      });
+      return models.vetFacilities.getLink(vetId, providerUser.providerId);
+    },
+
+    async rejectLink(providerUser, vetId) {
+      await _requireActiveFacility(providerUser.providerId);
+      const link = await models.vetFacilities.getLink(vetId, providerUser.providerId);
+      if (!link) throw notFound('Không tìm thấy yêu cầu liên kết này.');
+      if (link.status !== 'pending') {
+        throw conflict('Chỉ có thể từ chối yêu cầu đang chờ.', undefined, 'invalid_transition');
+      }
+      await models.db.transaction(async (tx) => {
+        const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
+          from: 'pending',
+          to: 'rejected',
+          decidedBy: providerUser.id
+        }, tx);
+        if (!ok) throw conflict('Trạng thái liên kết đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+        await models.audit.log({
+          actorUserId: providerUser.id,
+          action: 'vet_link_reject',
+          targetType: 'vet_facility',
+          targetId: `${vetId}:${providerUser.providerId}`,
+          detail: null
+        }, tx);
+      });
+      return models.vetFacilities.getLink(vetId, providerUser.providerId);
+    },
+
+    async removeLink(providerUser, vetId) {
+      await _requireActiveFacility(providerUser.providerId);
+      const link = await models.vetFacilities.getLink(vetId, providerUser.providerId);
+      if (!link) throw notFound('Không tìm thấy liên kết này.');
+      if (link.status !== 'active') {
+        throw conflict('Chỉ có thể gỡ liên kết đang hoạt động.', undefined, 'invalid_transition');
+      }
+      if (link.isPrimary) {
+        throw conflict('Không thể gỡ bác sĩ thuộc cơ sở chính bằng thao tác này.', undefined, 'primary_link');
+      }
+      const hasFuture = await models.vetFacilities.hasFutureBookings(vetId, providerUser.providerId, today());
+      if (hasFuture) {
+        throw conflict('Bác sĩ vẫn còn lịch hẹn sắp tới tại cơ sở này.', undefined, 'has_active_bookings');
+      }
+      await models.db.transaction(async (tx) => {
+        const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
+          from: 'active',
+          to: 'removed',
+          decidedBy: providerUser.id
+        }, tx);
+        if (!ok) throw conflict('Trạng thái liên kết đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+        await models.audit.log({
+          actorUserId: providerUser.id,
+          action: 'vet_link_remove',
+          targetType: 'vet_facility',
+          targetId: `${vetId}:${providerUser.providerId}`,
+          detail: null
+        }, tx);
+      });
+      return models.vetFacilities.getLink(vetId, providerUser.providerId);
+    }
+  };
+}
+
+module.exports = { createVetLinkService };

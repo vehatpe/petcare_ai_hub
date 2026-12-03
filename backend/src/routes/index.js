@@ -28,6 +28,7 @@ function createRouter({ services, mw, config, models }) {
     health: mk('health', services), booking: mk('booking', services), review: mk('review', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
     admin: mk('admin', services), provider: mk('provider', services),
     providerSchedule: mk('provider-schedule', services),
+    vetLink: require('../controllers/vet-link.controller')(services.vetLinkService),
     knowledgeReview: mk('knowledge-review', services)
   };
   const { authenticate, requireRole } = mw;
@@ -97,6 +98,9 @@ function createRouter({ services, mw, config, models }) {
   r.get('/vet/bookings', vet, c.health.listVetBookings);
   r.get('/vet/bookings/:id', vet, uuidParam('id'), c.health.getVetBookingDetail);
   r.patch('/vet/bookings/:id/complete', vet, uuidParam('id'), c.booking.completeByVet);
+  r.get('/vet/facilities', vet, c.vetLink.listMyFacilities);
+  r.post('/vet/facilities/requests', vet, c.vetLink.requestLink);
+  r.post('/vet/facilities/:id/leave', vet, providerIdParam, c.vetLink.leaveFacility);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
   r.post('/vet/bookings/:id/vaccinations', vet, uuidParam('id'), c.health.addVaccinationForBooking);
 
@@ -112,6 +116,8 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/disable', admin, uuidParam('id'), c.admin.disable);
   r.post('/admin/users/:id/enable', admin, uuidParam('id'), c.admin.enable);
   r.get('/admin/providers/:id/license-document', admin, providerIdParam, c.admin.getProviderLicenseDocument);
+  r.patch('/admin/providers/:id/parent', admin, providerIdParam, c.admin.setProviderParent);
+  r.get('/admin/providers/:id/branches', admin, providerIdParam, c.admin.listProviderBranches);
 
   // Knowledge review routes (S28)
   const kr = require('../controllers/knowledge-review.controller')(services);
@@ -133,6 +139,10 @@ function createRouter({ services, mw, config, models }) {
   r.post('/provider/days-off', provider, c.providerSchedule.addDayOff);
   r.put('/provider/days-off/:id', provider, c.providerSchedule.updateDayOff);
   r.delete('/provider/days-off/:id', provider, c.providerSchedule.removeDayOff);
+  r.get('/provider/vet-links', provider, c.vetLink.listProviderVetLinks);
+  r.post('/provider/vet-links/:vetId/approve', provider, uuidParam('vetId'), c.vetLink.approveLink);
+  r.post('/provider/vet-links/:vetId/reject', provider, uuidParam('vetId'), c.vetLink.rejectLink);
+  r.post('/provider/vet-links/:vetId/remove', provider, uuidParam('vetId'), c.vetLink.removeLink);
 
   r.get('/provider/services', provider, c.provider.listServices);
   r.post('/provider/services', provider, c.provider.createService);
