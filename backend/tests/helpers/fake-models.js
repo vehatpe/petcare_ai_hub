@@ -166,6 +166,12 @@ function createFakeModels() {
         if (detail !== undefined && detail !== null && typeof detail !== 'string') {
           throw new TypeError("Validation failed for parameter 'detail'. Invalid string.");
         }
+        if (String(action || '').length > 40) throw new Error('Data type 0xA7 has an invalid data length (action > 40).');
+        if (String(targetType || '').length > 20) throw new Error('Data type 0xA7 has an invalid data length (targetType > 20).');
+        if (String(targetId || '').length > 50) throw new Error('Data type 0xA7 has an invalid data length (targetId > 50).');
+        if (detail !== undefined && detail !== null && detail.length > 500) {
+          throw new Error('Data type 0xA7 has an invalid data length (detail > 500).');
+        }
         s.auditLogs.push({
           auditId: ++seq,
           actorUserId: actorUserId || null,

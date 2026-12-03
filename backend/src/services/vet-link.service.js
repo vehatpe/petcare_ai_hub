@@ -55,8 +55,8 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           actorUserId: vetUser.id,
           action: 'vet_link_request',
           targetType: 'vet_facility',
-          targetId: `${vetUser.id}:${providerId}`,
-          detail: null
+          targetId: vetUser.id,
+          detail: JSON.stringify({ providerId })
         }, tx);
       });
 
@@ -88,8 +88,8 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           actorUserId: vetUser.id,
           action: 'vet_link_leave',
           targetType: 'vet_facility',
-          targetId: `${vetUser.id}:${providerId}`,
-          detail: null
+          targetId: vetUser.id,
+          detail: JSON.stringify({ providerId })
         }, tx);
       });
 
@@ -127,8 +127,8 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           actorUserId: providerUser.id,
           action: 'vet_link_approve',
           targetType: 'vet_facility',
-          targetId: `${vetId}:${providerUser.providerId}`,
-          detail: null
+          targetId: vetId,
+          detail: JSON.stringify({ providerId: providerUser.providerId })
         }, tx);
       });
       return models.vetFacilities.getLink(vetId, providerUser.providerId);
@@ -152,8 +152,8 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           actorUserId: providerUser.id,
           action: 'vet_link_reject',
           targetType: 'vet_facility',
-          targetId: `${vetId}:${providerUser.providerId}`,
-          detail: null
+          targetId: vetId,
+          detail: JSON.stringify({ providerId: providerUser.providerId })
         }, tx);
       });
       return models.vetFacilities.getLink(vetId, providerUser.providerId);
@@ -184,8 +184,8 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           actorUserId: providerUser.id,
           action: 'vet_link_remove',
           targetType: 'vet_facility',
-          targetId: `${vetId}:${providerUser.providerId}`,
-          detail: null
+          targetId: vetId,
+          detail: JSON.stringify({ providerId: providerUser.providerId })
         }, tx);
       });
       return models.vetFacilities.getLink(vetId, providerUser.providerId);
