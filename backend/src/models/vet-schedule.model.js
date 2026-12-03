@@ -1,12 +1,12 @@
 'use strict';
 
-const { T } = require('./db');
+const { T, lc } = require('./db');
 const { HELD_VET_SQL } = require('../utils/vet-availability');
 const { weekdayOf } = require('../utils/time');
 
 function mapAbsence(row, slots = []) {
   return {
-    id: row.AbsenceId,
+    id: lc(row.AbsenceId),
     from: row.FromDate,
     to: row.ToDate,
     mode: row.Mode || 'closed',
@@ -379,7 +379,7 @@ module.exports = (db) => {
     }
 
     return vets.map((v) => ({
-      vetId: v.VetId,
+      vetId: lc(v.VetId),
       fullName: v.FullName,
       vetCustom: Boolean(v.ScheduleCustom),
       vetWeekSlots: v.ScheduleCustom ? (weekSlotsByVet.get(v.VetId) || new Set()) : null,

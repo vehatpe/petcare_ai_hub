@@ -50,8 +50,9 @@ function createFakeModels() {
   };
   const bookingOut = (b) => {
     if (!b) return null;
-    const { ownerId, vetId, ...rest } = b; // eslint-disable-line no-unused-vars
+    const { ownerId, vetId, preferredVetId, ...rest } = b; // eslint-disable-line no-unused-vars
     const prov = s.providers.find((p) => p.id === b.providerId);
+    const prefU = preferredVetId ? s.users.find((u) => u.id === preferredVetId) : null;
     const rev = s.reviews.find((r) => r.bookingId === b.id);
     return {
       ...clone(rest),
@@ -61,6 +62,7 @@ function createFakeModels() {
       cancelledAt: b.cancelledAt || null,
       cancelledBy: b.cancelledBy || null,
       cancelReason: b.cancelReason || null,
+      preferredVet: preferredVetId ? { id: preferredVetId, fullName: prefU ? prefU.fullName : null } : null,
       review: rev ? { id: rev.id, rating: rev.rating, comment: rev.comment ?? null, createdAt: rev.createdAt } : null
     };
   };
@@ -1019,6 +1021,7 @@ function createFakeModels() {
           customerName: owner ? owner.fullName : '',
           customerPhone: owner ? (owner.phone || null) : null,
           vet: vet ? { id: vet.id, name: vet.fullName } : null,
+          preferredVet: prefVet ? { id: prefVet.id, fullName: prefVet.fullName } : null,
           notes: b.notes || null,
           cancelledBy: b.cancelledBy || null,
           cancelReason: b.cancelReason || null,
