@@ -332,7 +332,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         throw conflict('Chưa đến giờ hẹn, chưa thể hoàn tất.', undefined, 'too_early');
       }
       const completedAt = clock().toISOString();
-      await models.db.transaction(async (tx) => {
+      await models.transaction(async (tx) => {
         const transitioned = await models.bookings.transition(tx, id, {
           from: 'confirmed',
           to: 'completed',

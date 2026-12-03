@@ -133,7 +133,7 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
     assert.deepEqual(res.data.summary, { pending: 2, confirmed: 0, completed: 0, cancelled: 0, no_show: 0 });
 
     const expectedKeys = [
-      'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
+      'awaitingClose', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
       'customerName', 'customerPhone', 'date', 'id', 'noShowAt', 'notes', 'petName', 'petSpecies',
       'priceVnd', 'serviceName', 'status', 'time', 'vet'
     ].sort();

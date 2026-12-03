@@ -1,15 +1,18 @@
 'use strict';
-require('dotenv').config();
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { config } = require('../src/config');
-const db = require('../src/db');
+const { loadConfig } = require('../src/config');
+const { T, createDb } = require('../src/models/db');
+const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { nowInTz, addDays } = require('../src/utils/time');
 
+const config = loadConfig();
 const BASE_COUNTS = {};
+let db; // createDb(pool) — gán sau khi kết nối
 
 async function snapshotCounts() {
   const tables = ['Users', 'Providers', 'Services', 'Bookings'];
@@ -23,9 +26,9 @@ async function snapshotCounts() {
 
 function makeToken(user) {
   return jwt.sign(
-    { sub: user.id, role: user.role, providerId: user.providerId || null, tokenVersion: 0 },
+    { role: user.role, tv: 0 },
     config.jwtSecret,
-    { expiresIn: '1h' }
+    { algorithm: 'HS256', subject: user.id, expiresIn: '1h' }
   );
 }
 
@@ -46,12 +49,16 @@ async function req(baseUrl, method, path, token, body) {
 
 (async () => {
   let server;
+  let pool;
   const created = { users: [], providers: [], bookings: [], pets: [], services: [] };
   let exitCode = 0;
 
   try {
+    const built = await createSqlModels(config.db);
+    pool = built.pool;
+    db = createDb(pool);
     Object.assign(BASE_COUNTS, await snapshotCounts());
-    const app = createApp({ config });
+    const app = createApp({ models: built.models, config });
     server = await new Promise((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
@@ -65,47 +72,49 @@ async function req(baseUrl, method, path, token, body) {
     const customerId = crypto.randomUUID();
     const petId = crypto.randomUUID();
     const serviceId = `smoke_svc_${suffix}`;
+    const phoneTail = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
     const hash = await bcrypt.hash('SmokePass123!', 4);
 
     await db.query(
-      `INSERT INTO dbo.Providers (ProviderId, Name, Type, Area, IsActive, IsSample)
-       VALUES (@id, N'Smoke Vet Complete', 'clinic', N'Quận 1', 1, 0)`,
-      { id: [db.T.vstr(50), providerId] }
+      `INSERT INTO dbo.Providers (ProviderId, Name, Area, Type, IsActive, IsSample)
+       VALUES (@id, N'Smoke Vet Complete', N'Quận 1', 'clinic', 1, 0)`,
+      { id: [T.vstr(50), providerId] }
     );
     created.providers.push(providerId);
 
     for (const u of [
-      { id: providerUserId, email: `smoke_p_${suffix}@test.local`, name: 'Smoke Provider', role: 'provider', pid: providerId },
-      { id: vetAId, email: `smoke_va_${suffix}@test.local`, name: 'Smoke Vet A', role: 'vet', pid: providerId },
-      { id: vetBId, email: `smoke_vb_${suffix}@test.local`, name: 'Smoke Vet B', role: 'vet', pid: providerId },
-      { id: customerId, email: `smoke_c_${suffix}@test.local`, name: 'Smoke Customer', role: 'customer', pid: null }
+      { id: providerUserId, email: `smoke_p_${suffix}@test.local`, name: 'Smoke Provider', role: 'provider', pid: providerId, phone: `090${phoneTail}1` },
+      { id: vetAId, email: `smoke_va_${suffix}@test.local`, name: 'Smoke Vet A', role: 'vet', pid: providerId, phone: `090${phoneTail}2` },
+      { id: vetBId, email: `smoke_vb_${suffix}@test.local`, name: 'Smoke Vet B', role: 'vet', pid: providerId, phone: `090${phoneTail}3` },
+      { id: customerId, email: `smoke_c_${suffix}@test.local`, name: 'Smoke Customer', role: 'customer', pid: null, phone: `090${phoneTail}4` }
     ]) {
       await db.query(
-        `INSERT INTO dbo.Users (UserId, Email, PasswordHash, FullName, Role, Status, ProviderId, TokenVersion)
-         VALUES (@id, @email, @hash, @name, @role, 'active', @pid, 0)`,
+        `INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, FullName, Role, Status, ProviderId, TokenVersion)
+         VALUES (@id, @email, @phone, @hash, @name, @role, 'active', @pid, 0)`,
         {
-          id: [db.T.guid, u.id],
-          email: [db.T.vstr(255), u.email],
-          hash: [db.T.vstr(255), hash],
-          name: [db.T.str(100), u.name],
-          role: [db.T.vstr(20), u.role],
-          pid: [db.T.vstr(50), u.pid]
+          id: [T.guid, u.id],
+          email: [T.str(254), u.email],
+          phone: [T.vstr(15), u.phone],
+          hash: [T.vstr(100), hash],
+          name: [T.str(100), u.name],
+          role: [T.vstr(20), u.role],
+          pid: [T.vstr(50), u.pid]
         }
       );
       created.users.push(u.id);
     }
 
     await db.query(
-      `INSERT INTO dbo.Services (ServiceId, ProviderId, Name, Category, CategoryLabel, PriceVnd, IsActive)
-       VALUES (@sid, @pid, N'Khám tổng quát', 'exam', N'Khám bệnh', 150000, 1)`,
-      { sid: [db.T.vstr(50), serviceId], pid: [db.T.vstr(50), providerId] }
+      `INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, IsActive)
+       VALUES (@sid, @pid, 'medical', N'Y tế', N'Khám tổng quát', 150000, N'lượt', 1)`,
+      { sid: [T.vstr(50), serviceId], pid: [T.vstr(50), providerId] }
     );
     created.services.push(serviceId);
 
     await db.query(
-      `INSERT INTO dbo.Pets (PetId, UserId, Name, Species)
-       VALUES (@id, @uid, N'Miu', 'cat')`,
-      { id: [db.T.guid, petId], uid: [db.T.guid, customerId] }
+      `INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Sex, BirthDate)
+       VALUES (@id, @uid, N'Miu', 'cat', 'male', '2022-01-01')`,
+      { id: [T.guid, petId], uid: [T.guid, customerId] }
     );
     created.pets.push(petId);
 
@@ -120,14 +129,14 @@ async function req(baseUrl, method, path, token, body) {
       `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status, ConfirmedAt)
        VALUES (@id, @code, @uid, @petId, @sid, @pid, @vetId, N'Miu', N'Khám tổng quát', N'Smoke Vet Complete', 150000, @bdate, '08:30', 'confirmed', SYSUTCDATETIME())`,
       {
-        id: [db.T.guid, pastBookingId],
-        code: [db.T.vstr(20), `SMK-P-${suffix.slice(-6)}`],
-        uid: [db.T.guid, customerId],
-        petId: [db.T.guid, petId],
-        sid: [db.T.vstr(50), serviceId],
-        pid: [db.T.vstr(50), providerId],
-        vetId: [db.T.guid, vetAId],
-        bdate: [db.T.ymd, pastDate]
+        id: [T.guid, pastBookingId],
+        code: [T.vstr(11), `BK-P${suffix.slice(-6).toUpperCase().padStart(7, '0')}`],
+        uid: [T.guid, customerId],
+        petId: [T.guid, petId],
+        sid: [T.vstr(50), serviceId],
+        pid: [T.vstr(50), providerId],
+        vetId: [T.guid, vetAId],
+        bdate: [T.ymd, pastDate]
       }
     );
     created.bookings.push(pastBookingId);
@@ -136,14 +145,14 @@ async function req(baseUrl, method, path, token, body) {
       `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status, ConfirmedAt)
        VALUES (@id, @code, @uid, @petId, @sid, @pid, @vetId, N'Miu', N'Khám tổng quát', N'Smoke Vet Complete', 150000, @bdate, '10:30', 'confirmed', SYSUTCDATETIME())`,
       {
-        id: [db.T.guid, futureBookingId],
-        code: [db.T.vstr(20), `SMK-F-${suffix.slice(-6)}`],
-        uid: [db.T.guid, customerId],
-        petId: [db.T.guid, petId],
-        sid: [db.T.vstr(50), serviceId],
-        pid: [db.T.vstr(50), providerId],
-        vetId: [db.T.guid, vetAId],
-        bdate: [db.T.ymd, futureDate]
+        id: [T.guid, futureBookingId],
+        code: [T.vstr(11), `BK-F${suffix.slice(-6).toUpperCase().padStart(7, '0')}`],
+        uid: [T.guid, customerId],
+        petId: [T.guid, petId],
+        sid: [T.vstr(50), serviceId],
+        pid: [T.vstr(50), providerId],
+        vetId: [T.guid, vetAId],
+        bdate: [T.ymd, futureDate]
       }
     );
     created.bookings.push(futureBookingId);
@@ -156,9 +165,9 @@ async function req(baseUrl, method, path, token, body) {
     // (a) awaitingClose in list + overview
     const vetList = await req(baseUrl, 'GET', '/vet/bookings?awaitingClose=1', vetATok);
     assert.equal(vetList.status, 200);
-    assert.equal(vetList.body.data.length, 1);
-    assert.equal(vetList.body.data[0].id, pastBookingId);
-    assert.equal(vetList.body.data[0].awaitingClose, true);
+    assert.equal(vetList.body.data.items.length, 1);
+    assert.equal(vetList.body.data.items[0].id, pastBookingId);
+    assert.equal(vetList.body.data.items[0].awaitingClose, true);
 
     const vetOv = await req(baseUrl, 'GET', '/vet/overview', vetATok);
     assert.equal(vetOv.status, 200);
@@ -185,7 +194,7 @@ async function req(baseUrl, method, path, token, body) {
 
     const [auditRow] = await db.query(
       `SELECT TOP 1 Action, ActorUserId, Detail FROM dbo.AuditLog WHERE TargetId = @tid AND Action = 'booking_complete' ORDER BY CreatedAt DESC`,
-      { tid: [db.T.vstr(100), pastBookingId] }
+      { tid: [T.vstr(100), pastBookingId] }
     );
     assert.ok(auditRow);
     assert.equal(auditRow.Detail, JSON.stringify({ by: 'vet' }));
@@ -198,7 +207,7 @@ async function req(baseUrl, method, path, token, body) {
     // (g) Customer sees canReview: true
     const custList = await req(baseUrl, 'GET', '/bookings', customerTok);
     assert.equal(custList.status, 200);
-    const doneItem = custList.body.data.find((x) => x.id === pastBookingId);
+    const doneItem = custList.body.data.items.find((x) => x.id === pastBookingId);
     assert.ok(doneItem);
     assert.equal(doneItem.canReview, true);
 
@@ -210,20 +219,20 @@ async function req(baseUrl, method, path, token, body) {
     if (server) await new Promise((r) => server.close(r));
     try {
       for (const bid of created.bookings) {
-        await db.query(`DELETE FROM dbo.Bookings WHERE BookingId = @id`, { id: [db.T.guid, bid] });
+        await db.query(`DELETE FROM dbo.Bookings WHERE BookingId = @id`, { id: [T.guid, bid] });
       }
       for (const pid of created.pets) {
-        await db.query(`DELETE FROM dbo.Pets WHERE PetId = @id`, { id: [db.T.guid, pid] });
+        await db.query(`DELETE FROM dbo.Pets WHERE PetId = @id`, { id: [T.guid, pid] });
       }
       for (const sid of created.services) {
-        await db.query(`DELETE FROM dbo.Services WHERE ServiceId = @id`, { id: [db.T.vstr(50), sid] });
+        await db.query(`DELETE FROM dbo.Services WHERE ServiceId = @id`, { id: [T.vstr(50), sid] });
       }
       for (const uid of created.users) {
-        await db.query(`DELETE FROM dbo.AuditLog WHERE ActorUserId = @id`, { id: [db.T.guid, uid] });
-        await db.query(`DELETE FROM dbo.Users WHERE UserId = @id`, { id: [db.T.guid, uid] });
+        await db.query(`DELETE FROM dbo.AuditLog WHERE ActorUserId = @id`, { id: [T.guid, uid] });
+        await db.query(`DELETE FROM dbo.Users WHERE UserId = @id`, { id: [T.guid, uid] });
       }
       for (const pid of created.providers) {
-        await db.query(`DELETE FROM dbo.Providers WHERE ProviderId = @id`, { id: [db.T.vstr(50), pid] });
+        await db.query(`DELETE FROM dbo.Providers WHERE ProviderId = @id`, { id: [T.vstr(50), pid] });
       }
       const after = await snapshotCounts();
       for (const k of Object.keys(BASE_COUNTS)) {
@@ -236,7 +245,7 @@ async function req(baseUrl, method, path, token, body) {
       console.error('Cleanup failed:', cleanErr);
       exitCode = 1;
     }
-    await db.closePool();
+    if (pool) await pool.close();
     process.exit(exitCode);
   }
 })();

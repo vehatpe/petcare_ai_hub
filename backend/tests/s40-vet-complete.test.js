@@ -1,7 +1,9 @@
 'use strict';
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestApp, request, makeToken } = require('./helpers/test-harness');
+const crypto = require('node:crypto');
+const bcrypt = require('bcryptjs');
+const { startTestApp } = require('./helpers/harness');
 const { isAwaitingClose } = require('../src/utils/booking-state');
 
 describe('S40: isAwaitingClose & vet complete', () => {
@@ -16,130 +18,151 @@ describe('S40: isAwaitingClose & vet complete', () => {
     assert.equal(isAwaitingClose({ status: 'completed', date: '2026-12-03', time: '08:30' }, clock, tz), false);
   });
 
-  it('vet complete lifecycle, privacy, overview, filter, and concurrency', async () => {
-    const fixedNow = new Date('2026-12-03T05:00:00.000Z'); // 12:00 +07:00
-    const { app, state, config } = createTestApp({ clock: () => fixedNow });
+  it('vet complete lifecycle, privacy, overview, filter, and concurrency', async (t) => {
+    const app = await startTestApp({ now: '2026-12-03T05:00:00.000Z' }); // 12:00 +07:00
+    t.after(app.close);
+    const { call } = app;
+    const { state } = app.testHelpers;
 
-    const provId = 'p-s40';
-    const otherProvId = 'p-s40-other';
-    state.providers.push(
-      { id: provId, name: 'Clinic S40', type: 'clinic', area: 'Q1', isActive: true, isSample: false },
-      { id: otherProvId, name: 'Other Clinic', type: 'clinic', area: 'Q2', isActive: true, isSample: false }
-    );
+    const provId = 'clinic-s40';
+    state.providers.push({ id: provId, name: 'Clinic S40', area: 'Q1', isSample: false, isActive: true });
+    const svcId = crypto.randomUUID();
+    state.services.push({
+      id: svcId, providerId: provId, category: 'medical', name: 'Khám tổng quát', priceVnd: 100000, slotCapacity: 5, isActive: true
+    });
 
-    const vetA = { id: '11111111-1111-4111-8111-111111111111', role: 'vet', providerId: provId, status: 'active', fullName: 'Vet A' };
-    const vetB = { id: '22222222-2222-4222-8222-222222222222', role: 'vet', providerId: provId, status: 'active', fullName: 'Vet B' };
-    const provUser = { id: '33333333-3333-4333-8333-333333333333', role: 'provider', providerId: provId, status: 'active', fullName: 'Prov' };
-    const cust = { id: '44444444-4444-4444-8444-444444444444', role: 'customer', providerId: null, status: 'active', fullName: 'Cust', phone: '0901234567', email: 'cust@test.local' };
-    const admin = { id: '55555555-5555-4555-8555-555555555555', role: 'admin', providerId: null, status: 'active', fullName: 'Admin' };
-    state.users.push(vetA, vetB, provUser, cust, admin);
+    const pwHash = bcrypt.hashSync('matkhau123', 4);
+    let seq = 1;
+    async function makeUser({ role, providerId = null, fullName }) {
+      const idx = seq++;
+      const id = crypto.randomUUID();
+      const email = `s40-${idx}@clinic.vn`;
+      await app.testHelpers.addStaff(role, {
+        id, email, phone: `09660000${String(idx).padStart(2, '0')}`, fullName, status: 'active', providerId, passwordHash: pwHash
+      });
+      const u = state.users.find((x) => x.id === id);
+      if (u) { u.providerId = providerId; u.status = 'active'; }
+      const r = await call('POST', '/auth/login', { body: { identifier: email, password: 'matkhau123' } });
+      return { token: r.data.token, user: r.data.user };
+    }
 
-    const petId = '66666666-6666-4666-8666-666666666666';
-    state.pets.push({ id: petId, ownerId: cust.id, name: 'Miu', species: 'cat' });
+    const { token: custToken } = await app.registerCustomer({ email: 'cust@s40.vn', phone: '0909555000' });
+    const pet = await app.createPet(custToken, { name: 'Miu', species: 'cat' });
+    const prov = await makeUser({ role: 'provider', providerId: provId, fullName: 'Chủ cơ sở' });
+    const vetA = await makeUser({ role: 'vet', providerId: provId, fullName: 'Vet A' });
+    const vetB = await makeUser({ role: 'vet', providerId: provId, fullName: 'Vet B' });
+    const admin = await makeUser({ role: 'admin', fullName: 'Admin' });
 
-    const pastConfirmedId = '77777777-7777-4777-8777-777777777771';
-    const futureConfirmedId = '77777777-7777-4777-8777-777777777772';
-    const pendingId = '77777777-7777-4777-8777-777777777773';
-    const raceId = '77777777-7777-4777-8777-777777777774';
+    async function newBooking(date, time) {
+      const r = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date, time } });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.data.id;
+    }
+    const pastId = await newBooking('2026-12-05', '08:30');
+    const futureId = await newBooking('2026-12-06', '08:30');
+    const pendingId = await newBooking('2026-12-07', '08:30');
+    const raceId = await newBooking('2026-12-08', '08:30');
 
-    state.bookings.push(
-      { id: pastConfirmedId, code: 'BK-PAST', ownerId: cust.id, petId, petName: 'Miu', serviceId: 's1', serviceName: 'Kham', providerId: provId, vetId: vetA.id, date: '2026-12-03', time: '09:30', status: 'confirmed', priceVnd: 100000, notes: '' },
-      { id: futureConfirmedId, code: 'BK-FUT', ownerId: cust.id, petId, petName: 'Miu', serviceId: 's1', serviceName: 'Kham', providerId: provId, vetId: vetA.id, date: '2026-12-04', time: '09:30', status: 'confirmed', priceVnd: 100000, notes: '' },
-      { id: pendingId, code: 'BK-PND', ownerId: cust.id, petId, petName: 'Miu', serviceId: 's1', serviceName: 'Kham', providerId: provId, vetId: vetA.id, date: '2026-12-03', time: '08:30', status: 'pending', priceVnd: 100000, notes: '' },
-      { id: raceId, code: 'BK-RACE', ownerId: cust.id, petId, petName: 'Miu', serviceId: 's1', serviceName: 'Kham', providerId: provId, vetId: vetA.id, date: '2026-12-03', time: '08:30', status: 'confirmed', priceVnd: 100000, notes: '' }
-    );
+    for (const id of [pastId, futureId, raceId]) {
+      assert.equal((await call('PATCH', `/bookings/${id}/confirm`, { token: prov.token })).status, 200);
+    }
+    for (const id of [pastId, futureId, pendingId, raceId]) {
+      assert.equal((await call('PATCH', `/bookings/${id}/vet`, { token: prov.token, body: { vetId: vetA.user.id } })).status, 200);
+    }
+    // Đưa 2 lịch về quá khứ (so với đồng hồ giả 12:00 ngày 2026-12-03); lịch tương lai giữ nguyên.
+    const setWhen = (id, date, time) => {
+      const row = state.bookings.find((x) => x.id === id);
+      row.date = date;
+      row.time = time;
+    };
+    setWhen(pastId, '2026-12-03', '09:30');
+    setWhen(raceId, '2026-12-03', '08:30');
 
-    const vetATok = makeToken(vetA, config);
-    const vetBTok = makeToken(vetB, config);
-    const provTok = makeToken(provUser, config);
-    const custTok = makeToken(cust, config);
-    const adminTok = makeToken(admin, config);
-
-    // Privacy: vet list & detail do not expose customerPhone/customerEmail
-    const vList = await request(app, 'GET', '/api/v1/vet/bookings', null, vetATok);
+    // Privacy: vet list & detail không lộ SĐT/email khách
+    const vList = await call('GET', '/vet/bookings', { token: vetA.token });
     assert.equal(vList.status, 200);
-    assert.equal(vList.body.data[0].customerPhone, undefined);
-    assert.equal(vList.body.data[0].customerEmail, undefined);
-
-    const vDet = await request(app, 'GET', `/api/v1/vet/bookings/${pastConfirmedId}`, null, vetATok);
+    assert.ok(vList.data.items.length >= 1);
+    for (const it2 of vList.data.items) {
+      assert.equal(it2.customerPhone, undefined);
+      assert.equal(it2.customerEmail, undefined);
+    }
+    const vDet = await call('GET', `/vet/bookings/${pastId}`, { token: vetA.token });
     assert.equal(vDet.status, 200);
-    assert.equal(vDet.body.data.booking.customerPhone, undefined);
-    assert.equal(vDet.body.data.booking.customerEmail, undefined);
-    assert.equal(vDet.body.data.booking.awaitingClose, true);
+    assert.equal(vDet.data.booking.customerPhone, undefined);
+    assert.equal(vDet.data.booking.customerEmail, undefined);
+    assert.equal(vDet.data.booking.awaitingClose, true);
 
     // Overview awaitingClose
-    const vOv = await request(app, 'GET', '/api/v1/vet/overview', null, vetATok);
+    const vOv = await call('GET', '/vet/overview', { token: vetA.token });
     assert.equal(vOv.status, 200);
-    assert.equal(vOv.body.data.awaitingClose, 2); // pastConfirmedId + raceId
-
-    const pOv = await request(app, 'GET', '/api/v1/provider/overview', null, provTok);
+    assert.equal(vOv.data.awaitingClose, 2);
+    const pOv = await call('GET', '/provider/overview', { token: prov.token });
     assert.equal(pOv.status, 200);
-    assert.equal(pOv.body.data.awaitingClose, 2);
+    assert.equal(pOv.data.awaitingClose, 2);
 
-    // Filter awaitingClose=1 and invalid awaitingClose=2
-    const vFilt = await request(app, 'GET', '/api/v1/vet/bookings?awaitingClose=1', null, vetATok);
+    // Filter awaitingClose=1 và giá trị sai awaitingClose=2
+    const vFilt = await call('GET', '/vet/bookings?awaitingClose=1', { token: vetA.token });
     assert.equal(vFilt.status, 200);
-    assert.equal(vFilt.body.data.length, 2);
+    assert.equal(vFilt.data.items.length, 2);
+    assert.ok(vFilt.data.items.every((x) => x.awaitingClose === true));
+    const vBad = await call('GET', '/vet/bookings?awaitingClose=2', { token: vetA.token });
+    assert.equal(vBad.status, 422);
+    assert.ok(vBad.body.errors.awaitingClose);
+    const pBad = await call('GET', '/provider/bookings?awaitingClose=2', { token: prov.token });
+    assert.equal(pBad.status, 422);
+    assert.ok(pBad.body.errors.awaitingClose);
 
-    const vBadFilt = await request(app, 'GET', '/api/v1/vet/bookings?awaitingClose=2', null, vetATok);
-    assert.equal(vBadFilt.status, 422);
-    assert.ok(vBadFilt.body.errors.awaitingClose);
+    // Phân quyền
+    assert.equal((await call('PATCH', `/vet/bookings/${pastId}/complete`, { token: prov.token, body: {} })).status, 403);
+    assert.equal((await call('PATCH', `/vet/bookings/${pastId}/complete`, { token: custToken, body: {} })).status, 403);
+    assert.equal((await call('PATCH', `/vet/bookings/${pastId}/complete`, { token: admin.token, body: {} })).status, 403);
+    assert.equal((await call('PATCH', `/bookings/${pastId}/complete`, { token: vetA.token, body: {} })).status, 403);
+    assert.equal((await call('PATCH', `/bookings/${pastId}/no-show`, { token: vetA.token, body: {} })).status, 403);
+    assert.equal((await call('PATCH', `/bookings/${pastId}/cancel`, { token: vetA.token, body: { reason: 'test' } })).status, 403);
 
-    const pBadFilt = await request(app, 'GET', '/api/v1/provider/bookings?awaitingClose=2', null, provTok);
-    assert.equal(pBadFilt.status, 422);
-    assert.ok(pBadFilt.body.errors.awaitingClose);
-
-    // Role checks
-    assert.equal((await request(app, 'PATCH', `/api/v1/vet/bookings/${pastConfirmedId}/complete`, {}, provTok)).status, 403);
-    assert.equal((await request(app, 'PATCH', `/api/v1/vet/bookings/${pastConfirmedId}/complete`, {}, custTok)).status, 403);
-    assert.equal((await request(app, 'PATCH', `/api/v1/vet/bookings/${pastConfirmedId}/complete`, {}, adminTok)).status, 403);
-    assert.equal((await request(app, 'PATCH', `/api/v1/bookings/${pastConfirmedId}/complete`, {}, vetATok)).status, 403);
-    assert.equal((await request(app, 'PATCH', `/api/v1/bookings/${pastConfirmedId}/no-show`, {}, vetATok)).status, 403);
-    assert.equal((await request(app, 'PATCH', `/api/v1/bookings/${pastConfirmedId}/cancel`, { reason: 'test' }, vetATok)).status, 403);
-
-    // Wrong vet -> 404
-    assert.equal((await request(app, 'PATCH', `/api/v1/vet/bookings/${pastConfirmedId}/complete`, {}, vetBTok)).status, 404);
+    // Vet khác (cùng cơ sở, không được gán) -> 404
+    assert.equal((await call('PATCH', `/vet/bookings/${pastId}/complete`, { token: vetB.token, body: {} })).status, 404);
 
     // Pending -> 409 invalid_transition
-    const pRes = await request(app, 'PATCH', `/api/v1/vet/bookings/${pendingId}/complete`, {}, vetATok);
+    const pRes = await call('PATCH', `/vet/bookings/${pendingId}/complete`, { token: vetA.token, body: {} });
     assert.equal(pRes.status, 409);
     assert.equal(pRes.body.code, 'invalid_transition');
 
-    // Future -> 409 too_early
-    const fRes = await request(app, 'PATCH', `/api/v1/vet/bookings/${futureConfirmedId}/complete`, {}, vetATok);
+    // Tương lai -> 409 too_early
+    const fRes = await call('PATCH', `/vet/bookings/${futureId}/complete`, { token: vetA.token, body: {} });
     assert.equal(fRes.status, 409);
     assert.equal(fRes.body.code, 'too_early');
 
-    // Vet A completes pastConfirmedId -> 200
-    const okRes = await request(app, 'PATCH', `/api/v1/vet/bookings/${pastConfirmedId}/complete`, {}, vetATok);
-    assert.equal(okRes.status, 200);
-    assert.equal(okRes.body.data.status, 'completed');
-    assert.equal(okRes.body.data.awaitingClose, false);
+    // Vet A hoàn tất lịch đã quá giờ -> 200
+    const okRes = await call('PATCH', `/vet/bookings/${pastId}/complete`, { token: vetA.token, body: {} });
+    assert.equal(okRes.status, 200, JSON.stringify(okRes.body));
+    assert.equal(okRes.data.status, 'completed');
+    assert.equal(okRes.data.awaitingClose, false);
 
-    // Audit log
-    const audit = state.auditLogs.find((a) => a.targetId === pastConfirmedId && a.action === 'booking_complete');
+    // AuditLog
+    const audit = state.auditLogs.find((a) => a.targetId === pastId && a.action === 'booking_complete');
     assert.ok(audit);
-    assert.equal(audit.actorUserId, vetA.id);
+    assert.equal(audit.actorUserId, vetA.user.id);
     assert.equal(audit.detail, JSON.stringify({ by: 'vet' }));
 
-    // Customer sees canReview: true
-    const cList = await request(app, 'GET', '/api/v1/bookings', null, custTok);
+    // Customer thấy canReview: true
+    const cList = await call('GET', '/bookings', { token: custToken });
     assert.equal(cList.status, 200);
-    const cItem = cList.body.data.find((x) => x.id === pastConfirmedId);
+    const cItem = cList.data.items.find((x) => x.id === pastId);
+    assert.ok(cItem);
     assert.equal(cItem.canReview, true);
 
-    // Concurrent race between provider and vet
+    // Đua giữa provider và vet: đúng một bên thắng
     const [r1, r2] = await Promise.all([
-      request(app, 'PATCH', `/api/v1/vet/bookings/${raceId}/complete`, {}, vetATok),
-      request(app, 'PATCH', `/api/v1/bookings/${raceId}/complete`, {}, provTok)
+      call('PATCH', `/vet/bookings/${raceId}/complete`, { token: vetA.token, body: {} }),
+      call('PATCH', `/bookings/${raceId}/complete`, { token: prov.token, body: {} })
     ]);
-    const statuses = [r1.status, r2.status].sort();
-    assert.deepEqual(statuses, [200, 409]);
+    assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
 
-    // Facility inactive -> 409 facility_inactive
-    state.providers[0].isActive = false;
-    const lockedRes = await request(app, 'PATCH', `/api/v1/vet/bookings/${futureConfirmedId}/complete`, {}, vetATok);
-    assert.equal(lockedRes.status, 409);
-    assert.equal(lockedRes.body.code, 'facility_inactive');
+    // Cơ sở bị khóa -> 409 facility_inactive
+    state.providers.find((p) => p.id === provId).isActive = false;
+    const locked = await call('PATCH', `/vet/bookings/${futureId}/complete`, { token: vetA.token, body: {} });
+    assert.equal(locked.status, 409);
+    assert.equal(locked.body.code, 'facility_inactive');
   });
 });
