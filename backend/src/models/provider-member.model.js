@@ -71,13 +71,18 @@ module.exports = (db) => ({
 
   async listVetOptions(providerId) {
     const rows = await db.query(
-      `SELECT TOP 200 u.UserId, u.FullName
-       FROM dbo.Users u
-       WHERE u.Role = 'vet' AND u.Status = 'active' AND u.ProviderId = @providerId
-       ORDER BY u.FullName ASC, u.UserId ASC`,
+      `SELECT TOP 200 u.UserId, u.FullName, u.ProviderId AS PrimaryProviderId
+       FROM dbo.Vet_Facilities vf
+       JOIN dbo.Users u ON u.UserId = vf.VetId
+       WHERE vf.ProviderId = @providerId AND vf.Status = 'active' AND u.Status = 'active' AND u.Role = 'vet'
+       ORDER BY CASE WHEN u.ProviderId = @providerId THEN 0 ELSE 1 END, u.FullName ASC, u.UserId ASC`,
       { providerId: [T.vstr(50), providerId] }
     );
-    return rows.map((r) => ({ id: lc(r.UserId), fullName: r.FullName }));
+    return rows.map((r) => ({
+      id: lc(r.UserId),
+      fullName: r.FullName,
+      isPrimary: r.PrimaryProviderId === providerId
+    }));
   },
 
   async getVetForUpdate(tx, vetId) {

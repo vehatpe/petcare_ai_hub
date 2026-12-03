@@ -368,4 +368,4 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
   return { getSchedule, updateSchedule, addDayOff, updateDayOff, removeDayOff };
 }
 
-module.exports = { createProviderScheduleService, LIMITS };
+module.exports = { createProviderScheduleService, LIMITS, formatWeeklyDto, validateScheduleInput };

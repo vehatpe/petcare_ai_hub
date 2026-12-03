@@ -5,6 +5,7 @@ const { validateBooking, isUuid } = require('../utils/validators');
 const { nowInTz } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
+const { isVetSlotOpen } = require('../utils/vet-availability');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 
@@ -63,6 +64,14 @@ function createBookingService({ models, config, clock = () => new Date() }) {
     async create(ownerId, input) {
       const now = nowInTz(clock(), config.timezone);
       const { errors, value } = validateBooking(input || {}, now);
+      let preferredVetId = null;
+      if (input && input.preferredVetId !== undefined && input.preferredVetId !== null && input.preferredVetId !== '') {
+        if (typeof input.preferredVetId !== 'string' || !isUuid(input.preferredVetId)) {
+          errors.preferredVetId = 'Mã bác sĩ không hợp lệ.';
+        } else {
+          preferredVetId = input.preferredVetId.trim();
+        }
+      }
       if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
 
       const pet = await models.pets.getByOwner(value.petId, ownerId);
@@ -79,6 +88,20 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         throw conflict(msg, { time: 'Cơ sở không nhận lịch vào ngày/khung giờ này. Vui lòng chọn khung giờ khác.' }, 'slot_closed');
       }
 
+      if (preferredVetId) {
+        const vetAvail = await models.vetSchedule.getVetAvailabilityData(preferredVetId, service.providerId, value.date);
+        if (!vetAvail) {
+          throw validation('Bác sĩ được chọn không thuộc cơ sở này hoặc không còn hoạt động.', { preferredVetId: 'Bác sĩ không hợp lệ cho cơ sở này.' });
+        }
+        if (!isVetSlotOpen({ facilitySchedule: sched, ...vetAvail }, value.date, value.time)) {
+          throw conflict('Bác sĩ không làm việc vào khung giờ này. Vui lòng chọn bác sĩ hoặc khung giờ khác.', { preferredVetId: 'Bác sĩ không khả dụng.' }, 'vet_unavailable');
+        }
+        const taken = await models.bookings.hasVetSlotConflict(preferredVetId, value.date, value.time, null);
+        if (taken) {
+          throw conflict('Bác sĩ đã có lịch hẹn vào khung giờ này. Vui lòng chọn bác sĩ hoặc khung giờ khác.', { preferredVetId: 'Bác sĩ đã bận.' }, 'vet_slot_taken');
+        }
+      }
+
       const booking = {
         id: crypto.randomUUID(),
         code: newCode(),
@@ -87,6 +110,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         petName: pet.name,
         serviceId: service.id,
         providerId: service.providerId,
+        preferredVetId,
         serviceName: service.name,
         providerName: `${service.providerName} (${service.providerArea})`,
         priceVnd: service.priceVnd,
@@ -98,6 +122,9 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       };
       const res = await models.bookings.create(booking, { capacity: service.slotCapacity });
       if (!res.ok) {
+        if (res.reason === 'vet_slot_taken') {
+          throw conflict('Bác sĩ đã có lịch hẹn vào khung giờ này. Vui lòng chọn bác sĩ hoặc khung giờ khác.', { preferredVetId: 'Bác sĩ đã bận.' }, 'vet_slot_taken');
+        }
         if (res.reason === 'pet_clash') {
           const msg = `${pet.name} đã có lịch hẹn vào khung giờ này. Vui lòng chọn giờ khác.`;
           throw conflict(msg, { time: msg });
@@ -261,7 +288,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       assertTransition(b.status, to);
       if (checkTiming) checkTiming(b);
 
-      const fields = buildFields ? buildFields() : {};
+      const fields = buildFields ? await buildFields(b) : {};
       const updated = await models.bookings.transition(null, id, { from: b.status, to, fields });
       if (!updated) {
         throw conflict('Trạng thái lịch hẹn đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
@@ -292,7 +319,26 @@ function createBookingService({ models, config, clock = () => new Date() }) {
             throw conflict('Khung giờ hẹn đã qua, không thể xác nhận.', undefined, 'slot_passed');
           }
         },
-        buildFields: () => ({ confirmedAt: clock().toISOString() })
+        buildFields: async (b) => {
+          const fields = { confirmedAt: clock().toISOString() };
+          const prefId = b.preferredVet && b.preferredVet.id;
+          if (prefId && !b.vet) {
+            try {
+              const [rawSchedule, vetAvail, conflictSlot] = await Promise.all([
+                models.schedule.getForProvider(providerId, b.date),
+                models.vetSchedule.getVetAvailabilityData(prefId, providerId, b.date),
+                models.bookings.hasVetSlotConflict(prefId, b.date, b.time, id)
+              ]);
+              const sched = toScheduleCheck(rawSchedule);
+              if (vetAvail && !conflictSlot && isVetSlotOpen({ facilitySchedule: sched, ...vetAvail }, b.date, b.time)) {
+                fields.vetId = prefId;
+              }
+            } catch (_) {
+              // Never fail confirmation because of preferredVet auto-assign
+            }
+          }
+          return fields;
+        }
       });
     },
 
@@ -321,9 +367,9 @@ function createBookingService({ models, config, clock = () => new Date() }) {
     },
 
     async completeByVet(vetUser, id) {
-      await this._requireActiveFacility(vetUser.providerId);
       const b = await models.bookings.getForVet(id, vetUser.id);
       if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
+      await this._requireActiveFacility(b.providerId);
       if (b.status === 'pending') {
         throw conflict('Lịch chưa được cơ sở xác nhận.', undefined, 'invalid_transition');
       }
@@ -407,9 +453,14 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       }
 
       if (vetId !== null) {
-        const validVet = await models.bookings.isActiveVetOfProvider(vetId, providerId);
-        if (!validVet) {
+        const vetAvail = await models.vetSchedule.getVetAvailabilityData(vetId, providerId, b.date);
+        if (!vetAvail) {
           throw validation('Bác sĩ không thuộc cơ sở hoặc chưa được kích hoạt.', { vetId: 'Bác sĩ không thuộc cơ sở hoặc chưa được kích hoạt.' });
+        }
+        const rawSchedule = await models.schedule.getForProvider(providerId, b.date);
+        const sched = toScheduleCheck(rawSchedule);
+        if (!isVetSlotOpen({ facilitySchedule: sched, ...vetAvail }, b.date, b.time)) {
+          throw conflict('Bác sĩ không làm việc vào khung giờ này.', { vetId: 'Bác sĩ không khả dụng.' }, 'vet_unavailable');
         }
         const slotTaken = await models.bookings.hasVetSlotConflict(vetId, b.date, b.time, id);
         if (slotTaken) {

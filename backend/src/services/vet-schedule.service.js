@@ -1,0 +1,302 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const { notFound, validation, conflict } = require('../utils/errors');
+const { TIME_SLOTS } = require('../utils/validators');
+const { todayInTz, isValidYmd, addDays } = require('../utils/time');
+const {
+  LIMITS: PROVIDER_LIMITS,
+  formatWeeklyDto,
+  validateScheduleInput
+} = require('./provider-schedule.service');
+
+const VET_LIMITS = {
+  reasonMax: PROVIDER_LIMITS.reasonMax,
+  absencesMax: PROVIDER_LIMITS.daysOffMax,
+  horizonDays: PROVIDER_LIMITS.horizonDays,
+  rangeMaxDays: PROVIDER_LIMITS.rangeMaxDays
+};
+
+const VALID_SLOTS = new Set(TIME_SLOTS);
+
+function daysBetween(fromYmd, toYmd) {
+  const a = new Date(`${fromYmd}T00:00:00Z`).getTime();
+  const b = new Date(`${toYmd}T00:00:00Z`).getTime();
+  return Math.round((b - a) / 86400000) + 1;
+}
+
+function validateAbsenceInput(body, today, maxDate) {
+  const errors = {};
+  const from = typeof body?.from === 'string' ? body.from.trim() : '';
+  const to = typeof body?.to === 'string' ? body.to.trim() : (from || '');
+  const mode = body?.mode === 'custom' ? 'custom' : (body?.mode === 'closed' || body?.mode === undefined ? 'closed' : null);
+
+  if (!from || !isValidYmd(from)) {
+    errors.from = 'Ngày bắt đầu phải có định dạng YYYY-MM-DD.';
+  } else if (from < today) {
+    errors.from = 'Không thể đăng ký lịch vắng trong quá khứ.';
+  } else if (from > maxDate) {
+    errors.from = `Chỉ được đăng ký trước tối đa ${VET_LIMITS.horizonDays} ngày.`;
+  }
+
+  if (!to || !isValidYmd(to)) {
+    errors.to = 'Ngày kết thúc phải có định dạng YYYY-MM-DD.';
+  } else if (from && isValidYmd(from) && to < from) {
+    errors.to = 'Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.';
+  } else if (to > maxDate) {
+    errors.to = `Chỉ được đăng ký trước tối đa ${VET_LIMITS.horizonDays} ngày.`;
+  } else if (from && isValidYmd(from) && daysBetween(from, to) > VET_LIMITS.rangeMaxDays) {
+    errors.to = `Khoảng thời gian vắng tối đa ${VET_LIMITS.rangeMaxDays} ngày.`;
+  }
+
+  if (!mode) {
+    errors.mode = 'Chế độ vắng phải là closed hoặc custom.';
+  }
+
+  let slots = [];
+  if (mode === 'custom') {
+    if (!Array.isArray(body?.slots) || body.slots.length === 0) {
+      errors.slots = 'Vui lòng chọn ít nhất một khung giờ vắng.';
+    } else {
+      const seen = new Set();
+      for (const s of body.slots) {
+        if (typeof s !== 'string' || !VALID_SLOTS.has(s)) {
+          errors.slots = 'Khung giờ không hợp lệ.';
+          break;
+        }
+        seen.add(s);
+      }
+      if (!errors.slots) {
+        slots = TIME_SLOTS.filter((t) => seen.has(t));
+      }
+    }
+  }
+
+  let reason = null;
+  if (body?.reason !== undefined && body?.reason !== null) {
+    if (typeof body.reason !== 'string') {
+      errors.reason = 'Lý do vắng phải là chuỗi ký tự.';
+    } else {
+      const trimmed = body.reason.trim();
+      if (trimmed.length > VET_LIMITS.reasonMax) {
+        errors.reason = `Lý do vắng tối đa ${VET_LIMITS.reasonMax} ký tự.`;
+      } else if (trimmed.length > 0) {
+        reason = trimmed;
+      }
+    }
+  }
+
+  if (Object.keys(errors).length) {
+    throw validation('Dữ liệu lịch vắng không hợp lệ.', errors);
+  }
+  return { from, to, mode, slots, reason };
+}
+
+function toWeeklySlotMap(custom, weeklyRows) {
+  const map = new Map();
+  for (let wd = 1; wd <= 7; wd += 1) {
+    map.set(wd, custom ? new Set() : new Set(TIME_SLOTS));
+  }
+  if (custom && Array.isArray(weeklyRows)) {
+    for (const r of weeklyRows) {
+      const wd = Number(r.Weekday ?? r.weekday);
+      if (map.has(wd)) map.get(wd).add(r.SlotTime ?? r.slotTime);
+    }
+  }
+  return map;
+}
+
+function createVetScheduleService({ models, config, clock = () => new Date() }) {
+  function resolveProviderId(actor, rawProviderId) {
+    const pid = typeof rawProviderId === 'string' && rawProviderId.trim()
+      ? rawProviderId.trim()
+      : actor.providerId;
+    if (!pid) throw notFound('Không tìm thấy liên kết cơ sở.');
+    return pid;
+  }
+
+  async function getSchedule(actor, query = {}) {
+    const providerId = resolveProviderId(actor, query.providerId);
+    const today = todayInTz(clock(), config.timezone);
+
+    const vetFac = await models.vetSchedule.getForVetFacility(actor.id, providerId);
+    if (!vetFac) throw notFound('Không tìm thấy liên kết cơ sở đang hoạt động.');
+
+    const facData = await models.schedule.getForProvider(providerId, today);
+    const absences = await models.vetSchedule.listAbsences(actor.id, today);
+    const absencesWithAffected = await Promise.all(
+      absences.map(async (a) => ({
+        ...a,
+        affectedBookings: await models.vetSchedule.countAffectedBookingsForAbsence(
+          actor.id,
+          a.from,
+          a.to,
+          a.mode,
+          a.slots
+        )
+      }))
+    );
+
+    return {
+      providerId: vetFac.providerId,
+      providerName: vetFac.providerName,
+      custom: vetFac.custom,
+      weekly: formatWeeklyDto(vetFac.custom, vetFac.weeklyRows),
+      facilityWeekly: formatWeeklyDto(facData.custom, facData.weeklyRows),
+      absences: absencesWithAffected,
+      limits: { ...VET_LIMITS }
+    };
+  }
+
+  async function updateSchedule(actor, body) {
+    const providerId = resolveProviderId(actor, body?.providerId);
+    const { errors, value } = validateScheduleInput(body);
+    if (Object.keys(errors).length || !value) {
+      throw validation('Dữ liệu lịch làm việc không hợp lệ.', errors);
+    }
+
+    const today = todayInTz(clock(), config.timezone);
+    const vetFac = await models.vetSchedule.getForVetFacility(actor.id, providerId);
+    if (!vetFac) throw notFound('Không tìm thấy liên kết cơ sở đang hoạt động.');
+
+    const facData = await models.schedule.getForProvider(providerId, today);
+    const facMap = toWeeklySlotMap(facData.custom, facData.weeklyRows);
+
+    const conflictsWithFacility = [];
+    if (value.custom) {
+      for (const item of value.weekly) {
+        const facSlots = facMap.get(item.weekday) || new Set();
+        for (const time of item.slots) {
+          if (!facSlots.has(time)) {
+            conflictsWithFacility.push({ weekday: item.weekday, time });
+          }
+        }
+      }
+    }
+
+    const oldMap = toWeeklySlotMap(vetFac.custom, vetFac.weeklyRows);
+    const newRows = value.custom
+      ? value.weekly.flatMap((w) => w.slots.map((s) => ({ Weekday: w.weekday, SlotTime: s })))
+      : [];
+    const newMap = toWeeklySlotMap(value.custom, newRows);
+
+    const removedByWeekday = new Map();
+    for (let wd = 1; wd <= 7; wd += 1) {
+      const oldSlots = oldMap.get(wd);
+      const newSlots = newMap.get(wd);
+      const removed = new Set();
+      for (const t of oldSlots) {
+        if (!newSlots.has(t)) removed.add(t);
+      }
+      if (removed.size > 0) removedByWeekday.set(wd, removed);
+    }
+
+    const affectedBookings = await models.transaction(async (tx) => {
+      await models.vetSchedule.saveVetSchedule(actor.id, providerId, value.custom, value.weekly, tx);
+      const affected = await models.vetSchedule.countAffectedBookingsForSchedule(
+        actor.id,
+        providerId,
+        removedByWeekday,
+        today,
+        tx
+      );
+      await models.audit.log({
+        actorUserId: actor.id,
+        action: 'vet_schedule_update',
+        targetType: 'vet_facility',
+        targetId: actor.id,
+        detail: JSON.stringify({ providerId })
+      }, tx);
+      return affected;
+    });
+
+    return {
+      providerId,
+      custom: value.custom,
+      weekly: formatWeeklyDto(value.custom, newRows),
+      conflictsWithFacility,
+      affectedBookings
+    };
+  }
+
+  async function addAbsence(actor, body) {
+    const today = todayInTz(clock(), config.timezone);
+    const maxDate = addDays(today, VET_LIMITS.horizonDays);
+    const input = validateAbsenceInput(body, today, maxDate);
+    const absenceId = crypto.randomUUID();
+
+    const result = await models.transaction(async (tx) => {
+      const currentCount = await models.vetSchedule.countAbsences(actor.id, tx);
+      if (currentCount >= VET_LIMITS.absencesMax) {
+        throw conflict(`Bạn đã đạt giới hạn tối đa ${VET_LIMITS.absencesMax} lịch vắng.`);
+      }
+      const created = await models.vetSchedule.createAbsence(actor.id, { absenceId, ...input }, tx);
+      const affectedBookings = await models.vetSchedule.countAffectedBookingsForAbsence(
+        actor.id,
+        input.from,
+        input.to,
+        input.mode,
+        input.slots,
+        tx
+      );
+      await models.audit.log({
+        actorUserId: actor.id,
+        action: 'vet_absence_add',
+        targetType: 'vet_absence',
+        targetId: absenceId,
+        detail: null
+      }, tx);
+      return { ...created, affectedBookings };
+    });
+
+    return result;
+  }
+
+  async function updateAbsence(actor, absenceId, body) {
+    const today = todayInTz(clock(), config.timezone);
+    const maxDate = addDays(today, VET_LIMITS.horizonDays);
+    const input = validateAbsenceInput(body, today, maxDate);
+
+    const result = await models.transaction(async (tx) => {
+      const updated = await models.vetSchedule.updateAbsence(actor.id, absenceId, input, tx);
+      if (!updated) throw notFound('Không tìm thấy lịch vắng.');
+      const affectedBookings = await models.vetSchedule.countAffectedBookingsForAbsence(
+        actor.id,
+        input.from,
+        input.to,
+        input.mode,
+        input.slots,
+        tx
+      );
+      await models.audit.log({
+        actorUserId: actor.id,
+        action: 'vet_absence_update',
+        targetType: 'vet_absence',
+        targetId: absenceId,
+        detail: null
+      }, tx);
+      return { ...updated, affectedBookings };
+    });
+
+    return result;
+  }
+
+  async function removeAbsence(actor, absenceId) {
+    await models.transaction(async (tx) => {
+      const removed = await models.vetSchedule.removeAbsence(actor.id, absenceId, tx);
+      if (!removed) throw notFound('Không tìm thấy lịch vắng.');
+      await models.audit.log({
+        actorUserId: actor.id,
+        action: 'vet_absence_remove',
+        targetType: 'vet_absence',
+        targetId: absenceId,
+        detail: null
+      }, tx);
+    });
+    return { id: absenceId };
+  }
+
+  return { getSchedule, updateSchedule, addAbsence, updateAbsence, removeAbsence };
+}
+
+module.exports = { createVetScheduleService, VET_LIMITS };

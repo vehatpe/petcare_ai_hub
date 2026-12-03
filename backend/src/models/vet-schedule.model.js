@@ -1,0 +1,405 @@
+'use strict';
+
+const { T } = require('./db');
+const { HELD_VET_SQL } = require('../utils/vet-availability');
+const { weekdayOf } = require('../utils/time');
+
+function mapAbsence(row, slots = []) {
+  return {
+    id: row.AbsenceId,
+    from: row.FromDate,
+    to: row.ToDate,
+    mode: row.Mode || 'closed',
+    slots,
+    reason: row.Reason || null
+  };
+}
+
+module.exports = (db) => {
+  async function getForVetFacility(vetId, providerId, tx = db) {
+    const facRows = await tx.query(
+      `SELECT vf.ScheduleCustom, p.Name AS ProviderName
+       FROM dbo.Vet_Facilities vf
+       JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
+       WHERE vf.VetId = @vetId AND vf.ProviderId = @providerId AND vf.Status = 'active';`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+    );
+    if (!facRows.length) return null;
+    const custom = Boolean(facRows[0].ScheduleCustom);
+    const weeklyRows = custom
+      ? await tx.query(
+        `SELECT Weekday, SlotTime
+         FROM dbo.Vet_Schedules
+         WHERE VetId = @vetId AND ProviderId = @providerId
+         ORDER BY Weekday, SlotTime;`,
+        { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+      )
+      : [];
+    return {
+      providerId,
+      providerName: facRows[0].ProviderName,
+      custom,
+      weeklyRows
+    };
+  }
+
+  async function saveVetSchedule(vetId, providerId, custom, weekly, tx = db) {
+    await tx.exec(
+      `UPDATE dbo.Vet_Facilities
+       SET ScheduleCustom = @custom
+       WHERE VetId = @vetId AND ProviderId = @providerId AND Status = 'active';`,
+      {
+        vetId: [T.guid, vetId],
+        providerId: [T.vstr(50), providerId],
+        custom: [T.bit, custom ? 1 : 0]
+      }
+    );
+    await tx.exec(
+      `DELETE FROM dbo.Vet_Schedules WHERE VetId = @vetId AND ProviderId = @providerId;`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+    );
+    if (custom) {
+      for (const item of weekly) {
+        for (const slot of item.slots) {
+          await tx.exec(
+            `INSERT INTO dbo.Vet_Schedules (VetId, ProviderId, Weekday, SlotTime)
+             VALUES (@vetId, @providerId, @weekday, @slotTime);`,
+            {
+              vetId: [T.guid, vetId],
+              providerId: [T.vstr(50), providerId],
+              weekday: [T.tinyint, item.weekday],
+              slotTime: [T.vstr(5), slot]
+            }
+          );
+        }
+      }
+    }
+  }
+
+  async function listAbsences(vetId, fromYmd = null, tx = db) {
+    const params = { vetId: [T.guid, vetId] };
+    let where = 'VetId = @vetId';
+    if (fromYmd) {
+      where += ' AND ToDate >= CAST(@fromYmd AS DATE)';
+      params.fromYmd = [T.ymd, fromYmd];
+    }
+    const rows = await tx.query(
+      `SELECT AbsenceId,
+              CONVERT(VARCHAR(10), FromDate, 23) AS FromDate,
+              CONVERT(VARCHAR(10), ToDate, 23) AS ToDate,
+              Mode, Reason
+       FROM dbo.Vet_Absences
+       WHERE ${where}
+       ORDER BY FromDate ASC, CreatedAt ASC;`,
+      params
+    );
+    if (!rows.length) return [];
+
+    const hasCustom = rows.some((r) => r.Mode === 'custom');
+    const slotsMap = new Map();
+    if (hasCustom) {
+      const slotRows = await tx.query(
+        `SELECT s.AbsenceId, s.SlotTime
+         FROM dbo.Vet_AbsenceSlots s
+         JOIN dbo.Vet_Absences a ON a.AbsenceId = s.AbsenceId
+         WHERE a.${where}
+         ORDER BY s.AbsenceId, s.SlotTime;`,
+        params
+      );
+      for (const sr of slotRows) {
+        if (!slotsMap.has(sr.AbsenceId)) slotsMap.set(sr.AbsenceId, []);
+        slotsMap.get(sr.AbsenceId).push(sr.SlotTime);
+      }
+    }
+    return rows.map((r) => mapAbsence(r, r.Mode === 'custom' ? (slotsMap.get(r.AbsenceId) || []) : []));
+  }
+
+  async function getAbsenceById(vetId, absenceId, tx = db) {
+    const rows = await tx.query(
+      `SELECT AbsenceId,
+              CONVERT(VARCHAR(10), FromDate, 23) AS FromDate,
+              CONVERT(VARCHAR(10), ToDate, 23) AS ToDate,
+              Mode, Reason
+       FROM dbo.Vet_Absences
+       WHERE VetId = @vetId AND AbsenceId = @absenceId;`,
+      { vetId: [T.guid, vetId], absenceId: [T.guid, absenceId] }
+    );
+    if (!rows.length) return null;
+    const r = rows[0];
+    let slots = [];
+    if (r.Mode === 'custom') {
+      const slotRows = await tx.query(
+        `SELECT SlotTime FROM dbo.Vet_AbsenceSlots WHERE AbsenceId = @absenceId ORDER BY SlotTime;`,
+        { absenceId: [T.guid, absenceId] }
+      );
+      slots = slotRows.map((s) => s.SlotTime);
+    }
+    return mapAbsence(r, slots);
+  }
+
+  async function countAbsences(vetId, tx = db) {
+    const rows = await tx.query(
+      `SELECT COUNT(*) AS Total FROM dbo.Vet_Absences WHERE VetId = @vetId;`,
+      { vetId: [T.guid, vetId] }
+    );
+    return Number(rows[0]?.Total || 0);
+  }
+
+  async function insertAbsenceSlots(absenceId, slots, tx) {
+    for (const slot of slots) {
+      await tx.exec(
+        `INSERT INTO dbo.Vet_AbsenceSlots (AbsenceId, SlotTime) VALUES (@absenceId, @slotTime);`,
+        { absenceId: [T.guid, absenceId], slotTime: [T.vstr(5), slot] }
+      );
+    }
+  }
+
+  async function createAbsence(vetId, { absenceId, from, to, mode, slots, reason }, tx = db) {
+    await tx.exec(
+      `INSERT INTO dbo.Vet_Absences (AbsenceId, VetId, FromDate, ToDate, Mode, Reason)
+       VALUES (@absenceId, @vetId, CAST(@from AS DATE), CAST(@to AS DATE), @mode, @reason);`,
+      {
+        absenceId: [T.guid, absenceId],
+        vetId: [T.guid, vetId],
+        from: [T.ymd, from],
+        to: [T.ymd, to],
+        mode: [T.vstr(10), mode],
+        reason: [T.str(200), reason || null]
+      }
+    );
+    if (mode === 'custom' && Array.isArray(slots) && slots.length) {
+      await insertAbsenceSlots(absenceId, slots, tx);
+    }
+    return {
+      id: absenceId,
+      from,
+      to,
+      mode,
+      slots: mode === 'custom' ? [...slots] : [],
+      reason: reason || null
+    };
+  }
+
+  async function updateAbsence(vetId, absenceId, { from, to, mode, slots, reason }, tx = db) {
+    const affected = await tx.exec(
+      `UPDATE dbo.Vet_Absences
+       SET FromDate = CAST(@from AS DATE),
+           ToDate = CAST(@to AS DATE),
+           Mode = @mode,
+           Reason = @reason
+       WHERE VetId = @vetId AND AbsenceId = @absenceId;`,
+      {
+        vetId: [T.guid, vetId],
+        absenceId: [T.guid, absenceId],
+        from: [T.ymd, from],
+        to: [T.ymd, to],
+        mode: [T.vstr(10), mode],
+        reason: [T.str(200), reason || null]
+      }
+    );
+    if (!affected) return null;
+    await tx.exec(
+      `DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId = @absenceId;`,
+      { absenceId: [T.guid, absenceId] }
+    );
+    if (mode === 'custom' && Array.isArray(slots) && slots.length) {
+      await insertAbsenceSlots(absenceId, slots, tx);
+    }
+    return {
+      id: absenceId,
+      from,
+      to,
+      mode,
+      slots: mode === 'custom' ? [...slots] : [],
+      reason: reason || null
+    };
+  }
+
+  async function removeAbsence(vetId, absenceId, tx = db) {
+    const affected = await tx.exec(
+      `DELETE FROM dbo.Vet_Absences WHERE VetId = @vetId AND AbsenceId = @absenceId;`,
+      { vetId: [T.guid, vetId], absenceId: [T.guid, absenceId] }
+    );
+    return affected > 0;
+  }
+
+  async function countAffectedBookingsForSchedule(vetId, providerId, removedSlotsByWeekday, fromYmd, tx = db) {
+    if (!removedSlotsByWeekday || removedSlotsByWeekday.size === 0) return 0;
+    const rows = await tx.query(
+      `SELECT CONVERT(VARCHAR(10), BookingDate, 23) AS BookingDate, BookingTime
+       FROM dbo.Bookings
+       WHERE ${HELD_VET_SQL()} = @vetId
+         AND ProviderId = @providerId
+         AND Status IN ('pending', 'confirmed')
+         AND BookingDate >= CAST(@fromYmd AS DATE);`,
+      {
+        vetId: [T.guid, vetId],
+        providerId: [T.vstr(50), providerId],
+        fromYmd: [T.ymd, fromYmd]
+      }
+    );
+    let count = 0;
+    for (const r of rows) {
+      const wd = weekdayOf(r.BookingDate);
+      const removed = removedSlotsByWeekday.get(wd);
+      if (removed && removed.has(r.BookingTime)) count += 1;
+    }
+    return count;
+  }
+
+  async function countAffectedBookingsForAbsence(vetId, fromYmd, toYmd, mode, slots, tx = db) {
+    const rows = await tx.query(
+      `SELECT BookingTime
+       FROM dbo.Bookings
+       WHERE ${HELD_VET_SQL()} = @vetId
+         AND Status IN ('pending', 'confirmed')
+         AND BookingDate BETWEEN CAST(@fromYmd AS DATE) AND CAST(@toYmd AS DATE);`,
+      {
+        vetId: [T.guid, vetId],
+        fromYmd: [T.ymd, fromYmd],
+        toYmd: [T.ymd, toYmd]
+      }
+    );
+    if (mode !== 'custom') return rows.length;
+    const slotSet = new Set(slots || []);
+    return rows.filter((r) => slotSet.has(r.BookingTime)).length;
+  }
+
+  async function getVetAvailabilityData(vetId, providerId, date, tx = db) {
+    const facRows = await tx.query(
+      `SELECT vf.ScheduleCustom
+       FROM dbo.Vet_Facilities vf
+       JOIN dbo.Users u ON u.UserId = vf.VetId
+       WHERE vf.VetId = @vetId
+         AND vf.ProviderId = @providerId
+         AND vf.Status = 'active'
+         AND u.Status = 'active';`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+    );
+    if (!facRows.length) return null;
+    const vetCustom = Boolean(facRows[0].ScheduleCustom);
+    const wd = weekdayOf(date);
+    let vetWeekSlots = null;
+    if (vetCustom) {
+      const sRows = await tx.query(
+        `SELECT SlotTime
+         FROM dbo.Vet_Schedules
+         WHERE VetId = @vetId AND ProviderId = @providerId AND Weekday = @weekday;`,
+        { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId], weekday: [T.tinyint, wd] }
+      );
+      vetWeekSlots = new Set(sRows.map((r) => r.SlotTime));
+    }
+    const vetAbsences = await listAbsences(vetId, date, tx);
+    return { vetCustom, vetWeekSlots, vetAbsences };
+  }
+
+  async function listActiveVetsForProvider(providerId, date) {
+    const vets = await db.query(
+      `SELECT TOP 50 u.UserId AS VetId, u.FullName, vf.ScheduleCustom
+       FROM dbo.Vet_Facilities vf
+       JOIN dbo.Users u ON u.UserId = vf.VetId
+       WHERE vf.ProviderId = @providerId
+         AND vf.Status = 'active'
+         AND u.Status = 'active'
+         AND u.Role = 'vet'
+       ORDER BY CASE WHEN u.ProviderId = @providerId THEN 0 ELSE 1 END, u.FullName ASC;`,
+      { providerId: [T.vstr(50), providerId] }
+    );
+    if (!vets.length) return [];
+
+    const wd = weekdayOf(date);
+    const customVetIds = vets.filter((v) => v.ScheduleCustom).map((v) => v.VetId);
+    const weekSlotsByVet = new Map();
+    if (customVetIds.length) {
+      const schedRows = await db.query(
+        `SELECT vs.VetId, vs.SlotTime
+         FROM dbo.Vet_Schedules vs
+         JOIN dbo.Vet_Facilities vf ON vf.VetId = vs.VetId AND vf.ProviderId = vs.ProviderId
+         WHERE vs.ProviderId = @providerId AND vs.Weekday = @weekday AND vf.Status = 'active' AND vf.ScheduleCustom = 1;`,
+        { providerId: [T.vstr(50), providerId], weekday: [T.tinyint, wd] }
+      );
+      for (const r of schedRows) {
+        if (!weekSlotsByVet.has(r.VetId)) weekSlotsByVet.set(r.VetId, new Set());
+        weekSlotsByVet.get(r.VetId).add(r.SlotTime);
+      }
+    }
+
+    const absRows = await db.query(
+      `SELECT a.AbsenceId, a.VetId,
+              CONVERT(VARCHAR(10), a.FromDate, 23) AS FromDate,
+              CONVERT(VARCHAR(10), a.ToDate, 23) AS ToDate,
+              a.Mode
+       FROM dbo.Vet_Absences a
+       JOIN dbo.Vet_Facilities vf ON vf.VetId = a.VetId
+       WHERE vf.ProviderId = @providerId AND vf.Status = 'active'
+         AND a.FromDate <= CAST(@date AS DATE) AND a.ToDate >= CAST(@date AS DATE);`,
+      { providerId: [T.vstr(50), providerId], date: [T.ymd, date] }
+    );
+    const absSlotsMap = new Map();
+    if (absRows.some((a) => a.Mode === 'custom')) {
+      const sr = await db.query(
+        `SELECT s.AbsenceId, s.SlotTime
+         FROM dbo.Vet_AbsenceSlots s
+         JOIN dbo.Vet_Absences a ON a.AbsenceId = s.AbsenceId
+         JOIN dbo.Vet_Facilities vf ON vf.VetId = a.VetId
+         WHERE vf.ProviderId = @providerId AND vf.Status = 'active'
+           AND a.FromDate <= CAST(@date AS DATE) AND a.ToDate >= CAST(@date AS DATE);`,
+        { providerId: [T.vstr(50), providerId], date: [T.ymd, date] }
+      );
+      for (const r of sr) {
+        if (!absSlotsMap.has(r.AbsenceId)) absSlotsMap.set(r.AbsenceId, new Set());
+        absSlotsMap.get(r.AbsenceId).add(r.SlotTime);
+      }
+    }
+    const absencesByVet = new Map();
+    for (const a of absRows) {
+      if (!absencesByVet.has(a.VetId)) absencesByVet.set(a.VetId, []);
+      absencesByVet.get(a.VetId).push({
+        id: a.AbsenceId,
+        from: a.FromDate,
+        to: a.ToDate,
+        mode: a.Mode,
+        slots: a.Mode === 'custom' ? (absSlotsMap.get(a.AbsenceId) || new Set()) : new Set()
+      });
+    }
+
+    const busyRows = await db.query(
+      `SELECT ${HELD_VET_SQL('b')} AS HeldVetId, b.BookingTime
+       FROM dbo.Bookings b
+       JOIN dbo.Vet_Facilities vf ON vf.VetId = ${HELD_VET_SQL('b')}
+       WHERE vf.ProviderId = @providerId AND vf.Status = 'active'
+         AND b.BookingDate = CAST(@date AS DATE)
+         AND b.Status <> 'cancelled' AND b.Status <> 'no_show';`,
+      { providerId: [T.vstr(50), providerId], date: [T.ymd, date] }
+    );
+    const busyByVet = new Map();
+    for (const r of busyRows) {
+      if (!busyByVet.has(r.HeldVetId)) busyByVet.set(r.HeldVetId, new Set());
+      busyByVet.get(r.HeldVetId).add(r.BookingTime);
+    }
+
+    return vets.map((v) => ({
+      vetId: v.VetId,
+      fullName: v.FullName,
+      vetCustom: Boolean(v.ScheduleCustom),
+      vetWeekSlots: v.ScheduleCustom ? (weekSlotsByVet.get(v.VetId) || new Set()) : null,
+      vetAbsences: absencesByVet.get(v.VetId) || [],
+      busySlots: busyByVet.get(v.VetId) || new Set()
+    }));
+  }
+
+  return {
+    getForVetFacility,
+    saveVetSchedule,
+    listAbsences,
+    getAbsenceById,
+    countAbsences,
+    createAbsence,
+    updateAbsence,
+    removeAbsence,
+    countAffectedBookingsForSchedule,
+    countAffectedBookingsForAbsence,
+    getVetAvailabilityData,
+    listActiveVetsForProvider
+  };
+};

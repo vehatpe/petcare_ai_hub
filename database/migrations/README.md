@@ -19,3 +19,8 @@ WHERE VetId IS NOT NULL AND Status <> 'cancelled' AND Status <> 'no_show'
 GROUP BY VetId, BookingDate, BookingTime
 HAVING COUNT(*) > 1;
 ```
+
+### 016_Vet_Schedule_Mode.sql (B2)
+- Thêm `Vet_Facilities.ScheduleCustom` (`BIT NOT NULL DEFAULT 0`: `0` = theo lịch cơ sở, `1` = chỉ các khung trong `Vet_Schedules`).
+- Tạo `IX_Bookings_PreferredVet (PreferredVetId, BookingDate, BookingTime) WHERE PreferredVetId IS NOT NULL` (không unique).
+- Tạo `IX_VetAbsences_Vet (VetId, FromDate, ToDate)`.

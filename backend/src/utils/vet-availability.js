@@ -1,0 +1,70 @@
+'use strict';
+
+const { isSlotOpen } = require('./schedule');
+
+/**
+ * SQL fragment: the vet currently holding a booking slot.
+ * Assigned VetId takes precedence over PreferredVetId (assigning a different vet releases PreferredVetId).
+ */
+function HELD_VET_SQL(alias) {
+  const p = alias ? `${alias}.` : '';
+  return `COALESCE(${p}VetId, ${p}PreferredVetId)`;
+}
+
+/**
+ * SQL fragment: booking statuses that actively hold a vet slot.
+ */
+function ACTIVE_HOLD_SQL(alias) {
+  const p = alias ? `${alias}.` : '';
+  return `(${p}Status <> 'cancelled' AND ${p}Status <> 'no_show')`;
+}
+
+/**
+ * Pure JS check matching HELD_VET_SQL + ACTIVE_HOLD_SQL.
+ */
+function isBookingHoldingVet(booking, vetId) {
+  if (!booking || !vetId) return false;
+  if (booking.status === 'cancelled' || booking.status === 'no_show') return false;
+  const held = booking.vetId || booking.preferredVetId || null;
+  return held === vetId;
+}
+
+/**
+ * Check if a vet is absent on a given YYYY-MM-DD date and HH:MM slot.
+ * For Vet_Absences: mode='closed' covers the whole day; mode='custom' covers only the listed absent slots.
+ */
+function isVetAbsentAt(vetAbsences, date, time) {
+  if (!Array.isArray(vetAbsences) || vetAbsences.length === 0) return false;
+  for (const a of vetAbsences) {
+    if (!a || a.from > date || a.to < date) continue;
+    if (a.mode === 'closed') return true;
+    if (a.mode === 'custom') {
+      const hasSlot = a.slots instanceof Set
+        ? a.slots.has(time)
+        : Array.isArray(a.slots) && a.slots.includes(time);
+      if (hasSlot) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Pure check whether a vet is available at a facility on a given date and time:
+ * 1) Facility must be open (isSlotOpen)
+ * 2) If vetCustom=true, vetWeekSlots (Set of 'HH:MM' for date's weekday) must include time
+ * 3) Vet must not be absent (vetAbsences) at (date, time)
+ */
+function isVetSlotOpen({ facilitySchedule, vetCustom, vetWeekSlots, vetAbsences }, date, time) {
+  if (!isSlotOpen(facilitySchedule, date, time)) return false;
+  if (vetCustom && !(vetWeekSlots && vetWeekSlots.has(time))) return false;
+  if (isVetAbsentAt(vetAbsences, date, time)) return false;
+  return true;
+}
+
+module.exports = {
+  HELD_VET_SQL,
+  ACTIVE_HOLD_SQL,
+  isBookingHoldingVet,
+  isVetAbsentAt,
+  isVetSlotOpen
+};

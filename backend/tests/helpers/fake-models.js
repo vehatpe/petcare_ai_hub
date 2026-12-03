@@ -7,11 +7,26 @@
  */
 const { AppError, DuplicateError, LimitError, conflict } = require('../../src/utils/errors');
 const { buildMeta } = require('../../src/utils/pagination');
+const { isBookingHoldingVet } = require('../../src/utils/vet-availability');
+const { weekdayOf } = require('../../src/utils/time');
 
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
+  const vetLocks = new Map();
+  async function withVetLock(key, fn) {
+    const prev = vetLocks.get(key) || Promise.resolve();
+    let release;
+    const next = new Promise((r) => { release = r; });
+    vetLocks.set(key, prev.then(() => next));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
   let seq = 0;
   let nextDayOffId = 1;
   let profileWrites = 0;
@@ -500,10 +515,17 @@ function createFakeModels() {
       },
       async listVetOptions(providerId) {
         return s.users
-          .filter((u) => u.role === 'vet' && u.status === 'active' && u.providerId === providerId)
-          .sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || '')) || String(a.id || '').localeCompare(String(b.id || '')))
+          .filter((u) => {
+            if (u.role !== 'vet' || u.status !== 'active') return false;
+            const vf = s.vetFacilities.find((x) => x.vetId === u.id && x.providerId === providerId);
+            if (vf) return vf.status === 'active';
+            return u.providerId === providerId;
+          })
+          .sort((a, b) => (a.providerId === providerId ? 0 : 1) - (b.providerId === providerId ? 0 : 1)
+            || String(a.fullName || '').localeCompare(String(b.fullName || ''))
+            || String(a.id || '').localeCompare(String(b.id || '')))
           .slice(0, 200)
-          .map((u) => ({ id: u.id, fullName: u.fullName }));
+          .map((u) => ({ id: u.id, fullName: u.fullName, isPrimary: u.providerId === providerId }));
       },
       async getVetForUpdate(tx, vetId) {
         const u = s.users.find((x) => x.id === vetId && x.role === 'vet');
@@ -949,11 +971,20 @@ function createFakeModels() {
         return out;
       },
       async create(b, { capacity }) {
-        const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && x.status !== 'cancelled');
-        if (live.some((x) => x.petId === b.petId)) return { ok: false, reason: 'pet_clash' };
-        if (live.filter((x) => x.serviceId === b.serviceId).length >= capacity) return { ok: false, reason: 'full' };
-        s.bookings.push(clone(b));
-        return { ok: true, booking: bookingOut(b) };
+        const work = async () => {
+          if (b.preferredVetId && s.bookings.some((x) => isBookingHoldingVet(x, b.preferredVetId) && x.date === b.date && x.time === b.time)) {
+            return { ok: false, reason: 'vet_slot_taken' };
+          }
+          const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && x.status !== 'cancelled');
+          if (live.some((x) => x.petId === b.petId)) return { ok: false, reason: 'pet_clash' };
+          if (live.filter((x) => x.serviceId === b.serviceId).length >= capacity) return { ok: false, reason: 'full' };
+          s.bookings.push(clone(b));
+          return { ok: true, booking: bookingOut(b) };
+        };
+        if (b.preferredVetId) {
+          return withVetLock(`vet:${String(b.preferredVetId).toLowerCase()}:${b.date}:${b.time}`, work);
+        }
+        return work();
       },
       async transition(executor, id, { from, to, fields = {} }) {
         const b = s.bookings.find((x) => x.id === id);
@@ -974,6 +1005,7 @@ function createFakeModels() {
         const pet = s.pets.find((p) => p.id === b.petId);
         const owner = s.users.find((u) => u.id === b.ownerId);
         const vet = b.vetId ? s.users.find((u) => u.id === b.vetId) : null;
+        const prefVet = b.preferredVetId ? s.users.find((u) => u.id === b.preferredVetId) : null;
         return {
           id: b.id,
           code: b.code,
@@ -1041,11 +1073,9 @@ function createFakeModels() {
       },
       async hasVetSlotConflict(vetId, date, time, excludeBookingId) {
         return s.bookings.some((b) =>
-          b.vetId === vetId &&
+          isBookingHoldingVet(b, vetId) &&
           b.date === date &&
           b.time === time &&
-          b.status !== 'cancelled' &&
-          b.status !== 'no_show' &&
           b.id !== excludeBookingId
         );
       },
@@ -1647,6 +1677,118 @@ function createFakeModels() {
         };
       });
       return { rows, total: filtered.length };
+    }
+  };
+  models.vetSchedule = {
+    async getForVetFacility(vetId, providerId) {
+      const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === 'active');
+      if (!vf) return null;
+      const p = s.providers.find((x) => x.id === providerId);
+      const custom = Boolean(vf.scheduleCustom);
+      const weeklyRows = custom
+        ? s.vetSchedules
+          .filter((x) => x.vetId === vetId && x.providerId === providerId)
+          .map((x) => ({ Weekday: x.weekday, SlotTime: x.slotTime }))
+        : [];
+      return { providerId, providerName: p ? p.name : '', custom, weeklyRows };
+    },
+    async saveVetSchedule(vetId, providerId, custom, weekly) {
+      const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === 'active');
+      if (vf) vf.scheduleCustom = Boolean(custom);
+      s.vetSchedules = s.vetSchedules.filter((x) => !(x.vetId === vetId && x.providerId === providerId));
+      if (custom) {
+        for (const item of weekly) {
+          for (const slot of item.slots) {
+            s.vetSchedules.push({ vetId, providerId, weekday: item.weekday, slotTime: slot });
+          }
+        }
+      }
+    },
+    async listAbsences(vetId, fromYmd = null) {
+      return s.vetAbsences
+        .filter((a) => a.vetId === vetId && (!fromYmd || a.to >= fromYmd))
+        .map((a) => ({ id: a.id, from: a.from, to: a.to, mode: a.mode, slots: [...(a.slots || [])], reason: a.reason || null }));
+    },
+    async getAbsenceById(vetId, absenceId) {
+      const a = s.vetAbsences.find((x) => x.vetId === vetId && x.id === absenceId);
+      return a ? { id: a.id, from: a.from, to: a.to, mode: a.mode, slots: [...(a.slots || [])], reason: a.reason || null } : null;
+    },
+    async countAbsences(vetId) {
+      return s.vetAbsences.filter((a) => a.vetId === vetId).length;
+    },
+    async createAbsence(vetId, { absenceId, from, to, mode, slots, reason }) {
+      const item = { id: absenceId, vetId, from, to, mode, slots: mode === 'custom' ? [...slots] : [], reason: reason || null };
+      s.vetAbsences.push(item);
+      return { id: item.id, from: item.from, to: item.to, mode: item.mode, slots: [...item.slots], reason: item.reason };
+    },
+    async updateAbsence(vetId, absenceId, { from, to, mode, slots, reason }) {
+      const a = s.vetAbsences.find((x) => x.vetId === vetId && x.id === absenceId);
+      if (!a) return null;
+      a.from = from;
+      a.to = to;
+      a.mode = mode;
+      a.slots = mode === 'custom' ? [...slots] : [];
+      a.reason = reason || null;
+      return { id: a.id, from: a.from, to: a.to, mode: a.mode, slots: [...a.slots], reason: a.reason };
+    },
+    async removeAbsence(vetId, absenceId) {
+      const idx = s.vetAbsences.findIndex((x) => x.vetId === vetId && x.id === absenceId);
+      if (idx === -1) return false;
+      s.vetAbsences.splice(idx, 1);
+      return true;
+    },
+    async countAffectedBookingsForSchedule(vetId, providerId, removedSlotsByWeekday, fromYmd) {
+      if (!removedSlotsByWeekday || removedSlotsByWeekday.size === 0) return 0;
+      return s.bookings.filter((b) =>
+        isBookingHoldingVet(b, vetId) &&
+        b.providerId === providerId &&
+        (b.status === 'pending' || b.status === 'confirmed') &&
+        b.date >= fromYmd &&
+        removedSlotsByWeekday.get(weekdayOf(b.date))?.has(b.time)
+      ).length;
+    },
+    async countAffectedBookingsForAbsence(vetId, fromYmd, toYmd, mode, slots) {
+      const slotSet = mode === 'custom' ? new Set(slots || []) : null;
+      return s.bookings.filter((b) =>
+        isBookingHoldingVet(b, vetId) &&
+        (b.status === 'pending' || b.status === 'confirmed') &&
+        b.date >= fromYmd && b.date <= toYmd &&
+        (!slotSet || slotSet.has(b.time))
+      ).length;
+    },
+    async getVetAvailabilityData(vetId, providerId, date) {
+      const u = s.users.find((x) => x.id === vetId && x.role === 'vet' && x.status === 'active');
+      if (!u) return null;
+      const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === 'active');
+      if (!vf && u.providerId !== providerId) return null;
+      const vetCustom = Boolean(vf && vf.scheduleCustom);
+      const wd = weekdayOf(date);
+      const vetWeekSlots = vetCustom
+        ? new Set(s.vetSchedules.filter((x) => x.vetId === vetId && x.providerId === providerId && x.weekday === wd).map((x) => x.slotTime))
+        : null;
+      const vetAbsences = await this.listAbsences(vetId, date);
+      return { vetCustom, vetWeekSlots, vetAbsences };
+    },
+    async listActiveVetsForProvider(providerId, date) {
+      const wd = weekdayOf(date);
+      const activeLinks = s.vetFacilities.filter((x) => x.providerId === providerId && x.status === 'active');
+      const vets = activeLinks
+        .map((vf) => ({ vf, u: s.users.find((x) => x.id === vf.vetId && x.role === 'vet' && x.status === 'active') }))
+        .filter((x) => Boolean(x.u))
+        .slice(0, 50);
+      return vets.map(({ vf, u }) => {
+        const vetCustom = Boolean(vf.scheduleCustom);
+        const vetWeekSlots = vetCustom
+          ? new Set(s.vetSchedules.filter((x) => x.vetId === u.id && x.providerId === providerId && x.weekday === wd).map((x) => x.slotTime))
+          : null;
+        const vetAbsences = s.vetAbsences
+          .filter((a) => a.vetId === u.id && a.from <= date && a.to >= date)
+          .map((a) => ({ id: a.id, from: a.from, to: a.to, mode: a.mode, slots: new Set(a.slots || []) }));
+        const busySlots = new Set(
+          s.bookings.filter((b) => isBookingHoldingVet(b, u.id) && b.date === date).map((b) => b.time)
+        );
+        return { vetId: u.id, fullName: u.fullName, vetCustom, vetWeekSlots, vetAbsences, busySlots };
+      });
     }
   };
   return { models, testHelpers };
