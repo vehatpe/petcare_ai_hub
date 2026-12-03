@@ -10,6 +10,8 @@
   const ProviderScheduleService = window.ProviderScheduleService;
   const esc = (v) => Fmt.esc(v);
 
+  const DEFAULT_LIMITS = { reasonMax: 200, daysOffMax: 200, horizonDays: 365, rangeMaxDays: 60 };
+
   const rootEl = document.getElementById('scheduleRoot');
   const lockAlertEl = document.getElementById('scheduleLockAlert');
   const refreshBtn = document.getElementById('refreshScheduleBtn');
@@ -226,17 +228,17 @@
 
   function renderAddOverrideForm() {
     if (!addFormOpen) return '';
-    const limits = savedData.limits || { reasonMax: 120, daysOffMax: 90, horizonDays: 365, rangeMaxDays: 60 };
+    const limits = savedData.limits || DEFAULT_LIMITS;
     const slotTimes = savedData.slotTimes || [];
     const daysOff = savedData.daysOff || [];
     const today = Fmt.todayIso();
-    const maxDate = addDaysIso(today, limits.horizonDays || 365);
+    const maxDate = addDaysIso(today, limits.horizonDays || DEFAULT_LIMITS.horizonDays);
 
     const previewCount = addForm.scope === 'single'
       ? (addForm.date ? 1 : 0)
       : countDaysInclusive(addForm.from, addForm.to);
-    const remaining = Math.max(0, (limits.daysOffMax || 90) - daysOff.length);
-    const overRange = addForm.scope === 'range' && previewCount > (limits.rangeMaxDays || 60);
+    const remaining = Math.max(0, (limits.daysOffMax || DEFAULT_LIMITS.daysOffMax) - daysOff.length);
+    const overRange = addForm.scope === 'range' && previewCount > (limits.rangeMaxDays || DEFAULT_LIMITS.rangeMaxDays);
     const overLimit = previewCount > remaining;
 
     return `
@@ -321,9 +323,9 @@
 
         <div class="form-group">
           <label for="ovReason">Lý do (tùy chọn)</label>
-          <input type="text" id="ovReason" class="form-control" maxlength="${esc(limits.reasonMax || 120)}" value="${esc(addForm.reason)}" placeholder="Ví dụ: Nghỉ lễ, Bảo trì…"${isLocked ? ' disabled' : ''}>
+          <input type="text" id="ovReason" class="form-control" maxlength="${esc(limits.reasonMax || DEFAULT_LIMITS.reasonMax)}" value="${esc(addForm.reason)}" placeholder="Ví dụ: Nghỉ lễ, Bảo trì…"${isLocked ? ' disabled' : ''}>
           <div class="sched-reason-meta">
-            <span class="form-hint" id="ovReasonCount">${addForm.reason.length} / ${limits.reasonMax || 120}</span>
+            <span class="form-hint" id="ovReasonCount">${addForm.reason.length} / ${limits.reasonMax || DEFAULT_LIMITS.reasonMax}</span>
             <div class="sched-reason-presets">
               <button type="button" class="btn btn-outline btn-xs" data-action="fill-reason" data-value="Nghỉ lễ">Nghỉ lễ</button>
               <button type="button" class="btn btn-outline btn-xs" data-action="fill-reason" data-value="Bảo trì">Bảo trì</button>
@@ -362,7 +364,7 @@
 
   function renderEditPanel(item) {
     if (String(editingId) !== String(item.id) || !editForm) return '';
-    const limits = savedData.limits || { reasonMax: 120 };
+    const limits = savedData.limits || DEFAULT_LIMITS;
     const slotTimes = savedData.slotTimes || [];
     return `
       <div class="sched-edit-panel">
@@ -401,7 +403,7 @@
 
         <div class="form-group">
           <label for="editOvReason">Lý do</label>
-          <input type="text" id="editOvReason" class="form-control" maxlength="${esc(limits.reasonMax || 120)}" value="${esc(editForm.reason)}">
+          <input type="text" id="editOvReason" class="form-control" maxlength="${esc(limits.reasonMax || DEFAULT_LIMITS.reasonMax)}" value="${esc(editForm.reason)}">
           ${editErrors.reason ? `<div class="form-error">${esc(editErrors.reason)}</div>` : ''}
         </div>
 
@@ -413,7 +415,7 @@
   }
 
   function renderOverridesSection() {
-    const limits = savedData.limits || { reasonMax: 120, daysOffMax: 90, horizonDays: 365, rangeMaxDays: 60 };
+    const limits = savedData.limits || DEFAULT_LIMITS;
     const daysOff = savedData.daysOff || [];
     const groups = groupDaysOffByMonth(daysOff);
 
@@ -778,7 +780,7 @@
     if (target.id === 'ovReason') {
       addForm.reason = target.value;
       const countEl = document.getElementById('ovReasonCount');
-      const max = (savedData && savedData.limits && savedData.limits.reasonMax) || 120;
+      const max = (savedData && savedData.limits && savedData.limits.reasonMax) || DEFAULT_LIMITS.reasonMax;
       if (countEl) countEl.textContent = `${addForm.reason.length} / ${max}`;
       return;
     }

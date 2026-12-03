@@ -618,6 +618,8 @@ Request body:
 
 ## Đánh giá sau dịch vụ (S36 — Giai đoạn F-4)
 
+- **Trang giao diện sử dụng (S39):** `customer-dashboard.html` (`POST /bookings/:id/review`), `providers.html` (`GET /providers/:id/reviews`), `services.html` (`providerRatingAvg`/`providerRatingCount`), `provider-reviews.html` (`GET /provider/reviews`).
+
 - **Quy tắc chung:** Chỉ chủ của lịch hẹn ở trạng thái `completed`, không phải cơ sở mẫu (`IsSample = 0`), có `ProviderId`, và còn trong **30 ngày** kể từ `BookingDate` (tính theo `APP_TIMEZONE`: ngày thứ 30 còn được, ngày thứ 31 hết hạn) mới được đánh giá. Mỗi lịch hẹn tối đa **1** đánh giá; không hỗ trợ sửa hoặc xóa (không có `PUT`/`DELETE`). Tên người đánh giá hiển thị công khai được rút gọn (`"Nguyễn Văn An"` → `"Nguyễn A."`, 1 từ giữ nguyên, rỗng → `"Ẩn danh"`), không lộ email, SĐT hay `userId`.
 - `POST /bookings/:id/review` *(role: `customer`, `uuidParam('id')`)*: Body `{ rating: 1..5, comment?: string }` (`comment` trim, tối đa 500 ký tự, rỗng → `null`). Trả `201` `{ review: { id, bookingId, rating, comment, createdAt } }`. Ghi `AuditLog` `review_created` (`Detail` JSON chỉ gồm `{ rating }`, không chứa `comment`).
   - Lỗi: `422` (`errors.rating` / `errors.comment`); `404` nếu lịch không tồn tại hoặc không thuộc người gọi; `409` với mã `not_reviewable` (cơ sở mẫu / thiếu `ProviderId`), `not_completed` (trạng thái ≠ `completed`), `review_window_closed` (quá 30 ngày), `already_reviewed` (đã có đánh giá).
