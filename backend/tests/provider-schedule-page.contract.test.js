@@ -517,6 +517,6 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     assert.ok(vetHtml.includes('vet-booking.js'));
     const vetJs = fs.readFileSync(path.join(FRONTEND, 'js/pages/vet-booking.js'), 'utf8');
     assert.ok(vetJs.includes('Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; Ghi bệnh án và tiêm chủng sẽ mở sau giờ hẹn.'));
-    assert.ok(vetJs.includes("err.code === 'too_early'"));
+    assert.ok(/err\.code\s*===\s*['"]too_early['"]/.test(vetJs));
   });
 });

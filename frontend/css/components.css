@@ -1905,3 +1905,39 @@ body.dialog-open {
   border-radius: var(--radius-md, 10px);
   background: var(--surface, #ffffff);
 }
+
+.rating-star,
+.rating-picker-star {
+  display: inline-block;
+  line-height: 1;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.provider-row-head,
+.provider-row-rating,
+.provider-row-contact,
+.provider-row-desc,
+.provider-row-actions,
+.ledger-main,
+.ledger-provider-rating {
+  margin: 0;
+}
+
+.provider-row-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}

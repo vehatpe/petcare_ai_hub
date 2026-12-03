@@ -784,6 +784,9 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
           esc: (s) => String(s ?? ''),
           vnd: (v) => `${v} đ`
         },
+        Rating: {
+          summary: () => ''
+        },
         Catalog: {
           providerLabel: () => 'Phòng khám A',
           sampleNotice: () => ''
@@ -809,12 +812,16 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       const ctx = vm.createContext({
         window: {
           location: { pathname: '/pages/providers.html', search: '' },
-          addEventListener() {}
+          addEventListener() {},
+          Rating: { summary: () => '' }
         },
         document: doc,
         Fmt: {
           esc: (s) => String(s ?? ''),
           vnd: (v) => `${v} đ`
+        },
+        Rating: {
+          summary: () => ''
         },
         Catalog: {
           TYPE_LABEL: { clinic: 'Phòng khám' },
