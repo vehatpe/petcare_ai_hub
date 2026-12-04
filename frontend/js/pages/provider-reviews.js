@@ -8,14 +8,15 @@
   const Rating = window.Rating;
   const ReviewService = window.ReviewService;
   const Pager = window.Pager;
+  const Panel = window.Panel;
 
   const summaryEl = document.getElementById('reviewSummary');
   const listEl = document.getElementById('reviewsList');
   const pagerEl = document.getElementById('reviewsPager');
   const refreshBtn = document.getElementById('refreshReviewsBtn');
 
-  let currentPage = 1;
   const PAGE_LIMIT = 10;
+  let currentPage = 1;
 
   function renderSummary(summary) {
     const avg = summary ? summary.avg : null;
@@ -45,44 +46,49 @@
       </article>`;
   }
 
-  function loadPage(page) {
-    currentPage = page;
-    Panel.load(
-      listEl,
-      () => ReviewService.listMine({ page: currentPage, limit: PAGE_LIMIT }),
-      (res) => {
-        const { data = {} } = res || {};
-        const summary = data.summary || { avg: null, count: 0 };
-        const items = data.items || [];
-        renderSummary(summary);
-        if (!items.length) {
-          listEl.innerHTML = `
-            <div class="empty-state">
-              <h3>Chưa có đánh giá nào.</h3>
-              <p>Khách chỉ đánh giá được sau khi lịch hẹn hoàn tất.</p>
-            </div>`;
-          pagerEl.innerHTML = '';
-          return;
-        }
-        listEl.innerHTML = `<div class="review-list">${items.map(renderItem).join('')}</div>`;
-        if (Pager && res.meta) {
-          Pager.render(pagerEl, res.meta, (nextPage) => loadPage(nextPage));
-        } else {
-          pagerEl.innerHTML = '';
-        }
-      },
-      {
-        loading: 'Đang tải đánh giá…',
-        onError: () => {
-          pagerEl.innerHTML = '';
-        },
+  // Lấy một trang; nếu trang hiện tại rỗng (đã hết dữ liệu) thì lùi về trang trước.
+  async function fetchPage() {
+    try {
+      for (;;) {
+        const result = await ReviewService.listMine({ page: currentPage, limit: PAGE_LIMIT });
+        const items = (result.data && result.data.items) || [];
+        if (currentPage > 1 && items.length === 0) { currentPage -= 1; continue; }
+        return result;
       }
-    );
+    } catch (err) {
+      summaryEl.innerHTML = '';
+      pagerEl.innerHTML = '';
+      throw err;
+    }
   }
 
-  if (refreshBtn) {
-    refreshBtn.addEventListener('click', () => loadPage(currentPage));
+  function renderPage(result) {
+    const payload = result.data || {};
+    const items = payload.items || [];
+    renderSummary(payload.summary || { avg: null, count: 0 });
+    if (!items.length) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <h3>Chưa có đánh giá nào.</h3>
+          <p>Khách chỉ đánh giá được sau khi lịch hẹn hoàn tất.</p>
+        </div>`;
+      pagerEl.innerHTML = '';
+      return;
+    }
+    listEl.innerHTML = `<div class="review-list">${items.map(renderItem).join('')}</div>`;
+    pagerEl.innerHTML = Pager.render(result.meta);
   }
 
-  loadPage(1);
+  function load() {
+    return Panel.load(listEl, fetchPage, renderPage, { loading: 'Đang tải đánh giá…' });
+  }
+
+  Pager.bind(pagerEl, (nextPage) => {
+    currentPage = nextPage;
+    load();
+  });
+
+  if (refreshBtn) refreshBtn.addEventListener('click', () => load());
+
+  load();
 })();
