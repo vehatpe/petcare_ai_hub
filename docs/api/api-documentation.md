@@ -686,4 +686,6 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 
 ### Giao diện dùng các endpoint trên (B2-FE, không đổi API)
 - `vet-schedule.html` (vai trò `vet`): `GET /vet/facilities`, `GET|PUT /vet/schedule`, `POST|PUT|DELETE /vet/absences`.
+- `vet-facilities.html` (vai trò `vet`, B3a): `GET /vet/facilities`, `POST /vet/facilities/requests` (body `{ providerId }`), `POST /vet/facilities/:providerId/leave`; danh sách cơ sở để chọn lấy từ `GET /providers` (công khai) và lọc/tìm trên client (bỏ cơ sở mẫu và cơ sở đã `active`/`pending`).
+- `provider-vet-links.html` (vai trò `provider`, B3a): `GET /provider/vet-links?status=&page=&limit=` (mặc định `status=pending`, `limit=20`), `POST /provider/vet-links/:vetId/approve|reject|remove`. API không trả SĐT/email bác sĩ; giao diện chỉ hiển thị tên.
 - `booking.html` (khách): `GET /services/:id/vets` + `POST /bookings` kèm `preferredVetId` (chỉ khi khách đã chọn bác sĩ); `customer-dashboard.html` và `provider-bookings.html` hiển thị `preferredVet`, hộp "Gán bác sĩ" xử lý `409 vet_unavailable` / `vet_slot_taken`.

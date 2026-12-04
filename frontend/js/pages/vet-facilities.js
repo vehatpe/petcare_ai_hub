@@ -1,0 +1,247 @@
+(function () {
+  'use strict';
+
+  const Fmt = window.Fmt;
+  const Toast = window.Toast;
+  const Dialog = window.Dialog;
+  const Panel = window.Panel;
+  const AuthService = window.AuthService;
+  const Catalog = window.Catalog;
+  const VetLinkService = window.VetLinkService;
+  const esc = (v) => Fmt.esc(v);
+
+  const RESULT_LIMIT = 20;
+  const STATUS_VIEW = {
+    active: { label: 'Đang làm việc', badge: 'badge-success' },
+    pending: { label: 'Chờ cơ sở duyệt', badge: 'badge-warning' },
+    rejected: { label: 'Bị từ chối', badge: 'badge-danger' },
+    removed: { label: 'Đã rời/Đã gỡ', badge: 'badge-cream' }
+  };
+  const GROUPS = [
+    { title: 'Đang làm việc', statuses: ['active'] },
+    { title: 'Chờ cơ sở duyệt', statuses: ['pending'] },
+    { title: 'Đã kết thúc hoặc bị từ chối', statuses: ['rejected', 'removed'] }
+  ];
+
+  const rootEl = document.getElementById('vetFacilitiesRoot');
+  const listEl = document.getElementById('myFacilitiesList');
+  const resultsEl = document.getElementById('facilityResults');
+  const searchEl = document.getElementById('facilitySearch');
+  const noticeEl = document.getElementById('vfacNotice');
+  const refreshBtn = document.getElementById('refreshVetFacilitiesBtn');
+
+  let links = [];
+  let providers = null;
+  let query = '';
+  const busy = new Set();
+
+  function fold(text) {
+    return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase();
+  }
+
+  function setNotice(message) {
+    if (!noticeEl) return;
+    if (message) {
+      noticeEl.innerHTML = `<div class="form-alert form-alert-error" role="alert">${esc(message)}</div>`;
+    } else {
+      noticeEl.innerHTML = '';
+    }
+  }
+
+  function linkName(providerId) {
+    const link = links.find((l) => l.providerId === providerId);
+    if (link) return link.providerName;
+    const prov = (providers || []).find((p) => p.id === providerId);
+    return prov ? prov.name : '';
+  }
+
+  // ---------- Danh sách "Cơ sở của tôi" ----------
+
+  function dateLine(link) {
+    const parts = [];
+    const sent = Fmt.dateOnly(link.requestedAt);
+    const decided = Fmt.dateOnly(link.decidedAt);
+    if (sent) parts.push(`Gửi yêu cầu: ${sent}`);
+    if (decided && link.status !== 'pending') parts.push(`Cập nhật: ${decided}`);
+    return parts.join(' · ');
+  }
+
+  function actionsOf(link) {
+    const id = esc(link.providerId);
+    if (link.status === 'active') {
+      if (link.isPrimary) return '<p class="form-hint vfac-note">Cơ sở chính do cơ sở của bạn quản lý</p>';
+      return `<button type="button" class="btn btn-outline btn-sm" data-action="leave-facility" data-provider-id="${id}">Rời cơ sở</button>`;
+    }
+    if (link.status === 'pending') return '<p class="form-hint vfac-note">Đang chờ cơ sở duyệt</p>';
+    const disabled = busy.has(link.providerId) ? ' disabled' : '';
+    return `<button type="button" class="btn btn-secondary btn-sm" data-action="resend-request" data-provider-id="${id}"${disabled}>Gửi lại yêu cầu</button>`;
+  }
+
+  function cardHtml(link) {
+    const view = STATUS_VIEW[link.status] || { label: String(link.status || ''), badge: 'badge-mint' };
+    return `
+      <li class="vfac-card" data-provider-id="${esc(link.providerId)}">
+        <div class="vfac-card-main">
+          <h3 class="vfac-name">${esc(link.providerName)}</h3>
+          <div class="vfac-tags">
+            <span class="badge ${view.badge}">${esc(view.label)}</span>
+            ${link.isPrimary ? '<span class="badge badge-lime">Cơ sở chính</span>' : ''}
+          </div>
+          <p class="pet-summary">${esc(dateLine(link))}</p>
+        </div>
+        <div class="vfac-card-actions">${actionsOf(link)}</div>
+      </li>`;
+  }
+
+  function sortLinks(a, b) {
+    return Number(Boolean(b.isPrimary)) - Number(Boolean(a.isPrimary))
+      || String(a.providerName || '').localeCompare(String(b.providerName || ''), 'vi');
+  }
+
+  function renderList() {
+    if (!links.length) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <h3>Bạn chưa liên kết với cơ sở nào</h3>
+          <p>Tìm cơ sở bạn làm việc ở khối bên dưới và gửi yêu cầu liên kết để được cơ sở duyệt.</p>
+        </div>`;
+    } else {
+      listEl.innerHTML = GROUPS.map((group) => {
+        const rows = links.filter((l) => group.statuses.includes(l.status)).sort(sortLinks);
+        if (!rows.length) return '';
+        return `
+          <section class="vfac-group">
+            <h3 class="vfac-group-title">${esc(group.title)} (${rows.length})</h3>
+            <ul class="vfac-list">${rows.map(cardHtml).join('')}</ul>
+          </section>`;
+      }).join('');
+    }
+    paintResults();
+  }
+
+  function loadLinks() {
+    return Panel.load(listEl, async () => {
+      const data = await VetLinkService.list();
+      links = Array.isArray(data) ? data : [];
+      return links;
+    }, renderList, { loading: 'Đang tải danh sách cơ sở…' });
+  }
+
+  // ---------- Khối "Gửi yêu cầu liên kết" ----------
+
+  function paintResults() {
+    if (!providers) return;
+    const taken = new Set(links.filter((l) => l.status === 'active' || l.status === 'pending').map((l) => l.providerId));
+    const needle = fold(query.trim());
+    const matches = providers.filter((p) => !p.isSample && !taken.has(p.id)
+      && (!needle || fold(`${p.name} ${p.area || ''}`).includes(needle)));
+    const shown = matches.slice(0, RESULT_LIMIT);
+
+    if (!matches.length) {
+      resultsEl.innerHTML = `
+        <div class="empty-state">
+          <h3>${needle ? 'Không tìm thấy cơ sở phù hợp' : 'Không còn cơ sở nào để gửi yêu cầu'}</h3>
+          <p>Cơ sở bạn đã liên kết hoặc đã gửi yêu cầu không hiện ở đây.</p>
+        </div>`;
+      return;
+    }
+    resultsEl.innerHTML = `
+      <p class="form-hint" role="status">Hiển thị ${shown.length}/${matches.length} cơ sở${matches.length > shown.length ? '. Nhập tên hoặc khu vực để thu hẹp.' : '.'}</p>
+      <ul class="vfac-list">
+        ${shown.map((p) => `
+          <li class="vfac-result" data-provider-id="${esc(p.id)}">
+            <div class="vfac-card-main">
+              <strong class="vfac-name">${esc(p.name)}</strong>
+              ${p.area ? `<span class="pet-summary">${esc(p.area)}</span>` : ''}
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-action="request-link" data-provider-id="${esc(p.id)}"${busy.has(p.id) ? ' disabled' : ''}>Gửi yêu cầu</button>
+          </li>`).join('')}
+      </ul>`;
+  }
+
+  function loadProviders(refresh) {
+    return Panel.load(resultsEl, async () => {
+      providers = await (refresh ? Catalog.refreshProviders() : Catalog.providers());
+      providers = Array.isArray(providers) ? providers : [];
+      return providers;
+    }, paintResults, { loading: 'Đang tải danh sách cơ sở…' });
+  }
+
+  // ---------- Hành động ----------
+
+  async function sendRequest(providerId) {
+    if (busy.has(providerId)) return;
+    const name = linkName(providerId);
+    busy.add(providerId);
+    setNotice('');
+    paintResults();
+    let reloadProviders = false;
+    try {
+      await VetLinkService.request(providerId);
+      Toast.show({ title: 'Đã gửi yêu cầu', message: `Đã gửi yêu cầu liên kết tới ${name || 'cơ sở'}.`, type: 'success' });
+    } catch (err) {
+      setNotice((err && err.message) || 'Không gửi được yêu cầu liên kết.');
+      reloadProviders = Boolean(err && err.status === 404);
+    } finally {
+      busy.delete(providerId);
+    }
+    await loadLinks();
+    if (reloadProviders) await loadProviders(true);
+  }
+
+  async function leaveFacility(providerId) {
+    const name = linkName(providerId);
+    const confirmed = await Dialog.confirm({
+      title: 'Rời cơ sở',
+      text: `Bạn muốn rời cơ sở "${name}"? Bạn sẽ không còn nhận lịch hẹn mới tại đây. Không thể rời khi còn lịch hẹn sắp tới tại cơ sở này.`,
+      confirmLabel: 'Rời cơ sở',
+      cancelLabel: 'Giữ lại',
+      danger: true
+    });
+    if (!confirmed || busy.has(providerId)) return;
+    busy.add(providerId);
+    setNotice('');
+    try {
+      await VetLinkService.leave(providerId);
+      Toast.show({ title: 'Đã rời cơ sở', message: `Bạn đã rời cơ sở ${name}.`, type: 'success' });
+    } catch (err) {
+      setNotice((err && err.message) || 'Không rời được cơ sở.');
+    } finally {
+      busy.delete(providerId);
+    }
+    await loadLinks();
+  }
+
+  if (rootEl) {
+    rootEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn || btn.disabled) return;
+      const action = btn.dataset.action;
+      const providerId = btn.dataset.providerId;
+      if (action === 'request-link' || action === 'resend-request') { sendRequest(providerId); return; }
+      if (action === 'leave-facility') leaveFacility(providerId);
+    });
+  }
+
+  if (searchEl) {
+    searchEl.addEventListener('input', (e) => {
+      query = String((e.target && e.target.value) || '');
+      paintResults();
+    });
+  }
+
+  function reloadAll() {
+    setNotice('');
+    loadLinks();
+    loadProviders(true);
+  }
+  if (refreshBtn) refreshBtn.addEventListener('click', reloadAll);
+
+  if (AuthService && typeof AuthService.currentUser === 'function') {
+    const user = AuthService.currentUser();
+    if (!user || user.role !== 'vet') return;
+  }
+
+  loadLinks();
+  loadProviders(false);
+})();

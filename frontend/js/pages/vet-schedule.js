@@ -505,7 +505,8 @@
       ${linkNotice ? `<div class="form-alert form-alert-info" role="status">${esc(linkNotice)}</div>` : ''}
       <div class="sched-empty-state">
         <p>Bạn chưa liên kết với cơ sở nào đang hoạt động.</p>
-        <p class="form-hint">Hãy nhờ cơ sở gửi lời mời hoặc liên hệ quản trị viên để được liên kết.</p>
+        <p class="form-hint">Hãy gửi yêu cầu liên kết tới cơ sở bạn làm việc; sau khi cơ sở duyệt, lịch làm việc sẽ hiện ở đây.</p>
+        <a href="vet-facilities.html" class="btn btn-primary btn-sm">Gửi yêu cầu liên kết</a>
       </div>`;
   }
 
