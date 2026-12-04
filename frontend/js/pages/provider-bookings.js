@@ -116,6 +116,16 @@ document.addEventListener('DOMContentLoaded', () => {
   function bookingRow(b) {
     const st = (window.BookingService && BookingService.STATUS[b.status]) || { label: b.status, badge: 'badge-mint' };
     const vetText = b.vet && b.vet.name ? esc(b.vet.name) : 'Chưa gán';
+    const pref = b.preferredVet || null;
+    const open = b.status === 'pending' || b.status === 'confirmed';
+    const needsVet = Boolean(pref) && !b.vet && open;
+    const otherVet = Boolean(pref) && Boolean(b.vet) && b.vet.id !== pref.id;
+    const prefHtml = pref
+      ? `<p class="pet-summary"><strong>Khách chọn bác sĩ:</strong> ${esc(pref.fullName || 'Không rõ tên')}</p>`
+      : '';
+    const prefNote = otherVet
+      ? '<p class="booking-meta">Đã gán bác sĩ khác với bác sĩ khách chọn.</p>'
+      : '';
     const customerParts = [];
     if (b.customerName) customerParts.push(esc(b.customerName));
     if (b.customerPhone) customerParts.push(`<a href="tel:${esc(b.customerPhone)}" class="tel-link">${esc(b.customerPhone)}</a>`);
@@ -132,10 +142,13 @@ document.addEventListener('DOMContentLoaded', () => {
             <strong>${esc(b.time)}</strong> · <span>${esc(Fmt.dateShort(b.date))}</span>
             <span class="badge ${st.badge}">${esc(st.label)}</span>
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
+            ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
+          ${prefHtml}
+          ${prefNote}
           <p class="pet-summary"><strong>Khách hàng:</strong> ${customerHtml}</p>
           ${b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : ''}
         </div>
@@ -286,14 +299,24 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function openAssignVetModal(booking) {
-    return new Promise((resolve) => {
+  /**
+   * Hộp "Gán bác sĩ". `submit(vetId)` gọi API; thành công -> đóng hộp, resolve(true);
+   * 409 vet_unavailable / vet_slot_taken -> hiện thông điệp server TRONG hộp, không đóng, giữ danh sách;
+   * lỗi khác -> đóng hộp và reject để màn hình xử lý như trước. Đóng/Hủy -> resolve(null).
+   */
+  function openAssignVetModal(booking, submit) {
+    return new Promise((resolve, reject) => {
       const prevFocus = document.activeElement;
       const backdrop = document.createElement('div');
       backdrop.className = 'dialog-backdrop';
-      const currentVetId = booking.vet && booking.vet.id ? booking.vet.id : '';
+      const prefId = booking.preferredVet && booking.preferredVet.id ? booking.preferredVet.id : '';
+      const prefListed = Boolean(prefId) && activeVets.some((v) => v.id === prefId);
+      const currentVetId = booking.vet && booking.vet.id ? booking.vet.id : (prefListed ? prefId : '');
+      const prefHint = booking.preferredVet
+        ? `<p class="form-hint">Khách chọn bác sĩ: <strong>${esc(booking.preferredVet.fullName || 'Không rõ tên')}</strong>${prefListed ? '' : ' (hiện không có trong danh sách bác sĩ của cơ sở)'}.</p>`
+        : '';
       const bodyHtml = activeVets.length
-        ? `<div class="form-group">
+        ? `${prefHint}<div class="form-group">
              <label for="assignVetSelect">Chọn bác sĩ phụ trách</label>
              <select id="assignVetSelect" class="form-control">
                ${activeVets.map((v) => `<option value="${esc(v.id)}"${v.id === currentVetId ? ' selected' : ''}>${esc(v.fullName)}</option>`).join('')}
@@ -308,6 +331,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <button type="button" class="dialog-close" aria-label="Đóng hộp thoại" data-modal-close>&times;</button>
           </div>
           ${bodyHtml}
+          <div class="form-alert form-alert-error" role="alert" data-modal-error hidden></div>
           <div class="dialog-actions">
             <button type="button" class="btn btn-outline" data-modal-cancel>Đóng</button>
             ${activeVets.length ? '<button type="button" class="btn btn-primary" data-modal-confirm>Lưu</button>' : ''}
@@ -320,14 +344,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const cancelBtn = backdrop.querySelector('[data-modal-cancel]');
       const confirmBtn = backdrop.querySelector('[data-modal-confirm]');
       const selectEl = backdrop.querySelector('#assignVetSelect');
+      const errorEl = backdrop.querySelector('[data-modal-error]');
       (selectEl || cancelBtn).focus();
 
-      const close = (val) => {
+      const close = (val, err) => {
         document.removeEventListener('keydown', onKey);
         document.body.classList.remove('dialog-open');
         backdrop.remove();
         if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
-        resolve(val);
+        if (err) reject(err); else resolve(val);
       };
 
       const onKey = (e) => {
@@ -341,10 +366,29 @@ document.addEventListener('DOMContentLoaded', () => {
       cancelBtn.addEventListener('click', () => close(null));
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(null); });
       if (confirmBtn && selectEl) {
-        confirmBtn.addEventListener('click', () => {
+        confirmBtn.addEventListener('click', async () => {
+          if (confirmBtn.disabled) return;
           confirmBtn.disabled = true;
           cancelBtn.disabled = true;
-          close(selectEl.value);
+          if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
+          try {
+            await submit(selectEl.value);
+            close(true);
+          } catch (err) {
+            if (err && err.status === 409 && (err.code === 'vet_unavailable' || err.code === 'vet_slot_taken')) {
+              if (errorEl) {
+                errorEl.textContent = err.message || (err.code === 'vet_slot_taken'
+                  ? 'Bác sĩ đã có lịch cùng giờ.'
+                  : 'Bác sĩ không làm việc hoặc đang vắng vào giờ này.');
+                errorEl.hidden = false;
+              }
+              confirmBtn.disabled = false;
+              cancelBtn.disabled = false;
+              selectEl.focus();
+              return;
+            }
+            close(null, err);
+          }
         });
       }
     });
@@ -375,8 +419,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (action === 'confirm') {
       await runAction(btn, async () => {
-        await Api.patch(`/bookings/${encodeURIComponent(id)}/confirm`, {});
-        Toast.show({ title: 'Đã xác nhận', message: 'Lịch hẹn đã được xác nhận.', type: 'success' });
+        const confirmed = await Api.patch(`/bookings/${encodeURIComponent(id)}/confirm`, {});
+        const autoVet = confirmed && confirmed.vet && confirmed.vet.name && !(booking && booking.vet) ? confirmed.vet.name : '';
+        if (autoVet) {
+          Toast.show({ title: `Đã xác nhận và gán bác sĩ ${autoVet}`, message: 'Bác sĩ khách chọn đã được gán cho lịch hẹn.', type: 'success' });
+        } else {
+          Toast.show({ title: 'Đã xác nhận', message: 'Lịch hẹn đã được xác nhận.', type: 'success' });
+        }
       });
     } else if (action === 'complete') {
       await runAction(btn, async () => {
@@ -404,12 +453,18 @@ document.addEventListener('DOMContentLoaded', () => {
         Toast.show({ title: 'Đã hủy lịch hẹn', message: 'Khách hàng sẽ thấy lý do hủy.', type: 'success' });
       });
     } else if (action === 'assign-vet' && booking) {
-      const vetId = await openAssignVetModal(booking);
-      if (!vetId) return;
-      await runAction(btn, async () => {
-        await Api.patch(`/bookings/${encodeURIComponent(id)}/vet`, { vetId });
-        Toast.show({ title: 'Đã gán bác sĩ', message: 'Đã cập nhật bác sĩ phụ trách.', type: 'success' });
-      });
+      let assigned = null;
+      try {
+        assigned = await openAssignVetModal(booking, (vetId) => Api.patch(`/bookings/${encodeURIComponent(id)}/vet`, { vetId }));
+      } catch (err) {
+        if (err && err.code === 'facility_inactive') setLockState(true, err.message);
+        Toast.show({ title: 'Không thể cập nhật lịch hẹn', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });
+        await loadBookings();
+        return;
+      }
+      if (!assigned) return;
+      Toast.show({ title: 'Đã gán bác sĩ', message: 'Đã cập nhật bác sĩ phụ trách.', type: 'success' });
+      await loadBookings();
     }
   });
 

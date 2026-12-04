@@ -1,0 +1,189 @@
+'use strict';
+/**
+ * DOM giả tối thiểu để nạp script THẬT của một trang theo <script src> (QUY TẮC 11/13e):
+ * không giả Dialog/Panel/Fmt/Toast/Api; `fetch` trỏ về app thật (harness.baseUrl đã gồm /api/v1) + DB giả.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const FRONTEND = path.resolve(__dirname, '..', '..', '..', 'frontend');
+const SKIPPED = new Set(['auth-gate.js', 'header.js', 'motion-boot.js', 'motion.js']);
+
+function scriptsOf(htmlPath) {
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const out = [];
+  const re = /<script\s+src="([^"]+)"/g;
+  let m;
+  while ((m = re.exec(html))) out.push(path.resolve(path.dirname(htmlPath), m[1]));
+  return out;
+}
+
+function makeEl(id) {
+  const listeners = new Map();
+  const subs = new Map();
+  const el = {
+    id, hidden: false, disabled: false, open: false, dataset: {}, className: '', value: '', checked: false, attributes: {},
+    removed: false, _html: '', _text: '', _subs: subs,
+    style: { setProperty() {} },
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = String(v ?? ''); this._text = this._html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); },
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = String(v ?? ''); this._html = this._text; },
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return this.attributes[k] ?? null; },
+    removeAttribute(k) { delete this.attributes[k]; },
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+    fire(t, ev = {}) {
+      const event = { type: t, target: ev.target || el, preventDefault() {}, ...ev };
+      for (const fn of listeners.get(t) || []) fn(event);
+    },
+    showModal() { this.open = true; },
+    close() { this.open = false; this.fire('close'); },
+    querySelector(sel) {
+      if (sel === '[data-panel-retry]') {
+        if (!this._html.includes('data-panel-retry')) return null;
+        if (!this._retry) this._retry = makeEl('retry');
+        return this._retry;
+      }
+      if (id === 'dialog' && ['#confirmTitle', '#confirmText', '[data-act="cancel"]', '[data-act="ok"]'].includes(sel)) {
+        if (!subs.has(sel)) {
+          const sub = makeEl(sel);
+          if (sel === '[data-act="ok"]') sub.setAttribute('data-act', 'ok');
+          if (sel === '[data-act="cancel"]') sub.setAttribute('data-act', 'cancel');
+          subs.set(sel, sub);
+        }
+        return subs.get(sel);
+      }
+      let present = true;
+      if (sel.startsWith('#')) present = this._html.includes(`id="${sel.slice(1)}"`);
+      else if (sel.startsWith('[')) present = this._html.includes(sel.slice(1, -1).split('=')[0]);
+      else if (!(sel.startsWith('.toast-') || sel === 'button')) present = false;
+      if (!present) return null;
+      if (!subs.has(sel)) subs.set(sel, makeEl(sel));
+      return subs.get(sel);
+    },
+    querySelectorAll() { return []; },
+    matches() { return false; },
+    closest(sel) {
+      if (sel === '[data-action]' && el.dataset && el.dataset.action) return el;
+      return null;
+    },
+    focus() {}, remove() { this.removed = true; }, appendChild(c) { return c; }
+  };
+  return el;
+}
+
+/**
+ * @param app      kết quả startTestApp
+ * @param opts.html tên tệp trong frontend/pages (vd 'vet-schedule.html')
+ * @param opts.session {token,user} hoặc null
+ * @param opts.search  chuỗi query (vd '?service=abc')
+ * @param opts.now     Date cố định cho `new Date()` trong trang
+ * @param opts.fetchOverride (method,url,init) => Response|null|throw
+ */
+async function openPage(app, { html, session, search = '', now, fetchOverride, settleMs = 250 }) {
+  const htmlPath = path.join(FRONTEND, 'pages', html);
+  const elements = new Map();
+  const created = [];
+  const kids = [];
+  const dialogs = [];
+  const docListeners = new Map();
+  const store = new Map();
+  const calls = [];
+  if (session) store.set('petcare_session', JSON.stringify(session));
+
+  const document = {
+    title: '',
+    activeElement: null,
+    documentElement: { classList: { add() {}, remove() {} }, dataset: {}, style: { setProperty() {} } },
+    body: {
+      dataset: {},
+      classList: { add() {}, remove() {} },
+      appendChild(c) { kids.push(c); if (c && c.id === 'dialog') dialogs.push(c); return c; }
+    },
+    getElementById(id) { if (!elements.has(id)) elements.set(id, makeEl(id)); return elements.get(id); },
+    createElement(tag) { const e = makeEl(tag); created.push(e); return e; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+    removeEventListener() {}
+  };
+
+  const port = new URL(app.baseUrl).port || '3000';
+  const origin = new URL(app.baseUrl).origin;
+  const FixedDate = now
+    ? class extends Date {
+      constructor(...a) { if (a.length) super(...a); else super(now.getTime()); }
+      static now() { return now.getTime(); }
+    }
+    : Date;
+
+  const windowObj = {
+    location: { hostname: '127.0.0.1', port, protocol: 'http:', origin, pathname: `/pages/${html}`, search, href: `${origin}/pages/${html}${search}` },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document,
+    addEventListener() {},
+    dispatchEvent() {},
+    CustomEvent: class { constructor(t) { this.type = t; } },
+    FormData: globalThis.FormData,
+    setTimeout, clearTimeout, URL, URLSearchParams,
+    fetch: async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      const fullUrl = String(url).startsWith('/') ? `${origin}${url}` : String(url);
+      calls.push({ method, url: fullUrl, body: init.body ? JSON.parse(init.body) : null });
+      if (fetchOverride) {
+        const res = await fetchOverride(method, fullUrl, init);
+        if (res) return res;
+      }
+      return globalThis.fetch(fullUrl, init);
+    }
+  };
+  windowObj.window = windowObj;
+  windowObj.globalThis = windowObj;
+  Object.assign(windowObj, {
+    AbortController: globalThis.AbortController,
+    Intl, Date: FixedDate, Number, String, Boolean, Array, Object, JSON, Math, Promise, Error, RegExp, Set, Map,
+    encodeURIComponent, decodeURIComponent
+  });
+
+  const ctx = vm.createContext(windowObj);
+  for (const file of scriptsOf(htmlPath)) {
+    if (SKIPPED.has(path.basename(file))) continue;
+    vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
+  }
+  for (const fn of docListeners.get('DOMContentLoaded') || []) fn({ type: 'DOMContentLoaded' });
+
+  const settle = (ms = settleMs) => new Promise((r) => setTimeout(r, ms));
+  await settle();
+
+  const el = (id) => document.getElementById(id);
+  const fire = (id, type, props = {}) => {
+    const t = makeEl(props.id || 'input');
+    Object.assign(t, props);
+    el(id).fire(type, { target: t });
+  };
+  const click = (rootId, action, dataset = {}) => {
+    const btn = makeEl(`btn-${action}`);
+    btn.dataset = { action, ...dataset };
+    el(rootId).fire('click', { target: btn });
+  };
+  const toastTitles = () => created
+    .map((e) => e._subs.get('.toast-title'))
+    .filter(Boolean)
+    .map((e) => e.textContent);
+  const modals = () => kids.filter((k) => !k.removed && k._html.includes('data-modal-confirm'));
+
+  return {
+    el, fire, click, settle, calls, store, dialogs, toastTitles, modals,
+    getCalls: (method, part) => calls.filter((c) => (!method || c.method === method) && (!part || c.url.includes(part)))
+  };
+}
+
+module.exports = { openPage, makeEl, FRONTEND };

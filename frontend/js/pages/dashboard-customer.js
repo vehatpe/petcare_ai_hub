@@ -214,6 +214,10 @@ document.addEventListener('DOMContentLoaded', () => {
       ? '<p class="booking-meta">Cơ sở minh họa — lịch chỉ để trải nghiệm, không được xác nhận</p>'
       : '';
 
+    const prefVetNote = b.preferredVet && !b.vet
+      ? `<p class="booking-meta">Bác sĩ khách chọn: ${esc(b.preferredVet.fullName || 'Không rõ tên')}</p>`
+      : '';
+
     let actionHtml = '';
     if (b.status === 'pending' || (b.status === 'confirmed' && canCancelConfirmed(b))) {
       actionHtml = `<button type="button" class="btn btn-ghost btn-sm" data-cancel-booking="${esc(b.id)}">Hủy lịch</button>`;
@@ -230,6 +234,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <p class="booking-title">${esc(b.serviceName)}</p>
           <p class="booking-meta">${esc(b.petName)} · ${esc(Fmt.dateLong(b.date))} lúc ${esc(b.time)}</p>
           <p class="booking-meta">${esc(b.providerName)}</p>
+          ${prefVetNote}
           ${sampleNote}
           ${cancelNote}
           <div class="booking-foot">

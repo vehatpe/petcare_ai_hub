@@ -123,6 +123,16 @@ async function run() {
           INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, FullName, Role, Status, ProviderId, MustChangePassword)
           VALUES (@id, @email, @phone, @hash, @name, @role, 'active', @pid, 0);
         `);
+      if (u.role === 'vet') {
+        // Từ B2, assignVet yêu cầu liên kết active trong Vet_Facilities.
+        await pool.request()
+          .input('vid', sql.UniqueIdentifier, u.id)
+          .input('pid', sql.VarChar(50), u.pid)
+          .query(`
+            INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedAt)
+            VALUES (@vid, @pid, 'active', SYSUTCDATETIME());
+          `);
+      }
     }
 
     const loginPA = await api('POST', '/auth/login', { body: { identifier: provAEmail, password: 'SmokePass123!' } });
@@ -378,6 +388,7 @@ async function run() {
       }
       await pool.request().input('pa', sql.VarChar(50), provAId).input('pb', sql.VarChar(50), provBId).query(`
         DELETE FROM dbo.Services WHERE ProviderId IN (@pa, @pb);
+        DELETE FROM dbo.Vet_Facilities WHERE ProviderId IN (@pa, @pb);
         DELETE FROM dbo.Users WHERE ProviderId IN (@pa, @pb);
       `);
       if (custUserId) {

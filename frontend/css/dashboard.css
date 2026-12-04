@@ -1682,3 +1682,38 @@
     justify-content: flex-start;
   }
 }
+
+/* ---- Vet schedule page (B2-FE) ---- */
+.vsched-facility-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.vsched-facility-pick .form-control {
+  min-height: 44px;
+  max-width: 360px;
+}
+.vsched-closed-tag,
+.vsched-open-tag {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--text-muted);
+}
+.vsched-open-tag {
+  color: var(--color-dark-forest);
+  font-weight: 600;
+}
+.vsched-conflict-list {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+.vsched-affected-line {
+  margin: 8px 0 0;
+  font-size: 0.875rem;
+  color: var(--color-dark-forest);
+}

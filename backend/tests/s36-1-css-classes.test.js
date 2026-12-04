@@ -12,6 +12,7 @@ const TARGET_JS = [
   'frontend/js/pages/vet-booking.js',
   'frontend/js/pages/provider-bookings.js',
   'frontend/js/pages/provider-schedule.js',
+  'frontend/js/pages/vet-schedule.js',
   'frontend/js/pages/booking-flow.js',
   'frontend/js/components/rating.js',
   'frontend/js/pages/dashboard-customer.js',

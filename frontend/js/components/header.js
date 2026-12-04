@@ -85,6 +85,7 @@
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-profile.html')}">Hồ sơ cơ sở</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-vets.html')}">Quản lý bác sĩ</a>` : ''}
           ${user.role === 'vet' ? `<a role="menuitem" href="${url('vet-bookings.html')}">Lịch khám của tôi</a>` : ''}
+          ${user.role === 'vet' ? `<a role="menuitem" href="${url('vet-schedule.html')}">Lịch làm việc</a>` : ''}
           ${user.role === 'customer' ? `<a role="menuitem" href="${url('customer-dashboard.html#bookingList')}">Lịch hẹn của tôi</a>` : ''}
           ${user.role === 'customer' ? `<a role="menuitem" href="${url('health-records.html')}">Sổ sức khỏe</a>` : ''}
           ${user.role === 'customer' ? `<a role="menuitem" href="${url('pet-profile.html')}">Thêm thú cưng</a>` : ''}
@@ -187,6 +188,11 @@
         text: 'Lịch khám của tôi',
         isActive: currentFile === 'vet-bookings.html' || currentFile === 'vet-booking.html'
       });
+      items.push({
+        href: url('vet-schedule.html'),
+        text: 'Lịch làm việc',
+        isActive: currentFile === 'vet-schedule.html'
+      });
     }
 
     nav.innerHTML = items.map((item) => {
@@ -264,6 +270,7 @@
           ${user.role === 'provider' ? `<li><a href="${url('provider-profile.html')}">Hồ sơ cơ sở</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-vets.html')}">Quản lý bác sĩ</a></li>` : ''}
           ${user.role === 'vet' ? `<li><a href="${url('vet-bookings.html')}">Lịch khám của tôi</a></li>` : ''}
+          ${user.role === 'vet' ? `<li><a href="${url('vet-schedule.html')}">Lịch làm việc</a></li>` : ''}
           ${user.role === 'customer' ? `<li><a href="${url('customer-dashboard.html#bookingList')}">Lịch hẹn của tôi</a></li>` : ''}
           ${user.role === 'customer' ? `<li><a href="${url('health-records.html')}">Sổ sức khỏe</a></li>` : ''}
           <li><a href="${url('account.html')}">Tài khoản của tôi</a></li>
@@ -420,6 +427,7 @@
       ${user.role === 'provider' ? `<a href="${url('provider-profile.html')}" class="btn btn-secondary">Hồ sơ cơ sở</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-vets.html')}" class="btn btn-secondary">Quản lý bác sĩ</a>` : ''}
       ${user.role === 'vet' ? `<a href="${url('vet-bookings.html')}" class="btn btn-secondary">Lịch khám của tôi</a>` : ''}
+      ${user.role === 'vet' ? `<a href="${url('vet-schedule.html')}" class="btn btn-secondary">Lịch làm việc</a>` : ''}
       ${user.role === 'customer' ? `<a href="${url('customer-dashboard.html#bookingList')}" class="btn btn-secondary">Lịch hẹn của tôi</a>` : ''}
       <a href="${url('account.html')}" class="btn btn-secondary">Tài khoản của tôi</a>
       <a href="${url('change-password.html')}" class="btn btn-outline">Đổi mật khẩu</a>
