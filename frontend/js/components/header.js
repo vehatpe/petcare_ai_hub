@@ -78,6 +78,7 @@
           ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-dashboard.html')}">Tổng quan quản trị</a>` : ''}
           ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-partners.html')}">Duyệt đối tác</a>` : ''}
           ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-users.html')}">Quản lý tài khoản</a>` : ''}
+          ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-providers.html')}">Chuỗi chi nhánh</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-bookings.html')}">Lịch hẹn</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-services.html')}">Dịch vụ của tôi</a>` : ''}
           ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-reviews.html')}">Đánh giá</a>` : ''}
@@ -142,6 +143,11 @@
         href: url('admin-users.html'),
         text: 'Quản lý tài khoản',
         isActive: currentFile === 'admin-users.html'
+      });
+      items.push({
+        href: url('admin-providers.html'),
+        text: 'Chuỗi chi nhánh',
+        isActive: currentFile === 'admin-providers.html'
       });
     } else if (user.role === 'provider') {
       items.push({
@@ -275,6 +281,7 @@
           ${user.role === 'admin' ? `<li><a href="${url('admin-dashboard.html')}">Tổng quan quản trị</a></li>` : ''}
           ${user.role === 'admin' ? `<li><a href="${url('admin-partners.html')}">Duyệt đối tác</a></li>` : ''}
           ${user.role === 'admin' ? `<li><a href="${url('admin-users.html')}">Quản lý tài khoản</a></li>` : ''}
+          ${user.role === 'admin' ? `<li><a href="${url('admin-providers.html')}">Chuỗi chi nhánh</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-bookings.html')}">Lịch hẹn</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-services.html')}">Dịch vụ của tôi</a></li>` : ''}
           ${user.role === 'provider' ? `<li><a href="${url('provider-reviews.html')}">Đánh giá</a></li>` : ''}
@@ -434,6 +441,7 @@
       ${user.role === 'admin' ? `<a href="${url('admin-dashboard.html')}" class="btn btn-secondary">Tổng quan quản trị</a>` : ''}
       ${user.role === 'admin' ? `<a href="${url('admin-partners.html')}" class="btn btn-secondary">Duyệt đối tác</a>` : ''}
       ${user.role === 'admin' ? `<a href="${url('admin-users.html')}" class="btn btn-secondary">Quản lý tài khoản</a>` : ''}
+      ${user.role === 'admin' ? `<a href="${url('admin-providers.html')}" class="btn btn-secondary">Chuỗi chi nhánh</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-bookings.html')}" class="btn btn-secondary">Lịch hẹn</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-services.html')}" class="btn btn-secondary">Dịch vụ của tôi</a>` : ''}
       ${user.role === 'provider' ? `<a href="${url('provider-reviews.html')}" class="btn btn-secondary">Đánh giá</a>` : ''}

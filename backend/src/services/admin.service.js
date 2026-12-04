@@ -37,6 +37,8 @@ function makeCandidateId(baseSlug, suffixNum, maxLen = 50) {
   return `${trimmedBase}${suffix}`;
 }
 
+const CHAIN_FILTERS = ['all', 'root', 'branch', 'standalone', 'parent'];
+
 const MIME_TO_EXT = {
   'application/pdf': 'pdf',
   'image/png': 'png',
@@ -350,6 +352,27 @@ function createAdminService({ models, config, storageService, clock = () => new 
         parentProviderId,
         branches: branches.map((b) => ({ providerId: b.providerId, name: b.name }))
       };
+    },
+
+    async listProviders(query = {}) {
+      const { page, limit } = parsePagination(query);
+      const errors = {};
+      let chain = 'all';
+      if (query.chain !== undefined && query.chain !== '') {
+        if (typeof query.chain !== 'string' || !CHAIN_FILTERS.includes(query.chain)) {
+          errors.chain = 'Bộ lọc chuỗi không hợp lệ.';
+        } else {
+          chain = query.chain;
+        }
+      }
+      let q;
+      if (query.q !== undefined && query.q !== '') {
+        if (typeof query.q !== 'string') errors.q = 'Từ khóa tìm kiếm không hợp lệ.';
+        else if (query.q.trim().length > 100) errors.q = 'Từ khóa tìm kiếm tối đa 100 ký tự.';
+        else q = query.q.trim() || undefined;
+      }
+      if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại bộ lọc.', errors);
+      return adminModel.listProviders({ q, chain, page, limit });
     },
 
     async listProviderBranches(id) {

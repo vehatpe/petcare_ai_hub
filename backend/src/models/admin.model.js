@@ -380,6 +380,67 @@ module.exports = (db) => ({
     };
   },
 
+  /**
+   * B3b: danh sách cơ sở kèm thông tin chuỗi cho admin. KHÔNG chọn cột pháp lý/liên hệ
+   * (LicenseNo, TaxCode, Phone, Address, LicenseDoc*, OwnerUserId...). Một batch hai SELECT:
+   * tổng và trang cùng WHERE; mọi cột đều có alias bảng (p/pp/bc) để tránh "Ambiguous column".
+   */
+  async listProviders({ q, chain = 'all', page = 1, limit = 20 }) {
+    const p = Math.max(1, Number(page) || 1);
+    const lim = Math.max(1, Math.min(50, Number(limit) || 20));
+    const off = (p - 1) * lim;
+    const search = q ? String(q).trim().slice(0, 100).toLowerCase() : null;
+
+    const where = [];
+    const params = {
+      limit: [T.int, lim],
+      offset: [T.int, off]
+    };
+    if (chain === 'root') where.push('p.ParentProviderId IS NULL');
+    else if (chain === 'branch') where.push('p.ParentProviderId IS NOT NULL');
+    else if (chain === 'standalone') where.push('p.ParentProviderId IS NULL AND bc.BranchCount = 0');
+    else if (chain === 'parent') where.push('bc.BranchCount > 0');
+    if (search) {
+      where.push(`(LOWER(p.Name) LIKE @like ESCAPE '\\' OR LOWER(p.ProviderId) LIKE @like ESCAPE '\\')`);
+      params.like = [T.str(110), '%' + search.replace(/[\\%_[]/g, (m) => '\\' + m) + '%'];
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const fromSql = `
+      FROM dbo.Providers p
+      LEFT JOIN dbo.Providers pp ON pp.ProviderId = p.ParentProviderId
+      OUTER APPLY (
+        SELECT COUNT(*) AS BranchCount FROM dbo.Providers c WHERE c.ParentProviderId = p.ProviderId
+      ) bc`;
+
+    const result = await db.exec(
+      `SELECT COUNT(*) AS total ${fromSql} ${whereSql};
+       SELECT p.ProviderId AS ProviderId, p.Name AS Name, p.Area AS Area, p.IsActive AS IsActive,
+              p.IsSample AS IsSample, p.ParentProviderId AS ParentProviderId,
+              pp.Name AS ParentName, bc.BranchCount AS BranchCount
+       ${fromSql}
+       ${whereSql}
+       ORDER BY p.Name ASC, p.ProviderId ASC
+       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY;`,
+      params
+    );
+    const sets = result.recordsets || [];
+    const total = sets[0] && sets[0][0] ? Number(sets[0][0].total) || 0 : 0;
+    const rows = sets[1] || [];
+    return {
+      items: rows.map((r) => ({
+        providerId: r.ProviderId,
+        name: r.Name,
+        area: r.Area || null,
+        isActive: Boolean(r.IsActive),
+        isSample: Boolean(r.IsSample),
+        parentProviderId: r.ParentProviderId || null,
+        parentName: r.ParentName || null,
+        branchCount: Number(r.BranchCount) || 0
+      })),
+      meta: buildMeta({ page: p, limit: lim, total })
+    };
+  },
+
   async getProviderChainInfo(providerId, runner = db) {
     const [r] = await runner.query(
       `SELECT ProviderId, Name, IsSample, IsActive, ParentProviderId

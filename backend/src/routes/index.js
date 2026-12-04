@@ -122,6 +122,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/reject', admin, uuidParam('id'), c.admin.reject);
   r.post('/admin/users/:id/disable', admin, uuidParam('id'), c.admin.disable);
   r.post('/admin/users/:id/enable', admin, uuidParam('id'), c.admin.enable);
+  r.get('/admin/providers', admin, c.admin.listProviders);
   r.get('/admin/providers/:id/license-document', admin, providerIdParam, c.admin.getProviderLicenseDocument);
   r.patch('/admin/providers/:id/parent', admin, providerIdParam, c.admin.setProviderParent);
   r.get('/admin/providers/:id/branches', admin, providerIdParam, c.admin.listProviderBranches);

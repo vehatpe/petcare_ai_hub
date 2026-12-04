@@ -654,6 +654,12 @@ Request body:
   - Body: `{ parentProviderId: string | null }`.
   - Lỗi: `404` (cơ sở không tồn tại), `422` (`errors.parentProviderId`: tự trỏ / cha không tồn tại / thiếu trường), `409 sample_provider`, `409 chain_depth` (tối đa 2 cấp), `409 chain_has_branches` (đang có chi nhánh con).
 - **`GET /api/v1/admin/providers/:id/branches`** (role: `admin`): danh sách chi nhánh con `[{ providerId, name, isActive }]`.
+- **`GET /api/v1/admin/providers?q=&chain=&page=&limit=`** (role: `admin`; B3b — danh sách cơ sở kèm thông tin chuỗi, chỉ đọc, không ghi `AuditLog`):
+  - Query: `q` (tùy chọn, tối đa 100 ký tự; tìm không phân biệt hoa thường theo `Name` hoặc `ProviderId`; ký tự `%`, `_`, `[` được escape nên chỉ khớp nguyên văn); `chain` ∈ `all` (mặc định) | `root` (không có cơ sở cha) | `branch` (có cơ sở cha) | `standalone` (không cha, không chi nhánh) | `parent` (là cha của ≥ 1 chi nhánh); `page`, `limit` như `GET /admin/users` (`limit` mặc định 20, tối đa 50).
+  - `200`: `data: { items: [{ providerId, name, area, isActive, isSample, parentProviderId, parentName, branchCount }] }`, `meta: { page, limit, total, totalPages }` ở cấp ngoài. Sắp xếp ổn định `Name ASC, ProviderId ASC`. `Cache-Control: no-store`.
+  - **KHÔNG có dữ liệu pháp lý/liên hệ**: không trả `licenseNo`, `taxCode`, SĐT, email, địa chỉ chi tiết, đường dẫn giấy phép hay `OwnerUserId`.
+  - Lỗi: `422` (`errors.chain` giá trị không hợp lệ; `errors.q` dài quá 100 ký tự; `errors.page`/`errors.limit`), `401` không token, `403` không phải `admin`.
+  - Trang dùng endpoint này: `admin-providers.html` (cùng `PATCH …/parent` và `GET …/branches` để gán / đổi / gỡ chuỗi và xem chi nhánh).
 - **Liên kết bác sĩ (`vet`)**:
   - `GET /api/v1/vet/facilities`: danh sách cơ sở liên kết (`providerId, providerName, status, isPrimary, requestedAt, decidedAt`).
   - `POST /api/v1/vet/facilities/requests` body `{ providerId }` → `201`. Lỗi: `404`, `409 link_pending`, `409 link_exists`, `409 too_many_requests` (tối đa 10 pending).

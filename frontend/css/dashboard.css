@@ -1802,3 +1802,28 @@
     align-items: stretch;
   }
 }
+
+/* B3b — Quản trị chuỗi chi nhánh (admin-providers) */
+.chain-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 20px; }
+.chain-search { flex: 1; min-width: 220px; }
+.chain-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.chain-row { border: var(--border-hairline); border-radius: var(--radius-control); background: var(--color-surface-card); padding: 16px; }
+.chain-row-main { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.chain-info { flex: 1; min-width: 220px; }
+.chain-name { margin: 0 0 6px; font-size: 1.05rem; overflow-wrap: anywhere; }
+.chain-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chain-role { font-size: 0.875rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.chain-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chain-note { font-size: 0.875rem; font-style: italic; color: var(--text-secondary); }
+.chain-editor { margin-top: 12px; padding-top: 12px; border-top: var(--border-hairline); display: grid; gap: 8px; }
+.chain-editor-label { font-weight: 600; font-size: 0.875rem; }
+.chain-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.chain-field-error { color: var(--color-danger-text); font-size: 0.8125rem; margin: 0; }
+.chain-editor-error { color: var(--color-danger-text); font-size: 0.875rem; margin: 0; }
+.chain-branches { margin-top: 12px; padding-top: 12px; border-top: var(--border-hairline); }
+.chain-branch-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.chain-branch { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.chain-branch-name { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .chain-actions .btn { flex: 1 1 auto; }
+}

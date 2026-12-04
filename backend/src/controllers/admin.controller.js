@@ -40,6 +40,12 @@ module.exports = ({ adminService }) => ({
     res.send(buffer);
   }),
 
+  listProviders: wrap(async (req, res) => {
+    const { items, meta } = await adminService.listProviders(req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, { items }, 'Lấy danh sách cơ sở thành công.', 200, meta);
+  }),
+
   setProviderParent: wrap(async (req, res) =>
     ok(res, await adminService.setProviderParent(req.user, req.params.id, req.body), 'Đã cập nhật cơ sở cha.')),
 
