@@ -27,6 +27,12 @@
       return once('providers', () => Api.get('/providers', null, { auth: false }));
     },
 
+    /** Tải lại danh sách cơ sở bỏ qua bộ nhớ đệm (dùng khi máy chủ báo cơ sở không còn hợp lệ). */
+    refreshProviders() {
+      delete cache.providers;
+      return Catalog.providers();
+    },
+
     services(params) {
       const key = 'services:' + JSON.stringify(params || {});
       return once(key, () => Api.get('/services', params, { auth: false }));

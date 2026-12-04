@@ -31,7 +31,14 @@ function makeEl(id) {
     get textContent() { return this._text; },
     set textContent(v) { this._text = String(v ?? ''); this._html = this._text; },
     setAttribute(k, v) { this.attributes[k] = String(v); },
-    getAttribute(k) { return this.attributes[k] ?? null; },
+    getAttribute(k) {
+      if (this.attributes[k] !== undefined) return this.attributes[k];
+      if (k.startsWith('data-')) {
+        const key = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        if (this.dataset && this.dataset[key] !== undefined) return String(this.dataset[key]);
+      }
+      return null;
+    },
     removeAttribute(k) { delete this.attributes[k]; },
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
@@ -67,8 +74,10 @@ function makeEl(id) {
     querySelectorAll() { return []; },
     matches() { return false; },
     closest(sel) {
-      if (sel === '[data-action]' && el.dataset && el.dataset.action) return el;
-      return null;
+      if (!el.dataset || !el.dataset.action) return null;
+      if (sel === '[data-action]') return el;
+      const wanted = [...sel.matchAll(/\[data-action="([^"]+)"\]/g)].map((m) => m[1]);
+      return wanted.includes(el.dataset.action) ? el : null;
     },
     focus() {}, remove() { this.removed = true; }, appendChild(c) { return c; }
   };
@@ -178,10 +187,14 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
     .map((e) => e._subs.get('.toast-title'))
     .filter(Boolean)
     .map((e) => e.textContent);
+  const toastMessages = () => created
+    .map((e) => e._subs.get('.toast-message'))
+    .filter(Boolean)
+    .map((e) => e.textContent);
   const modals = () => kids.filter((k) => !k.removed && k._html.includes('data-modal-confirm'));
 
   return {
-    el, fire, click, settle, calls, store, dialogs, toastTitles, modals,
+    el, fire, click, settle, calls, store, dialogs, toastTitles, toastMessages, modals,
     getCalls: (method, part) => calls.filter((c) => (!method || c.method === method) && (!part || c.url.includes(part)))
   };
 }

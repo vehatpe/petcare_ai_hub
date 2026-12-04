@@ -681,6 +681,30 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       }
     });
 
+    await subTest.test('"Cơ sở liên kết" chỉ hiện cho bác sĩ, trỏ tới vet-facilities.html', () => {
+      const vet = runHeaderInVm({ fullName: 'Dr. Vet', role: 'vet' }, '/pages/vet-facilities.html');
+      assert.ok(vet.textContent.includes('Cơ sở liên kết'));
+      assert.ok(vet.innerHTML.includes('vet-facilities.html'));
+      assert.ok(vet.textContent.indexOf('Lịch làm việc') < vet.textContent.indexOf('Cơ sở liên kết'), 'Lịch làm việc trước Cơ sở liên kết');
+      for (const user of [null, { fullName: 'A', role: 'admin' }, { fullName: 'P', role: 'provider' }, { fullName: 'C', role: 'customer' }]) {
+        const nav = runHeaderInVm(user, '/pages/booking.html');
+        assert.equal(nav.textContent.includes('Cơ sở liên kết'), false, `role ${user ? user.role : 'guest'}`);
+        assert.equal(nav.innerHTML.includes('vet-facilities.html'), false);
+      }
+    });
+
+    await subTest.test('"Liên kết bác sĩ" chỉ hiện cho provider (không admin/vet/customer/guest), trỏ tới provider-vet-links.html', () => {
+      const prov = runHeaderInVm({ fullName: 'P', role: 'provider' }, '/pages/provider-vet-links.html');
+      assert.ok(prov.textContent.includes('Liên kết bác sĩ'));
+      assert.ok(prov.innerHTML.includes('provider-vet-links.html'));
+      assert.ok(prov.textContent.indexOf('Quản lý bác sĩ') < prov.textContent.indexOf('Liên kết bác sĩ'), 'Quản lý bác sĩ trước Liên kết bác sĩ');
+      for (const user of [null, { fullName: 'A', role: 'admin' }, { fullName: 'V', role: 'vet' }, { fullName: 'C', role: 'customer' }]) {
+        const nav = runHeaderInVm(user, '/pages/booking.html');
+        assert.equal(nav.textContent.includes('Liên kết bác sĩ'), false, `role ${user ? user.role : 'guest'}`);
+        assert.equal(nav.innerHTML.includes('provider-vet-links.html'), false);
+      }
+    });
+
     await subTest.test('customer và guest -> giữ nguyên nav mặc định', () => {
       const navGuest = runHeaderInVm(null, '/pages/booking.html');
       assert.ok(navGuest.textContent.includes('Đặt lịch hẹn'), 'guest keeps original nav');
