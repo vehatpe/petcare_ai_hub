@@ -259,3 +259,123 @@ test('S39 reviews pages contract tests', async (t) => {
     }
   });
 });
+
+// ---------- Trang provider-reviews: tải thật qua page-dom (không stub Panel/Pager/Fmt/Api) ----------
+const { openPage } = require('./helpers/page-dom');
+
+test('provider-reviews.html (a) tĩnh: CSS/JS tồn tại, header đăng nhập đúng chỗ, thứ tự script', () => {
+  const htmlPath = path.join(FRONTEND, 'pages', 'provider-reviews.html');
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const hrefs = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)].map((m) => m[1]).filter((h) => !/^https?:/.test(h));
+  const srcs = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map((m) => m[1]);
+  for (const ref of [...hrefs, ...srcs]) {
+    assert.ok(fs.existsSync(path.resolve(path.dirname(htmlPath), ref)), `thiếu tệp tham chiếu ${ref}`);
+  }
+  for (const css of ['style.css', 'components.css', 'animations.css', 'pages.css', 'dashboard.css']) {
+    assert.ok(hrefs.some((h) => h.endsWith(`css/${css}`)), `thiếu ${css}`);
+  }
+  assert.ok(!hrefs.some((h) => h.endsWith('motion.css')), 'motion.css không tồn tại');
+  assert.ok(html.includes('data-page-auth="provider"'));
+  assert.ok(html.includes('data-auth-slot="header"'), 'header phải có slot phiên đăng nhập');
+  assert.ok(html.includes('id="mobileMenuToggle"'));
+  assert.ok(!html.includes('skip-link'), 'không còn skip-link lộ chữ');
+  assert.ok(!/class="btn btn-ghost">Đăng nhập/.test(html), 'không cứng nút Đăng nhập');
+  assert.ok(html.includes('href="provider-vet-links.html"'));
+  const idx = (n) => srcs.findIndex((s) => s.endsWith(n));
+  const page = idx('provider-reviews.js');
+  for (const n of ['format.js', 'rating.js', 'toast.js', 'panel.js', 'pager.js', 'api.config.js', 'auth.service.js', 'review.service.js']) {
+    assert.ok(idx(n) >= 0 && idx(n) < page, `${n} phải đứng trước provider-reviews.js`);
+  }
+  assert.ok(idx('format.js') < idx('rating.js'));
+  assert.ok(idx('api.config.js') < idx('review.service.js'));
+  for (const rel of ['js/pages/provider-reviews.js', 'js/services/review.service.js']) {
+    const src = readFrontend(rel);
+    assert.ok(!/res\.data\b|\.data\?\./.test(src), `${rel}: res.data`);
+    assert.ok(!/console\./.test(src), `${rel}: console.`);
+    assert.ok(!/style=/.test(src), `${rel}: style=`);
+  }
+});
+
+test('provider-reviews.html (b–d) tải dữ liệu thật từ GET /provider/reviews', async (t) => {
+  const NOW = new Date('2026-06-10T03:00:00.000Z');
+  const XSS = '<img src=x onerror=alert(1)>';
+  const app = await startTestApp({ now: NOW.toISOString() });
+  t.after(() => app.close());
+  const { state } = app.testHelpers;
+  const cust = await app.registerCustomer();
+  const prov = await app.loginStaff('provider');
+  state.providers.push({ id: 'pr-rev', name: 'Cơ sở Đánh giá', area: 'Quận 1', type: 'clinic', isActive: true, isSample: false });
+  state.users.find((u) => u.id === prov.user.id).providerId = 'pr-rev';
+  const session = { token: prov.token, user: { id: prov.user.id, role: 'provider', fullName: 'Chủ cơ sở', email: 'o@x.vn' } };
+  const open = (extra = {}) => openPage(app, { html: 'provider-reviews.html', session, now: NOW, ...extra });
+  const count = (html, needle) => html.split(needle).length - 1;
+
+  const seed = (n, commentOf) => {
+    state.reviews.length = 0;
+    state.bookings.length = 0;
+    for (let i = 1; i <= n; i += 1) {
+      const bid = `bk-rev-${i}`;
+      state.bookings.push({ id: bid, code: `BK-REV-${String(i).padStart(2, '0')}`, serviceName: `Dịch vụ ${i}`, providerId: 'pr-rev' });
+      state.reviews.push({
+        id: `rv-${String(i).padStart(2, '0')}`, providerId: 'pr-rev', userId: cust.user.id, bookingId: bid,
+        rating: i % 2 === 0 ? 5 : 4, comment: commentOf(i), createdAt: `2026-06-${String(i).padStart(2, '0')}T01:00:00.000Z`
+      });
+    }
+  };
+
+  await t.test('(b) gọi GET /provider/reviews, hiện điểm trung bình, số lượt và nội dung (không còn trạng thái trống); phân trang', async () => {
+    seed(12, (i) => (i === 12 ? XSS : `Nhận xét số ${i}`));
+    const page = await open();
+    const calls = page.getCalls('GET', '/provider/reviews');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.includes('page=1') && calls[0].url.includes('limit=10'), calls[0].url);
+    assert.ok(!calls[0].url.includes('query') && !calls[0].url.includes('withMeta'), 'query phải là page/limit phẳng');
+    const summary = page.el('reviewSummary').innerHTML;
+    assert.ok(summary.includes('4,5') && summary.includes('12 đánh giá'), summary);
+    const list = page.el('reviewsList').innerHTML;
+    assert.ok(!list.includes('Chưa có đánh giá nào'));
+    assert.equal(count(list, '<article class="review-item">'), 10);
+    assert.ok(list.includes('BK-REV-11') && list.includes('Dịch vụ 11') && list.includes('Nhận xét số 11'));
+    assert.ok(list.includes('Khách'), 'tên khách đã che');
+    assert.ok(page.el('reviewsPager').innerHTML.includes('Trang 1 / 2'));
+
+    page.click('reviewsPager', 'page-next', { page: '2' });
+    await page.settle();
+    assert.ok(page.getCalls('GET', '/provider/reviews').pop().url.includes('page=2'));
+    assert.equal(count(page.el('reviewsList').innerHTML, '<article class="review-item">'), 2);
+
+    page.el('refreshReviewsBtn').fire('click');
+    await page.settle();
+    assert.ok(page.getCalls('GET', '/provider/reviews').pop().url.includes('page=2'), 'Làm mới giữ trang hiện tại');
+  });
+
+  await t.test('(c) bình luận chứa HTML được thoát an toàn', async () => {
+    seed(3, (i) => (i === 3 ? XSS : 'ok'));
+    const page = await open();
+    const list = page.el('reviewsList').innerHTML;
+    assert.ok(list.includes('&lt;img src=x onerror=alert(1)&gt;'), list);
+    assert.ok(!list.includes('<img src=x'));
+  });
+
+  await t.test('(d) trang trống: thông báo chưa có đánh giá; lỗi mạng → Thử lại; vai trò sai → 0 lệnh gọi', async () => {
+    seed(0, () => '');
+    const page = await open();
+    assert.ok(page.el('reviewsList').innerHTML.includes('Chưa có đánh giá nào.'));
+    assert.ok(page.el('reviewSummary').innerHTML.includes('Chưa có đánh giá'));
+    assert.equal(page.el('reviewsPager').innerHTML, '');
+
+    seed(2, () => 'tốt');
+    let fail = true;
+    const net = await open({ fetchOverride: async (m, url) => { if (fail && url.includes('/provider/reviews')) throw new TypeError('down'); return null; } });
+    assert.ok(net.el('reviewsList').innerHTML.includes('data-panel-retry') && net.el('reviewsList').innerHTML.includes('Thử lại'));
+    fail = false;
+    net.el('reviewsList').querySelector('[data-panel-retry]').fire('click');
+    await net.settle();
+    assert.equal(count(net.el('reviewsList').innerHTML, '<article class="review-item">'), 2);
+
+    for (const role of ['customer', 'vet', 'admin']) {
+      const wrong = await openPage(app, { html: 'provider-reviews.html', session: { token: 'x', user: { id: 'u', role, fullName: 'X', email: 'x@x.vn' } }, now: NOW });
+      assert.equal(wrong.calls.length, 0, `${role}: không gọi API`);
+    }
+  });
+});
