@@ -99,6 +99,10 @@
               <label class="form-label" for="bookingDateInput">Ngày đến</label>
               <input type="date" class="form-control" id="bookingDateInput" name="date">
             </div>
+            <fieldset class="field-set vet-choice" id="vetChoiceWrap" hidden>
+              <legend>Chọn bác sĩ (tùy chọn)</legend>
+              <div class="vet-choice-list" id="vetChoices"></div>
+            </fieldset>
             <fieldset class="field-set">
               <legend>Khung giờ</legend>
               <div class="time-slots-grid" id="timeSlots"></div>
@@ -114,6 +118,7 @@
               <div class="summary-row"><dt>Thú cưng</dt><dd id="summaryPet"></dd></div>
               <div class="summary-row"><dt>Dịch vụ</dt><dd id="summaryService"></dd></div>
               <div class="summary-row"><dt>Cơ sở thực hiện</dt><dd id="summaryProvider"></dd></div>
+              <div class="summary-row" id="summaryVetRow" hidden><dt>Bác sĩ</dt><dd id="summaryVet"></dd></div>
               <div class="summary-row"><dt>Thời gian hẹn</dt><dd id="summaryDateTime"></dd></div>
               <div class="summary-row summary-total"><dt>Giá niêm yết</dt><dd id="summaryTotal"></dd></div>
             </dl>

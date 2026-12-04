@@ -683,3 +683,7 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 - `PATCH /api/v1/bookings/:id/confirm`: nếu có `preferredVet` và chưa gán `vet`, tự động gán `VetId = PreferredVetId` nếu bác sĩ còn hợp lệ; nếu không hợp lệ vẫn xác nhận bình thường (`200`).
 - `PATCH /api/v1/bookings/:id/vet`: kiểm tra liên kết `Vet_Facilities.Status='active'`, lịch làm việc/vắng (`409 vet_unavailable`) và giữ chỗ (`409 vet_slot_taken`).
 - `GET /api/v1/provider/vets/options`: trả bác sĩ `Vet_Facilities.Status='active'` ∧ `Users.Status='active'` (gồm bác sĩ liên kết từ cơ sở khác), kèm `isPrimary`.
+
+### Giao diện dùng các endpoint trên (B2-FE, không đổi API)
+- `vet-schedule.html` (vai trò `vet`): `GET /vet/facilities`, `GET|PUT /vet/schedule`, `POST|PUT|DELETE /vet/absences`.
+- `booking.html` (khách): `GET /services/:id/vets` + `POST /bookings` kèm `preferredVetId` (chỉ khi khách đã chọn bác sĩ); `customer-dashboard.html` và `provider-bookings.html` hiển thị `preferredVet`, hộp "Gán bác sĩ" xử lý `409 vet_unavailable` / `vet_slot_taken`.

@@ -926,3 +926,46 @@
 .provider-row .btn {
   justify-self: start;
 }
+
+/* Booking: optional vet choice (B2-FE) */
+.vet-choice-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.vet-choice-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(16, 16, 8, 0.1);
+  background: var(--color-surface-white);
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.vet-choice-option:hover {
+  border-color: var(--color-dark-forest);
+}
+
+.vet-choice-option.selected {
+  border-color: var(--color-dark-forest);
+  background: var(--color-hero-lime);
+  color: var(--color-dark-forest);
+}
+
+.vet-choice-option:focus-within {
+  outline: 2px solid var(--color-dark-forest);
+  outline-offset: 2px;
+}
+
+.vet-choice-hint {
+  flex: 1 0 100%;
+  margin: 0;
+}

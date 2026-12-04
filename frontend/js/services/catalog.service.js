@@ -47,6 +47,11 @@
       return Api.get('/services/' + encodeURIComponent(serviceId) + '/slots', { date }, { auth: false });
     },
 
+    /** { vets: [{ vetId, fullName, slots: [{ time, available, reason }] }] } for one service on one day. Never cached. */
+    vets(serviceId, date) {
+      return Api.get('/services/' + encodeURIComponent(serviceId) + '/vets', { date }, { auth: false });
+    },
+
     /** Text to show next to a list when it contains illustrative rows; '' otherwise. */
     sampleNotice(items) {
       return (items || []).some((i) => i.isSample)

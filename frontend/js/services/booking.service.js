@@ -31,10 +31,12 @@
       };
     },
 
-    /** Throws ApiError; `err.errors` may carry { time } for slot conflicts. */
-    create({ petId, serviceId, date, time, notes }) {
+    /** Throws ApiError; `err.errors` may carry { time } for slot conflicts or { preferredVetId }. */
+    create({ petId, serviceId, date, time, notes, preferredVetId }) {
       if (!date || !time) throw new Error('Vui lòng chọn ngày và giờ hẹn.');
-      return Api.post('/bookings', { petId, serviceId, date, time, notes: String(notes || '').trim().slice(0, 500) });
+      const body = { petId, serviceId, date, time, notes: String(notes || '').trim().slice(0, 500) };
+      if (preferredVetId) body.preferredVetId = preferredVetId; // chỉ gửi khi khách đã chọn bác sĩ
+      return Api.post('/bookings', body);
     },
 
     cancel(id, reason) {
