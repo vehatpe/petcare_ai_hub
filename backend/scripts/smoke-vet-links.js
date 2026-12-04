@@ -214,6 +214,90 @@ async function run() {
       assert.equal(clash.status, 409);
       assert.equal(clash.body.code, 'vet_slot_taken');
     });
+
+    // (h) B3b: GET /admin/providers trên SQL Server thật (alias cột, COUNT + trang, LIKE escape, không lộ dữ liệu pháp lý)
+    await step('h. Admin providers list: chain filters, q + LIKE escape, paging meta, no legal/contact leak, 422/403/401', async () => {
+      const tagStr = String(tag);
+      const get = (qs, token = tok.admin) => api('GET', `/admin/providers${qs}`, { token });
+      const set = (id, parent) => api('PATCH', `/admin/providers/${id}/parent`, { token: tok.admin, body: { parentProviderId: parent } });
+      const mine = (r) => r.data.items.filter((i) => i.providerId.includes(tagStr)).map((i) => i.providerId);
+      const base = `?q=${encodeURIComponent('-' + tagStr)}&limit=50`;
+
+      // Gắn dữ liệu pháp lý/liên hệ để chứng minh API không trả ra
+      await pool.request()
+        .input('id', sql.VarChar(50), pParent)
+        .input('lic', sql.NVarChar(50), `SMK-LIC-${suffix}`)
+        .input('tax', sql.VarChar(20), `SMK${suffix}`)
+        .input('ph', sql.VarChar(20), `0977${suffix}`)
+        .input('addr', sql.NVarChar(200), `Dia chi bi mat ${suffix}`)
+        .query(`UPDATE dbo.Providers SET LicenseNo = @lic, TaxCode = @tax, Phone = @ph, Address = @addr WHERE ProviderId = @id`);
+
+      // 1) Tất cả: tổng đúng, sắp xếp Name ASC (Child, Other, Parent), có area, branchCount = 0
+      assert.equal((await set(pChild, null)).status, 200);
+      const all = await get(base);
+      assert.equal(all.status, 200);
+      assert.deepEqual(all.data.items.map((i) => i.providerId), [pChild, pOther, pParent]);
+      assert.equal(all.body.meta.total, 3);
+      assert.equal(all.body.meta.page, 1);
+      assert.ok(all.data.items.every((i) => i.area === 'Q1' && i.branchCount === 0 && i.parentProviderId === null && i.parentName === null && i.isActive === true && i.isSample === false));
+
+      // 2) Gán chi nhánh -> từng giá trị chain
+      assert.equal((await set(pChild, pParent)).status, 200);
+      const parentSet = await get(`${base}&chain=parent`);
+      assert.deepEqual(mine(parentSet), [pParent]);
+      assert.equal(parentSet.data.items.find((i) => i.providerId === pParent).branchCount, 1);
+      const branchSet = await get(`${base}&chain=branch`);
+      assert.deepEqual(mine(branchSet), [pChild]);
+      assert.equal(branchSet.data.items[0].parentProviderId, pParent);
+      assert.equal(branchSet.data.items[0].parentName, 'Smoke VL Parent');
+      assert.deepEqual(mine(await get(`${base}&chain=root`)), [pOther, pParent]);
+      assert.deepEqual(mine(await get(`${base}&chain=standalone`)), [pOther]);
+      assert.equal((await get(`${base}&chain=all`)).body.meta.total, 3);
+
+      // 3) Gỡ -> branchCount về 0
+      assert.equal((await set(pChild, null)).status, 200);
+      assert.deepEqual(mine(await get(`${base}&chain=parent`)), []);
+      assert.deepEqual(mine(await get(`${base}&chain=standalone`)), [pChild, pOther, pParent]);
+      assert.equal((await get(base)).data.items.find((i) => i.providerId === pParent).branchCount, 0);
+
+      // 4) q khớp tên (không phân biệt hoa thường) và ProviderId
+      assert.deepEqual(mine(await get(`?q=${encodeURIComponent('smoke vl child')}&limit=50`)), [pChild]);
+      assert.deepEqual(mine(await get(`?q=${encodeURIComponent(pOther.toUpperCase())}&limit=50`)), [pOther]);
+      assert.deepEqual(mine(await get(`?q=${encodeURIComponent(pOther)}&limit=50`)), [pOther]);
+
+      // 5) Ký tự đặc biệt của LIKE không khớp tràn lan
+      for (const special of ['%', '_', '[', '[a-z]', '%%']) {
+        const r = await get(`?q=${encodeURIComponent(special)}&limit=50`);
+        assert.equal(r.status, 200, `q=${special}`);
+        assert.deepEqual(mine(r), [], `q=${special} không được khớp cơ sở smoke`);
+      }
+
+      // 6) Phân trang / meta
+      const p1 = await get(`?q=${encodeURIComponent('-' + tagStr)}&limit=2&page=1`);
+      assert.equal(p1.data.items.length, 2);
+      assert.deepEqual(p1.body.meta, { page: 1, limit: 2, total: 3, totalPages: 2 });
+      const p2 = await get(`?q=${encodeURIComponent('-' + tagStr)}&limit=2&page=2`);
+      assert.equal(p2.data.items.length, 1);
+      const p3 = await get(`?q=${encodeURIComponent('-' + tagStr)}&limit=2&page=3`);
+      assert.equal(p3.data.items.length, 0);
+      assert.equal(p3.body.meta.total, 3);
+      assert.equal(new Set([...p1.data.items, ...p2.data.items].map((i) => i.providerId)).size, 3);
+
+      // 7) Không lộ dữ liệu pháp lý/liên hệ
+      const raw = JSON.stringify((await get(base)).body);
+      for (const banned of ['licenseNo', 'taxCode', 'phone', 'email', 'address', 'licenseDoc', 'ownerUserId', `SMK-LIC-${suffix}`, `SMK${suffix}`, `0977${suffix}`, `Dia chi bi mat ${suffix}`]) {
+        assert.ok(!raw.includes(banned), `lộ ${banned}`);
+      }
+
+      // 8) 422 / 403 / 401
+      const badChain = await get('?chain=nope');
+      assert.equal(badChain.status, 422); assert.ok(badChain.body.errors && badChain.body.errors.chain);
+      const badQ = await get(`?q=${'a'.repeat(101)}`);
+      assert.equal(badQ.status, 422); assert.ok(badQ.body.errors && badQ.body.errors.q);
+      assert.equal((await get('', tok.prov1)).status, 403);
+      assert.equal((await get('', tok.cust)).status, 403);
+      assert.equal((await get('', null)).status, 401);
+    });
   } catch (err) {
     failed++;
     console.error('[FATAL]', err.message);

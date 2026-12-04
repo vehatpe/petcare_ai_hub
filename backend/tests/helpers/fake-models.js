@@ -416,6 +416,40 @@ function createFakeModels() {
         await models.audit.log(logEntry);
       },
 
+      async listProviders({ q, chain = 'all', page = 1, limit = 20 }) {
+        const p = Math.max(1, Number(page) || 1);
+        const lim = Math.max(1, Math.min(50, Number(limit) || 20));
+        const off = (p - 1) * lim;
+        const search = q ? String(q).trim().slice(0, 100).toLowerCase() : null;
+        const count = (id) => s.providers.filter((x) => x.parentProviderId === id).length;
+        let rows = s.providers.slice();
+        if (chain === 'root') rows = rows.filter((x) => !x.parentProviderId);
+        else if (chain === 'branch') rows = rows.filter((x) => x.parentProviderId);
+        else if (chain === 'standalone') rows = rows.filter((x) => !x.parentProviderId && count(x.id) === 0);
+        else if (chain === 'parent') rows = rows.filter((x) => count(x.id) > 0);
+        // LIKE đã escape %/_/[ -> khớp theo chuỗi con nguyên văn
+        if (search) {
+          rows = rows.filter((x) => String(x.name || '').toLowerCase().includes(search) || String(x.id || '').toLowerCase().includes(search));
+        }
+        // Mô phỏng collation không phân biệt hoa thường của SQL Server
+        const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+        rows.sort((a, b) => cmp(String(a.name || '').toLowerCase(), String(b.name || '').toLowerCase()) || cmp(String(a.id).toLowerCase(), String(b.id).toLowerCase()));
+        const total = rows.length;
+        const items = rows.slice(off, off + lim).map((x) => {
+          const parent = x.parentProviderId ? s.providers.find((y) => y.id === x.parentProviderId) : null;
+          return {
+            providerId: x.id,
+            name: x.name,
+            area: x.area || null,
+            isActive: x.isActive !== false && x.active !== false,
+            isSample: Boolean(x.isSample),
+            parentProviderId: x.parentProviderId || null,
+            parentName: parent ? parent.name : null,
+            branchCount: count(x.id)
+          };
+        });
+        return { items, meta: buildMeta({ page: p, limit: lim, total }) };
+      },
       async getProviderChainInfo(providerId) {
         const p = s.providers.find((x) => x.id === providerId);
         if (!p) return null;
