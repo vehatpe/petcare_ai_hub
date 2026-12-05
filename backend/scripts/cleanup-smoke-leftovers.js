@@ -11,8 +11,7 @@ const { loadConfig } = require('../src/config');
 
 const USER_WHERE = `
   (
-    Email LIKE 'smoke%'
-    OR Email LIKE '%@smoke.test'
+    Email LIKE '%smoke%'
     OR Email LIKE '%-iv-%'
     OR Email LIKE '%-vl-%'
     OR Email LIKE '%-vs-%'
@@ -23,8 +22,8 @@ const USER_WHERE = `
 
 const PROVIDER_WHERE = `
   (
-    ProviderId LIKE 'PV_SMOKE%'
-    OR ProviderId LIKE 'PV-SMOKE%'
+    ProviderId LIKE '%smoke%'
+    OR Name LIKE N'%Smoke%'
     OR ProviderId LIKE 'PV_IV_%'
     OR ProviderId LIKE 'PV_VL_%'
     OR ProviderId LIKE 'PV_VS_%'
@@ -46,9 +45,10 @@ async function run() {
       ORDER BY Email
     `);
     const providersRes = await pool.request().query(`
-      SELECT ProviderId, Name, Status
+      SELECT ProviderId, Name, IsActive
       FROM dbo.Providers
       WHERE ${PROVIDER_WHERE}
+         OR (ParentProviderId IN (SELECT ProviderId FROM dbo.Providers WHERE ${PROVIDER_WHERE}) AND ISNULL(IsSample, 0) = 0)
       ORDER BY ProviderId
     `);
 
@@ -60,7 +60,7 @@ async function run() {
       console.log(`  [User] ${u.UserId} | ${u.Email} | role=${u.Role} | provider=${u.ProviderId || 'NULL'} | status=${u.Status}`);
     }
     for (const p of providers) {
-      console.log(`  [Provider] ${p.ProviderId} | ${p.Name} | status=${p.Status}`);
+      console.log(`  [Provider] ${p.ProviderId} | ${p.Name} | active=${p.IsActive}`);
     }
 
     if (users.length === 0 && providers.length === 0) {
@@ -104,7 +104,7 @@ async function run() {
         await q('DELETE FROM dbo.Vet_Schedules WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Facilities WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('UPDATE dbo.Vet_Facilities SET DecidedBy = NULL WHERE DecidedBy = @u', { u: [sql.UniqueIdentifier, uid] });
-        await q('UPDATE dbo.KnowledgeChunks SET ReviewedBy = NULL WHERE ReviewedBy = @u', { u: [sql.UniqueIdentifier, uid] });
+        await q("IF OBJECT_ID('dbo.KnowledgeChunks', 'U') IS NOT NULL UPDATE dbo.KnowledgeChunks SET ReviewedBy = NULL WHERE ReviewedBy = @u", { u: [sql.UniqueIdentifier, uid] });
       }
 
       for (const pid of providerIds) {
@@ -112,7 +112,9 @@ async function run() {
         await q('DELETE FROM dbo.Vet_Facilities WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });
         await q('DELETE FROM dbo.Bookings WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });
         await q('DELETE FROM dbo.Services WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });
+        await q('UPDATE dbo.Providers SET ParentProviderId = NULL WHERE ParentProviderId = @p', { p: [sql.VarChar(50), pid] });
       }
+      await q("DELETE FROM dbo.Services WHERE ServiceId LIKE '%smoke%'");
 
       for (const uid of userIds) {
         await q('UPDATE dbo.Users SET ApprovedBy = NULL WHERE ApprovedBy = @u', { u: [sql.UniqueIdentifier, uid] });
