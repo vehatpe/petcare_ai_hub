@@ -37,7 +37,7 @@ async function setup() {
     mkSvc('sv-root', 't-root', { priceVnd: 100000 }),
     mkSvc('sv-b1', 't-b1', { priceVnd: 150000 }),
     mkSvc('sv-b2', 't-b2', { priceVnd: 120000, slotCapacity: 1 }),
-    mkSvc('sv-b2-spa', 't-b2', { category: 'spa', categoryLabel: 'Spa' }),
+    mkSvc('sv-b2-spa', 't-b2', { category: 'grooming', categoryLabel: 'Làm đẹp' }),
     mkSvc('sv-b3', 't-b3'),
     mkSvc('sv-b4', 't-b4', { isSample: true }),
     mkSvc('sv-b1-off', 't-b1', { isActive: false, active: false }),

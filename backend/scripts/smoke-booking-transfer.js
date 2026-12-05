@@ -140,7 +140,7 @@ async function run() {
       { v: [sql.UniqueIdentifier, users.vet1.id], p: [sql.VarChar(50), pB1] });
     const svcRows = [
       [svc.root, pRoot, 'medical', 100000, 3], [svc.b1, pB1, 'medical', 150000, 3], [svc.b2, pB2, 'medical', 120000, 1],
-      [svc.b2spa, pB2, 'spa', 90000, 3], [svc.other, pOther, 'medical', 100000, 3]
+      [svc.b2spa, pB2, 'grooming', 90000, 3], [svc.other, pOther, 'medical', 100000, 3]
     ];
     for (const [sid, pid, cat, price, cap] of svcRows) {
       await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
