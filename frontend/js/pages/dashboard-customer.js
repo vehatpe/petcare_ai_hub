@@ -214,6 +214,10 @@ document.addEventListener('DOMContentLoaded', () => {
       ? '<p class="booking-meta">Cơ sở minh họa — lịch chỉ để trải nghiệm, không được xác nhận</p>'
       : '';
 
+    const transferredNote = b.transferredFrom
+      ? `<p class="booking-meta">Đã chuyển từ ${esc(b.transferredFrom.providerName || 'cơ sở khác')}</p>`
+      : '';
+
     const prefVetNote = b.preferredVet && !b.vet
       ? `<p class="booking-meta">Bác sĩ khách chọn: ${esc(b.preferredVet.fullName || 'Không rõ tên')}</p>`
       : '';
@@ -223,7 +227,11 @@ document.addEventListener('DOMContentLoaded', () => {
       actionHtml = `<button type="button" class="btn btn-ghost btn-sm" data-cancel-booking="${esc(b.id)}">Hủy lịch</button>`;
     } else if (b.status === 'confirmed') {
       actionHtml = '<span class="booking-meta">Lịch sát giờ hẹn, vui lòng liên hệ cơ sở</span>';
-    } else if (b.status === 'completed' && !b.review && b.canReview && reviewFormState.bookingId !== b.id) {
+    }
+    if (b.status === 'pending' || b.status === 'confirmed') {
+      actionHtml += transferPanel.button(b); // khả năng chuyển do máy chủ quyết khi khách bấm
+    }
+    if (b.status === 'completed' && !b.review && b.canReview && reviewFormState.bookingId !== b.id) {
       actionHtml = `<button type="button" class="btn btn-primary btn-sm" data-action="open-review" data-booking-id="${esc(b.id)}">Đánh giá dịch vụ</button>`;
     }
 
@@ -234,6 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <p class="booking-title">${esc(b.serviceName)}</p>
           <p class="booking-meta">${esc(b.petName)} · ${esc(Fmt.dateLong(b.date))} lúc ${esc(b.time)}</p>
           <p class="booking-meta">${esc(b.providerName)}</p>
+          ${transferredNote}
           ${prefVetNote}
           ${sampleNote}
           ${cancelNote}
@@ -242,12 +251,28 @@ document.addEventListener('DOMContentLoaded', () => {
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
             ${actionHtml}
           </div>
+          ${transferPanel.section(b)}
           ${renderReviewSection(b)}
         </div>
       </li>`;
   }
 
   let bookingState = { items: [], page: 1, total: 0, loadingMore: false };
+
+  /* ---------- Chuyển chi nhánh (bảng nội tuyến; luật do máy chủ quyết) ---------- */
+  const transferPanel = window.BookingTransferPanel.create({
+    listEl: bookingListEl,
+    getItems: () => bookingState.items,
+    // Thay item bằng DTO máy chủ trả, giữ nguyên vị trí và số trang đã tải.
+    replaceItem: (dto) => {
+      const i = bookingState.items.findIndex((x) => x.id === dto.id);
+      if (i >= 0) bookingState.items[i] = dto;
+    },
+    rerender: () => renderBookings(),
+    reloadList: () => loadBookings(),
+    // "Lịch hẹn tiếp theo" ở dải đầu trang có thể vừa đổi cơ sở/dịch vụ/giờ.
+    onTransferred: () => loadToday()
+  });
 
   function renderBookings() {
     const list = bookingState.items;
@@ -467,15 +492,23 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /* ---------- Load ---------- */
+  function loadBookings() {
+    return Panel.load(bookingListEl, async () => {
+      const res = await BookingService.list({ scope: 'all', page: 1, limit: 20 });
+      bookingState = { items: res.items || [], page: 1, total: (res.meta && res.meta.total) ?? 0, loadingMore: false };
+      return res;
+    }, renderBookings, { loading: 'Đang tải lịch hẹn…' });
+  }
+
+  function loadToday() {
+    return Panel.load(todayEl, () => DashboardService.customer(), renderToday, { loading: 'Đang tổng hợp…' });
+  }
+
   function loadAll() {
     // Pets load first so the bookings empty state knows whether the owner has any.
     Panel.load(petListEl, () => PetService.list(), renderPets, { loading: 'Đang tải hồ sơ thú cưng…' })
-      .then(() => Panel.load(bookingListEl, async () => {
-        const res = await BookingService.list({ scope: 'all', page: 1, limit: 20 });
-        bookingState = { items: res.items || [], page: 1, total: (res.meta && res.meta.total) ?? 0, loadingMore: false };
-        return res;
-      }, renderBookings, { loading: 'Đang tải lịch hẹn…' }));
-    Panel.load(todayEl, () => DashboardService.customer(), renderToday, { loading: 'Đang tổng hợp…' });
+      .then(() => loadBookings());
+    loadToday();
   }
 
   loadAll();

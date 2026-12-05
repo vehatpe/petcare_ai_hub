@@ -221,11 +221,11 @@ async function run() {
     await step('d. Cô lập cơ sở: cơ sở cũ 404, cơ sở mới thấy transferredFrom', async () => {
       assert.equal((await api('PATCH', `/bookings/${main.id}/confirm`, { token: tok.provRoot })).status, 404);
       const list = await api('GET', '/provider/bookings', { token: tok.provB1 });
-      const seen = list.data.find((x) => x.id === main.id);
+      const seen = list.data.items.find((x) => x.id === main.id);
       assert.ok(seen, 'cơ sở mới phải thấy lịch');
       assert.equal(seen.transferredFrom.providerId, pRoot);
       const old = await api('GET', '/provider/bookings', { token: tok.provRoot });
-      assert.ok(!old.data.some((x) => x.id === main.id), 'cơ sở cũ không được thấy lịch');
+      assert.ok(!old.data.items.some((x) => x.id === main.id), 'cơ sở cũ không được thấy lịch');
       assert.equal((await api('PATCH', `/bookings/${main.id}/confirm`, { token: tok.provB1 })).status, 200);
     });
 

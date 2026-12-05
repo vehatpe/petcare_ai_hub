@@ -10,6 +10,7 @@ const bcrypt = require('bcryptjs');
 const { startTestApp } = require('./helpers/harness');
 
 const customerJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/pages/dashboard-customer.js'), 'utf8');
+const transferPanelJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/pages/booking-transfer-panel.js'), 'utf8');
 const providerBookingsJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/pages/provider-bookings.js'), 'utf8');
 const bookingServiceJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/services/booking.service.js'), 'utf8');
 const headerJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/components/header.js'), 'utf8');
@@ -209,6 +210,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     });
     ctx.window = ctx;
     vm.runInContext(bookingServiceJs, ctx);
+    vm.runInContext(transferPanelJs, ctx); // dashboard-customer.js dùng window.BookingTransferPanel (tải trước trong HTML)
     vm.runInContext(customerJs, ctx);
     await fireReady();
 
@@ -387,6 +389,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
       Toast: { show: () => {} },
       console
     });
+    vm.runInContext(transferPanelJs, ctx); // dashboard-customer.js dùng window.BookingTransferPanel (tải trước trong HTML)
     vm.runInContext(customerJs, ctx);
     for (const fn of docListeners.get('DOMContentLoaded') || []) await fn();
     await new Promise((r) => setTimeout(r, 30));

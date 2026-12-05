@@ -126,6 +126,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const prefNote = otherVet
       ? '<p class="booking-meta">Đã gán bác sĩ khác với bác sĩ khách chọn.</p>'
       : '';
+    const from = b.transferredFrom || null;
+    const needsReconfirm = Boolean(from) && b.status === 'pending';
+    const fromWhen = from && from.at ? Fmt.dateTime(from.at) : '';
+    const transferHtml = from
+      ? `<p class="pet-summary"><strong>Chuyển từ</strong> ${esc(from.providerName || 'cơ sở khác')}${fromWhen ? ` lúc ${esc(fromWhen)}` : ''}</p>`
+      : '';
     const customerParts = [];
     if (b.customerName) customerParts.push(esc(b.customerName));
     if (b.customerPhone) customerParts.push(`<a href="tel:${esc(b.customerPhone)}" class="tel-link">${esc(b.customerPhone)}</a>`);
@@ -141,12 +147,15 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="booking-foot">
             <strong>${esc(b.time)}</strong> · <span>${esc(Fmt.dateShort(b.date))}</span>
             <span class="badge ${st.badge}">${esc(st.label)}</span>
+            ${from ? '<span class="badge badge-cream">Chuyển từ chi nhánh khác</span>' : ''}
+            ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
+          ${transferHtml}
           ${prefHtml}
           ${prefNote}
           <p class="pet-summary"><strong>Khách hàng:</strong> ${customerHtml}</p>
