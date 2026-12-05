@@ -326,6 +326,12 @@ async function run() {
         await q('DELETE FROM dbo.Vet_Facilities WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });
         await q('DELETE FROM dbo.Services WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });
       }
+      for (const uid of allIds) {
+        await q('UPDATE dbo.Users SET ApprovedBy = NULL WHERE ApprovedBy = @u', { u: [sql.UniqueIdentifier, uid] });
+      }
+      for (const em of extraUserEmails) {
+        await q('UPDATE dbo.Users SET ApprovedBy = NULL WHERE ApprovedBy IN (SELECT UserId FROM dbo.Users WHERE Email = @e)', { e: [sql.VarChar(120), em] });
+      }
       for (const uid of allIds) await q('DELETE FROM dbo.Users WHERE UserId = @u', { u: [sql.UniqueIdentifier, uid] });
       for (const em of extraUserEmails) await q('DELETE FROM dbo.Users WHERE Email = @e', { e: [sql.VarChar(120), em] });
       for (const pid of providerIds) await q('DELETE FROM dbo.Providers WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });
