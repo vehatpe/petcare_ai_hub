@@ -24,3 +24,10 @@ HAVING COUNT(*) > 1;
 - Thêm `Vet_Facilities.ScheduleCustom` (`BIT NOT NULL DEFAULT 0`: `0` = theo lịch cơ sở, `1` = chỉ các khung trong `Vet_Schedules`).
 - Tạo `IX_Bookings_PreferredVet (PreferredVetId, BookingDate, BookingTime) WHERE PreferredVetId IS NOT NULL` (không unique).
 - Tạo `IX_VetAbsences_Vet (VetId, FromDate, ToDate)`.
+
+### 017_Booking_Transfers.sql (B3c)
+- Tạo `dbo.Booking_Transfers` (nhật ký chuyển lịch sang chi nhánh khác): `TransferId` (PK, `DEFAULT NEWID()`), `BookingId` (FK `ON DELETE CASCADE`), `FromProviderId`/`ToProviderId`, `FromServiceId`/`ToServiceId`, `FromDate`/`FromTime`/`ToDate`/`ToTime`, `FromPriceVnd`/`ToPriceVnd`, `ActorUserId`, `CreatedAt DATETIME2(3) DEFAULT SYSUTCDATETIME()`.
+- `CK_BookingTransfers_Diff CHECK (FromProviderId <> ToProviderId)`; các FK còn lại `NO ACTION`.
+- Chỉ mục `IX_BookingTransfers_Booking (BookingId, CreatedAt)` và `IX_BookingTransfers_To (ToProviderId, CreatedAt)`.
+- Idempotent (`IF OBJECT_ID ... IS NULL`, mỗi chỉ mục một batch có điều kiện). Không sửa migration 001–016. Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`.
+
