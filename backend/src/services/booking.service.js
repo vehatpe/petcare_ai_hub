@@ -1,13 +1,16 @@
 'use strict';
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
-const { validateBooking, isUuid } = require('../utils/validators');
-const { nowInTz } = require('../utils/time');
+const { validateBooking, isUuid, TIME_SLOTS } = require('../utils/validators');
+const { nowInTz, isValidYmd } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { isVetSlotOpen } = require('../utils/vet-availability');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
+
+const MAX_TRANSFERS = 2;
+const SERVICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,49}$/;
 
 const VALID_SCOPES = new Set(['all', 'upcoming', 'history']);
 function isYmd(s) {
@@ -205,6 +208,133 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       }
 
       return updated;
+    },
+
+    // ---------- B3c: chuyển lịch sang chi nhánh khác trong cùng chuỗi (khách là người khởi xướng) ----------
+    /** Lý do không chuyển được (null = chuyển được về mặt trạng thái/thời gian/số lần). Cùng luật `cancel`. */
+    _transferReason(ctx) {
+      if (!['pending', 'confirmed'].includes(ctx.status) || ctx.hasMedicalRecord) return 'status';
+      const remaining = minutesUntil(ctx.date, ctx.time, clock, config.timezone);
+      if (remaining <= 0) return 'too_late';
+      if (ctx.status === 'confirmed' && remaining < cancelWindowHours * 60) return 'too_late';
+      if (ctx.transferCount >= MAX_TRANSFERS) return 'limit';
+      return null;
+    },
+
+    async transferOptions(ownerId, id) {
+      const ctx = await models.bookings.getTransferContext(id, ownerId);
+      if (!ctx) throw notFound('Không tìm thấy lịch hẹn này.');
+      let reason = this._transferReason(ctx);
+      let branches = [];
+      if (!reason) {
+        branches = await models.bookings.listTransferBranches({
+          rootId: ctx.rootId, excludeProviderId: ctx.providerId, category: ctx.category
+        });
+        if (!branches.length) reason = 'no_branches';
+      }
+      return {
+        transferable: reason === null,
+        reason,
+        transferCount: ctx.transferCount,
+        maxTransfers: MAX_TRANSFERS,
+        branches
+      };
+    },
+
+    async transferBranch(ownerId, id, input) {
+      const body = input && typeof input === 'object' ? input : {};
+      const now = nowInTz(clock(), config.timezone);
+      const errors = {};
+      const serviceId = typeof body.serviceId === 'string' ? body.serviceId.trim() : '';
+      if (!SERVICE_ID_RE.test(serviceId)) errors.serviceId = 'Vui lòng chọn dịch vụ tại chi nhánh mới.';
+      const date = typeof body.date === 'string' ? body.date : '';
+      if (!isValidYmd(date)) errors.date = 'Vui lòng chọn ngày hẹn hợp lệ.';
+      else if (date < now.date) errors.date = 'Không thể chuyển lịch sang ngày đã qua.';
+      const time = typeof body.time === 'string' ? body.time : '';
+      if (!TIME_SLOTS.includes(time)) errors.time = 'Vui lòng chọn một khung giờ có sẵn.';
+      else if (!errors.date && date === now.date && time <= now.time) errors.time = 'Khung giờ này đã qua. Vui lòng chọn giờ khác.';
+      let preferredVetId = null;
+      if (body.preferredVetId !== undefined && body.preferredVetId !== null && body.preferredVetId !== '') {
+        if (typeof body.preferredVetId !== 'string' || !isUuid(body.preferredVetId)) errors.preferredVetId = 'Mã bác sĩ không hợp lệ.';
+        else preferredVetId = body.preferredVetId.trim().toLowerCase();
+      }
+      if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
+
+      // Mọi kiểm tra nghiệp vụ chạy trong transaction (sau khi khóa hàng lịch); ném AppError TRƯỚC khi ghi.
+      const guard = async ({ ctx, target }) => {
+        const reason = this._transferReason(ctx);
+        if (reason === 'status') {
+          const msg = ctx.hasMedicalRecord && ['pending', 'confirmed'].includes(ctx.status)
+            ? 'Lịch đã có bệnh án, không thể chuyển.'
+            : 'Chỉ lịch đang chờ hoặc đã xác nhận mới có thể chuyển sang chi nhánh khác.';
+          throw conflict(msg, undefined, 'not_transferable');
+        }
+        if (reason === 'too_late') {
+          throw conflict('Lịch sát giờ hẹn hoặc đã qua giờ, không thể chuyển sang chi nhánh khác.', undefined, 'transfer_too_late');
+        }
+        if (reason === 'limit') {
+          throw conflict(`Mỗi lịch hẹn chỉ được chuyển tối đa ${MAX_TRANSFERS} lần.`, undefined, 'transfer_limit');
+        }
+        if (!target || !target.serviceIsActive || target.serviceIsSample || !target.providerIsActive || target.providerIsSample) {
+          throw notFound('Dịch vụ đã chọn không còn khả dụng.');
+        }
+        if (target.providerId === ctx.providerId) {
+          throw validation('Không thể chuyển sang chính cơ sở hiện tại.', { serviceId: 'Không thể chuyển sang chính cơ sở hiện tại.' });
+        }
+        if (target.rootId !== ctx.rootId) {
+          throw validation('Chi nhánh không cùng chuỗi.', { serviceId: 'Chi nhánh không cùng chuỗi.' });
+        }
+        if (target.category !== ctx.category) {
+          throw validation('Dịch vụ không tương đương.', { serviceId: 'Dịch vụ không tương đương.' });
+        }
+        const rawSchedule = await models.schedule.getForProvider(target.providerId, date);
+        const sched = toScheduleCheck(rawSchedule);
+        if (!isSlotOpen(sched, date, time)) {
+          const msg = sched.daysOffSet.has(date)
+            ? 'Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.'
+            : 'Cơ sở không nhận lịch vào ngày/khung giờ này. Vui lòng chọn khung giờ khác.';
+          throw conflict(msg, { time: 'Cơ sở không nhận lịch vào ngày/khung giờ này. Vui lòng chọn khung giờ khác.' }, 'slot_closed');
+        }
+        if (preferredVetId) {
+          const vetAvail = await models.vetSchedule.getVetAvailabilityData(preferredVetId, target.providerId, date);
+          if (!vetAvail) {
+            throw validation('Bác sĩ được chọn không thuộc cơ sở này hoặc không còn hoạt động.', { preferredVetId: 'Bác sĩ không hợp lệ cho cơ sở này.' });
+          }
+          if (!isVetSlotOpen({ facilitySchedule: sched, ...vetAvail }, date, time)) {
+            throw conflict('Bác sĩ không làm việc vào khung giờ này. Vui lòng chọn bác sĩ hoặc khung giờ khác.', { preferredVetId: 'Bác sĩ không khả dụng.' }, 'vet_unavailable');
+          }
+        }
+      };
+
+      const res = await models.bookings.transferBranch({
+        bookingId: id,
+        ownerId,
+        toServiceId: serviceId,
+        date,
+        time,
+        preferredVetId,
+        guard,
+        // Chỉ mã cơ sở (≤ 50 ký tự mỗi mã) — không ghi ghi chú, tên thú cưng hay giá.
+        auditDetail: ({ ctx, target }) => JSON.stringify({ from: ctx.providerId, to: target.providerId })
+      });
+      if (!res.ok) {
+        if (res.reason === 'not_found' || res.reason === 'target_not_found') throw notFound('Không tìm thấy lịch hẹn này.');
+        if (res.reason === 'vet_slot_taken') {
+          throw conflict('Bác sĩ đã có lịch hẹn vào khung giờ này. Vui lòng chọn bác sĩ hoặc khung giờ khác.', { preferredVetId: 'Bác sĩ đã bận.' }, 'vet_slot_taken');
+        }
+        if (res.reason === 'pet_clash') {
+          const msg = 'Thú cưng đã có lịch hẹn vào khung giờ này. Vui lòng chọn giờ khác.';
+          throw conflict(msg, { time: msg });
+        }
+        const msg = 'Khung giờ này đã đủ chỗ. Vui lòng chọn khung giờ khác.';
+        throw conflict(msg, { time: msg });
+      }
+      return {
+        ...res.booking,
+        cancelWindowHours,
+        canReview: false,
+        transfer: { fromProviderName: res.fromProviderName, toProviderName: res.toProviderName }
+      };
     },
 
     async listForProvider(providerId, query = {}) {

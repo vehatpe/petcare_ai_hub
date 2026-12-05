@@ -137,4 +137,5 @@ node scripts/create-admin.js --email <email-admin> --name "<Họ và tên>" --ph
 - Tạo chỉ mục `IX_KC_Doc_Review (DocSlug, ReviewStatus)` để tăng tốc lọc tài liệu theo trạng thái.
 - **FK_KC_ReviewedBy (NO CASCADE):** Admin đã duyệt ít nhất một chunk không thể bị xóa cứng khỏi `Users` khi chunk còn tồn tại. Phải xóa chunk trước khi xóa user (các smoke script đã xử lý đúng thứ tự).
 
-
+## Migration 017: Chuyển lịch sang chi nhánh khác (`Booking_Transfers`)
+Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch trong cùng chuỗi cơ sở (cùng `COALESCE(ParentProviderId, ProviderId)`): cơ sở/dịch vụ/ngày/giờ/giá trước và sau, người thực hiện, thời điểm. `BookingId` có `ON DELETE CASCADE` (xóa lịch xóa luôn nhật ký chuyển của lịch đó); các khóa ngoại khác `NO ACTION`; `CK_BookingTransfers_Diff` chặn chuyển về cùng cơ sở. Số lần chuyển (`transferCount`) = số dòng theo `BookingId`, giới hạn 2 ở tầng service. Xem `database/migrations/README.md`.

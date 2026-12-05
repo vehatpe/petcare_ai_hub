@@ -8,6 +8,8 @@ module.exports = ({ bookingService }) => ({
   }),
   create: wrap(async (req, res) => ok(res, await bookingService.create(req.user.id, req.body), 'Đã gửi yêu cầu đặt lịch. Cơ sở sẽ xác nhận sớm.', 201)),
   cancel: wrap(async (req, res) => ok(res, await bookingService.cancel(req.user, req.params.id, req.body), 'Đã hủy lịch hẹn.')),
+  transferOptions: wrap(async (req, res) => ok(res, await bookingService.transferOptions(req.user.id, req.params.id), 'Thành công.')),
+  transferBranch: wrap(async (req, res) => ok(res, await bookingService.transferBranch(req.user.id, req.params.id, req.body), 'Đã chuyển lịch hẹn sang chi nhánh mới. Chi nhánh sẽ xác nhận lại.')),
   listForProvider: wrap(async (req, res) => {
     const { items, summary, meta } = await bookingService.listForProvider(req.user.providerId, req.query);
     return ok(res, { items, summary }, 'Thành công.', 200, meta);

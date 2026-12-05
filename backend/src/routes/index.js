@@ -86,6 +86,8 @@ function createRouter({ services, mw, config, models }) {
   r.get('/bookings', customer, c.booking.list);
   r.post('/bookings', customer, c.booking.create);
   r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
+  r.get('/bookings/:id/transfer-options', customer, uuidParam('id'), c.booking.transferOptions);
+  r.post('/bookings/:id/transfer-branch', customer, uuidParam('id'), c.booking.transferBranch);
   r.patch('/bookings/:id/cancel', authenticate, requireRole('customer', 'provider'), uuidParam('id'), c.booking.cancel);
   r.patch('/bookings/:id/confirm', provider, uuidParam('id'), c.booking.confirm);
   r.patch('/bookings/:id/complete', provider, uuidParam('id'), c.booking.complete);

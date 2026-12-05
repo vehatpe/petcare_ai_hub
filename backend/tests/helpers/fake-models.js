@@ -13,7 +13,7 @@ const { weekdayOf } = require('../../src/utils/time');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -48,6 +48,18 @@ function createFakeModels() {
     const sum = list.reduce((acc, r) => acc + Number(r.rating), 0);
     return { avg: Math.round((sum / list.length) * 10) / 10, count: list.length };
   };
+  /** Bản ghi chuyển mới nhất của lịch → { transferCount, transferredFrom } (chỉ khi trỏ tới cơ sở hiện tại của lịch). */
+  const transferInfo = (b) => {
+    const mine = s.transfers.filter((t) => t.bookingId === b.id);
+    const last = mine[mine.length - 1];
+    const from = last && last.toProviderId === b.providerId ? s.providers.find((p) => p.id === last.fromProviderId) : null;
+    return {
+      transferCount: mine.length,
+      transferredFrom: last && last.toProviderId === b.providerId
+        ? { providerId: last.fromProviderId, providerName: from ? from.name : null, at: last.createdAt }
+        : null
+    };
+  };
   const bookingOut = (b) => {
     if (!b) return null;
     const { ownerId, vetId, preferredVetId, ...rest } = b; // eslint-disable-line no-unused-vars
@@ -57,6 +69,8 @@ function createFakeModels() {
     return {
       ...clone(rest),
       providerIsSample: prov ? Boolean(prov.isSample) : false,
+      transferCount: transferInfo(b).transferCount,
+      transferredFrom: transferInfo(b).transferredFrom,
       confirmedAt: b.confirmedAt || null,
       completedAt: b.completedAt || null,
       cancelledAt: b.cancelledAt || null,
@@ -286,6 +300,7 @@ function createFakeModels() {
           vaccs: clone(s.vaccs),
           records: clone(s.records),
           bookings: clone(s.bookings),
+          transfers: clone(s.transfers),
           reviews: clone(s.reviews),
           chunks: clone(s.chunks),
           chatSessions: clone(s.chatSessions),
@@ -308,6 +323,7 @@ function createFakeModels() {
           s.vaccs.length = 0; s.vaccs.push(...snapshot.vaccs);
           s.records.length = 0; s.records.push(...snapshot.records);
           s.bookings.length = 0; s.bookings.push(...snapshot.bookings);
+          s.transfers.length = 0; s.transfers.push(...snapshot.transfers);
           s.reviews.length = 0; s.reviews.push(...snapshot.reviews);
           s.chunks.length = 0; s.chunks.push(...snapshot.chunks);
           s.chatSessions.length = 0; s.chatSessions.push(...snapshot.chatSessions);
@@ -1062,7 +1078,8 @@ function createFakeModels() {
           createdAt: b.createdAt,
           confirmedAt: b.confirmedAt || null,
           completedAt: b.completedAt || null,
-          noShowAt: b.noShowAt || null
+          noShowAt: b.noShowAt || null,
+          transferredFrom: transferInfo(b).transferredFrom
         };
       },
       async listByProvider(providerId, filters = {}, { offset = 0, limit = 20 } = {}) {
@@ -1097,6 +1114,86 @@ function createFakeModels() {
         filtered.sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id));
         const items = await Promise.all(filtered.slice(offset, offset + limit).map((b) => this.getByIdForProvider(b.id, providerId)));
         return { items, summary, total: filtered.length };
+      },
+      // ---------- B3c: chuyển lịch sang chi nhánh khác trong cùng chuỗi ----------
+      async getTransferContext(id, o) {
+        const b = s.bookings.find((x) => x.id === id && x.ownerId === o);
+        if (!b) return null;
+        const sv = s.services.find((x) => x.id === b.serviceId);
+        const pr = s.providers.find((x) => x.id === b.providerId);
+        return {
+          id: b.id, code: b.code, ownerId: b.ownerId, petId: b.petId || null, petName: b.petName,
+          serviceId: b.serviceId, providerId: b.providerId, vetId: b.vetId || null, preferredVetId: b.preferredVetId || null,
+          priceVnd: b.priceVnd, date: b.date, time: b.time, status: b.status, category: sv ? sv.category : null,
+          providerName: pr ? pr.name : null, providerIsActive: Boolean(pr && pr.isActive !== false),
+          rootId: pr ? (pr.parentProviderId || pr.id) : b.providerId,
+          transferCount: s.transfers.filter((t) => t.bookingId === b.id).length,
+          hasMedicalRecord: s.records.some((r) => r.bookingId === b.id)
+        };
+      },
+      async listTransferBranches({ rootId, excludeProviderId, category }) {
+        const out = [];
+        const provs = s.providers
+          .filter((p) => (p.parentProviderId || p.id) === rootId && p.id !== excludeProviderId && p.isActive !== false && !p.isSample)
+          .sort((a, b) => String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase()) || a.id.localeCompare(b.id));
+        for (const p of provs) {
+          const services = s.services
+            .filter((sv) => sv.providerId === p.id && sv.isActive !== false && !sv.isSample && sv.category === category)
+            .sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.id.localeCompare(b.id))
+            .map((sv) => ({ id: sv.id, name: sv.name, category: sv.category, priceVnd: sv.priceVnd, unit: sv.unit }));
+          if (services.length) out.push({ providerId: p.id, name: p.name, area: p.area || null, isCurrent: false, services });
+        }
+        return out;
+      },
+      async getTransferTarget(serviceId) {
+        const sv = s.services.find((x) => x.id === serviceId);
+        if (!sv) return null;
+        const p = s.providers.find((x) => x.id === sv.providerId);
+        if (!p) return null;
+        return {
+          serviceId: sv.id, serviceName: sv.name, category: sv.category, priceVnd: sv.priceVnd,
+          slotCapacity: sv.slotCapacity, serviceIsActive: sv.isActive !== false, serviceIsSample: Boolean(sv.isSample),
+          providerId: p.id, providerName: p.name, providerArea: p.area || '',
+          providerIsActive: p.isActive !== false, providerIsSample: Boolean(p.isSample), rootId: p.parentProviderId || p.id
+        };
+      },
+      /** Giả lập transaction + khóa hàng: mọi lần chuyển chạy tuần tự (tương đương UPDLOCK/HOLDLOCK). */
+      async transferBranch({ bookingId, ownerId, toServiceId, date, time, preferredVetId, guard, auditDetail }) {
+        return withVetLock('booking-transfer-global', async () => {
+          const ctx = await this.getTransferContext(bookingId, ownerId);
+          if (!ctx) return { ok: false, reason: 'not_found' };
+          const target = await this.getTransferTarget(toServiceId);
+          await guard({ ctx, target });
+          if (!target) return { ok: false, reason: 'target_not_found' };
+          const b = s.bookings.find((x) => x.id === bookingId);
+          if (preferredVetId && s.bookings.some((x) => x.id !== bookingId && isBookingHoldingVet(x, preferredVetId) && x.date === date && x.time === time)) {
+            return { ok: false, reason: 'vet_slot_taken' };
+          }
+          const live = s.bookings.filter((x) => x.id !== bookingId && x.date === date && x.time === time && x.status !== 'cancelled');
+          if (ctx.petId && live.some((x) => x.petId === ctx.petId)) return { ok: false, reason: 'pet_clash' };
+          if (live.filter((x) => x.serviceId === target.serviceId).length >= target.slotCapacity) return { ok: false, reason: 'full' };
+          const detail = auditDetail({ ctx, target });
+          const before = clone(b);
+          const auditLen = s.auditLogs.length;
+          try {
+            await models.audit.log({ actorUserId: ownerId, action: 'booking_transfer', targetType: 'booking', targetId: bookingId, detail });
+          } catch (err) {
+            s.auditLogs.length = auditLen;
+            throw err;
+          }
+          Object.assign(b, {
+            providerId: target.providerId, serviceId: target.serviceId, serviceName: target.serviceName,
+            providerName: `${target.providerName} (${target.providerArea})`, priceVnd: target.priceVnd,
+            date, time, status: 'pending', vetId: null, preferredVetId: preferredVetId || null, confirmedAt: null
+          });
+          s.transfers.push({
+            id: `tr-${s.transfers.length + 1}`, bookingId, fromProviderId: before.providerId, toProviderId: target.providerId,
+            fromServiceId: before.serviceId, toServiceId: target.serviceId, fromDate: before.date, fromTime: before.time,
+            toDate: date, toTime: time, fromPriceVnd: before.priceVnd, toPriceVnd: target.priceVnd, actorUserId: ownerId,
+            createdAt: tick()
+          });
+          return { ok: true, booking: bookingOut(b), fromProviderName: ctx.providerName, toProviderName: target.providerName };
+        });
       },
       async hasMedicalRecordForBooking(bookingId, vetId) {
         return (s.medicalRecords || []).some((r) => r.bookingId === bookingId && r.vetId === vetId);
