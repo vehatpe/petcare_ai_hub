@@ -90,8 +90,8 @@ test('auth', async (t) => {
     user.rejectReason = null;
   });
 
-  await t.test('vet/admin cannot self-register', async () => {
-    for (const role of ['vet', 'admin', 'whatever']) {
+  await t.test('admin cannot self-register (vet: B3d cho phép, xem independent-vet.test.js)', async () => {
+    for (const role of ['admin', 'whatever']) {
       const r = await call('POST', '/auth/register', { body: { ...base, role, email: `${role}@example.com`, phone: '0944444444' } });
       assert.equal(r.status, 422, role);
       assert.ok(r.body.errors.role);

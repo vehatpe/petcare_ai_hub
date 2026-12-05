@@ -129,6 +129,21 @@ function createFakeModels() {
     };
   };
 
+  // Mô phỏng CK_Users_ProviderLink (migration 018): role × status × ProviderId.
+  // `lenientProvider`: nhiều fixture có từ trước B3d tạo provider active không ProviderId qua users.create;
+  // chỉ nới nhánh đó ở INSERT, mọi nhánh khác và mọi UPDATE đều kiểm nghiêm.
+  const assertProviderLink = (u, { lenientProvider = false } = {}) => {
+    const hasP = Boolean(u.providerId);
+    const ok = (u.role === 'provider' && (u.status !== 'active' || hasP || lenientProvider))
+      || (u.role !== 'vet' && u.role !== 'provider' && !hasP)
+      || u.role === 'vet';
+    if (!ok) {
+      const err = new Error('The UPDATE/INSERT statement conflicted with the CHECK constraint "CK_Users_ProviderLink".');
+      err.number = 547;
+      throw err;
+    }
+  };
+
   const models = {
     users: {
       async create(u, runner) { // eslint-disable-line no-unused-vars
@@ -146,6 +161,7 @@ function createFakeModels() {
           orgLicenseNo: u.orgLicenseNo || null,
           orgTaxCode: u.orgTaxCode || null
         };
+        assertProviderLink(userObj, { lenientProvider: true });
         s.users.push(clone(userObj));
         return userOut(userObj);
       },
@@ -244,6 +260,7 @@ function createFakeModels() {
             delete out.tokenVersion;
             delete out.orgLicenseNo;
             delete out.orgTaxCode;
+            if (u.role === 'vet') out.licenseNo = u.orgLicenseNo || null; // khớp admin.model.mapUser
             if (u.role === 'provider') {
               let licenseNo = null;
               let taxCode = null;
@@ -387,6 +404,7 @@ function createFakeModels() {
       async updateUserApproval(tx, { userId, providerId, approvedBy, approvedAt }) {
         const u = s.users.find((x) => x.id === userId);
         if (u) {
+          assertProviderLink({ ...u, providerId, status: 'active' });
           u.providerId = providerId;
           u.status = 'active';
           u.approvedBy = approvedBy;
@@ -405,6 +423,7 @@ function createFakeModels() {
       async updateUserStatus(tx, userId, status, incrementTokenVersion = false) {
         const u = s.users.find((x) => x.id === userId);
         if (u) {
+          assertProviderLink({ ...u, status });
           u.status = status;
           if (incrementTokenVersion) {
             u.tokenVersion = (u.tokenVersion || 0) + 1;

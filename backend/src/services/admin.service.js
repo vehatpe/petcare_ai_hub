@@ -85,16 +85,32 @@ function createAdminService({ models, config, storageService, clock = () => new 
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần duyệt.');
 
-        if (user.role !== 'provider') {
-          throw new AppError(400, 'invalid_role', 'Chỉ có thể phê duyệt tài khoản đối tác (provider).');
+        if (user.role !== 'provider' && user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ có thể phê duyệt tài khoản đối tác (provider) hoặc bác sĩ độc lập (vet).');
         }
 
         if (user.status === 'active') {
-          throw conflict('Tài khoản đối tác này đã được duyệt trước đó.');
+          throw conflict('Tài khoản này đã được duyệt trước đó.');
         }
 
         if (user.status !== 'pending') {
           throw conflict('Chỉ có thể phê duyệt tài khoản đang ở trạng thái chờ duyệt (pending).');
+        }
+
+        if (user.role === 'vet') {
+          if (user.providerId) {
+            throw conflict('Bác sĩ này đã thuộc một cơ sở nên không thuộc luồng duyệt bác sĩ độc lập.');
+          }
+          const vetApprovedAt = clock().toISOString();
+          await adminModel.updateUserApproval(tx, { userId, providerId: null, approvedBy: adminId, approvedAt: vetApprovedAt });
+          await adminModel.logAudit(tx, {
+            actorUserId: adminId,
+            action: 'approve_vet',
+            targetType: 'user',
+            targetId: userId,
+            detail: null
+          });
+          return { id: userId, role: 'vet', status: 'active', providerId: null, approvedBy: adminId, approvedAt: vetApprovedAt };
         }
 
         const orgArea = (area !== undefined && area !== null && String(area).trim())
@@ -197,7 +213,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
 
         await adminModel.logAudit(tx, {
           actorUserId: adminId,
-          action: 'reject_user',
+          action: user.role === 'vet' ? 'reject_vet' : 'reject_user',
           targetType: 'user',
           targetId: userId,
           detail: JSON.stringify({ reason: rejectReason })
@@ -262,12 +278,12 @@ function createAdminService({ models, config, storageService, clock = () => new 
         }
 
         if (user.role === 'vet') {
-          if (!user.providerId) {
-            throw conflict('Bác sĩ chưa được gán vào cơ sở đối tác nào.');
-          }
-          const providerActive = await adminModel.isProviderActive(tx, user.providerId);
-          if (!providerActive) {
-            throw conflict('Cơ sở của bác sĩ này đang bị khóa; hãy mở khóa cơ sở trước.');
+          // Bác sĩ độc lập (ProviderId NULL) không phụ thuộc cơ sở nào.
+          if (user.providerId) {
+            const providerActive = await adminModel.isProviderActive(tx, user.providerId);
+            if (!providerActive) {
+              throw conflict('Cơ sở của bác sĩ này đang bị khóa; hãy mở khóa cơ sở trước.');
+            }
           }
         }
 

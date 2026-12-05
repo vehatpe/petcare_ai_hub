@@ -31,3 +31,17 @@ HAVING COUNT(*) > 1;
 - Chỉ mục `IX_BookingTransfers_Booking (BookingId, CreatedAt)` và `IX_BookingTransfers_To (ToProviderId, CreatedAt)`.
 - Idempotent (`IF OBJECT_ID ... IS NULL`, mỗi chỉ mục một batch có điều kiện). Không sửa migration 001–016. Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`.
 
+### 018_Independent_Vet.sql (B3d)
+- Thay `CK_Users_ProviderLink` (không thêm cột): `provider` khi `active` bắt buộc có `ProviderId`; `vet` được `ProviderId` NULL (bác sĩ độc lập) hoặc có giá trị (cơ sở chính); `customer`/`admin` không được có `ProviderId`. Dùng `OrgLicenseNo`/`OrgArea` có sẵn để lưu hồ sơ đăng ký của bác sĩ độc lập.
+- Idempotent: đọc `sys.check_constraints`; chỉ khi còn là bản cũ (004) mới kiểm tra dữ liệu → `DROP` → `ADD ... WITH CHECK`, mỗi bước một batch `GO`. Chạy lại khi đã là bản 018 thì không làm gì.
+- `THROW 51018` nếu có `Users` vi phạm định nghĩa mới. Truy vấn chẩn đoán chỉ-đọc:
+```sql
+SELECT UserId, Role, Status, ProviderId
+FROM dbo.Users
+WHERE NOT (
+  (Role = 'provider' AND (Status <> 'active' OR ProviderId IS NOT NULL))
+  OR (Role NOT IN ('vet', 'provider') AND ProviderId IS NULL)
+  OR (Role = 'vet')
+);
+```
+- Không sửa migration 001–017. Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`.
