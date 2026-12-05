@@ -86,7 +86,7 @@ function validateRegister(input) {
     taxCode: null
   };
   const errors = {};
-  if (role !== 'customer' && role !== 'provider') errors.role = 'Chỉ có thể đăng ký tài khoản chủ nuôi hoặc đối tác. Tài khoản bác sĩ/quản trị do hệ thống cấp.';
+  if (role !== 'customer' && role !== 'provider' && role !== 'vet') errors.role = 'Chỉ có thể đăng ký tài khoản chủ nuôi, đối tác hoặc bác sĩ độc lập. Tài khoản quản trị do hệ thống cấp.';
   const nameErr = fullNameError(value.fullName);
   if (nameErr) errors.fullName = nameErr;
   if (!EMAIL_RE.test(value.email) || value.email.length > 254) errors.email = 'Email chưa đúng định dạng, ví dụ: ten@gmail.com.';
@@ -103,6 +103,22 @@ function validateRegister(input) {
     const legal = parseLegalInfo(input, errors);
     value.licenseNo = legal.licenseNo;
     value.taxCode = legal.taxCode;
+  } else if (role === 'vet') {
+    // Bác sĩ độc lập: không có thông tin cơ sở/thuế (từ chối rõ ràng thay vì bỏ qua)
+    value.orgName = '';
+    value.orgType = '';
+    if (str(input.orgName).trim()) errors.orgName = 'Bác sĩ độc lập không khai báo tên cơ sở.';
+    if (str(input.orgType).trim()) errors.orgType = 'Bác sĩ độc lập không khai báo loại hình cơ sở.';
+    if (input.taxCode !== undefined && input.taxCode !== null && str(input.taxCode).trim() !== '') {
+      errors.taxCode = 'Mã số thuế chỉ áp dụng cho tài khoản đối tác.';
+    }
+    const lic = parseLegalField('licenseNo', input.licenseNo, errors);
+    if (!errors.licenseNo) {
+      if (!lic) errors.licenseNo = 'Vui lòng nhập số giấy phép hành nghề.';
+      else value.licenseNo = lic;
+    }
+    if (!value.orgArea) errors.orgArea = 'Vui lòng nhập khu vực hoạt động.';
+    else if (value.orgArea.length > 100) errors.orgArea = 'Khu vực tối đa 100 ký tự.';
   } else {
     if (input.licenseNo !== undefined && input.licenseNo !== null && str(input.licenseNo).trim() !== '') {
       errors.licenseNo = 'Thông tin pháp lý chỉ áp dụng cho tài khoản đối tác.';

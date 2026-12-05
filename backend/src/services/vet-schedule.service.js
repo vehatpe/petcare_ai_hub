@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { notFound, validation, conflict } = require('../utils/errors');
+const { notFound, validation, conflict, AppError } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/validators');
 const { todayInTz, isValidYmd, addDays } = require('../utils/time');
 const {
@@ -107,16 +107,31 @@ function toWeeklySlotMap(custom, weeklyRows) {
 }
 
 function createVetScheduleService({ models, config, clock = () => new Date() }) {
-  function resolveProviderId(actor, rawProviderId) {
+  /**
+   * Cơ sở được thao tác: providerId truyền vào > cơ sở chính (Users.ProviderId) > (chỉ GET) liên kết active
+   * đầu tiên theo DecidedAt tăng dần rồi ProviderId. Bác sĩ độc lập không có cơ sở chính.
+   */
+  async function resolveProviderId(actor, rawProviderId, { forWrite = false } = {}) {
     const pid = typeof rawProviderId === 'string' && rawProviderId.trim()
       ? rawProviderId.trim()
       : actor.providerId;
-    if (!pid) throw notFound('Không tìm thấy liên kết cơ sở.');
-    return pid;
+    if (pid) return pid;
+    if (forWrite) {
+      throw validation('Vui lòng chọn cơ sở cần cập nhật lịch.', { providerId: 'Vui lòng chọn cơ sở.' });
+    }
+    const links = (await models.vetFacilities.listByVet(actor.id)).filter((l) => l.status === 'active');
+    links.sort((x, y) => {
+      const dx = x.decidedAt ? new Date(x.decidedAt).getTime() : 0;
+      const dy = y.decidedAt ? new Date(y.decidedAt).getTime() : 0;
+      if (dx !== dy) return dx - dy;
+      return String(x.providerId) < String(y.providerId) ? -1 : 1;
+    });
+    if (!links.length) throw new AppError(404, 'no_active_link', 'Bạn chưa có liên kết cơ sở nào đang hoạt động.');
+    return links[0].providerId;
   }
 
   async function getSchedule(actor, query = {}) {
-    const providerId = resolveProviderId(actor, query.providerId);
+    const providerId = await resolveProviderId(actor, query.providerId);
     const today = todayInTz(clock(), config.timezone);
 
     const vetFac = await models.vetSchedule.getForVetFacility(actor.id, providerId);
@@ -149,7 +164,7 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
   }
 
   async function updateSchedule(actor, body) {
-    const providerId = resolveProviderId(actor, body?.providerId);
+    const providerId = await resolveProviderId(actor, body?.providerId, { forWrite: true });
     const { errors, value } = validateScheduleInput(body);
     if (Object.keys(errors).length || !value) {
       throw validation('Dữ liệu lịch làm việc không hợp lệ.', errors);

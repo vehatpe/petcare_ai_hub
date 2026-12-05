@@ -71,8 +71,8 @@ function createAuthService({ models, config, storageService, logger = console, c
         passwordHash: await bcrypt.hash(value.password, config.bcryptCost),
         orgName: value.role === 'provider' ? value.orgName : null,
         orgType: value.role === 'provider' ? value.orgType : null,
-        orgArea: value.role === 'provider' ? value.orgArea : null,
-        orgLicenseNo: value.role === 'provider' ? value.licenseNo : null,
+        orgArea: value.role !== 'customer' ? value.orgArea : null,
+        orgLicenseNo: value.role !== 'customer' ? value.licenseNo : null,
         orgTaxCode: value.role === 'provider' ? value.taxCode : null,
         createdAt: clock().toISOString()
       };
@@ -100,10 +100,14 @@ function createAuthService({ models, config, storageService, logger = console, c
       if (!user) { await bcrypt.compare(password, dummyHash); throw generic; }
       if (!(await bcrypt.compare(password, user.passwordHash))) throw generic;
       if (user.status === 'pending') {
+        if (user.role === 'vet') {
+          throw new AppError(403, 'pending', 'Tài khoản bác sĩ của bạn đang chờ quản trị viên phê duyệt. Chúng tôi sẽ liên hệ qua email hoặc số điện thoại đã đăng ký.');
+        }
         throw new AppError(403, 'pending', 'Tài khoản đối tác của bạn đang chờ quản trị viên phê duyệt. Chúng tôi sẽ liên hệ qua email hoặc số điện thoại đã đăng ký.');
       }
       if (user.status === 'rejected') {
         const detail = user.rejectReason ? ` Lý do: ${user.rejectReason}` : '';
+        if (user.role === 'vet') throw new AppError(403, 'rejected', `Hồ sơ bác sĩ đã bị từ chối.${detail}`);
         throw new AppError(403, 'rejected', `Hồ sơ đối tác đã bị từ chối.${detail}`);
       }
       if (user.status === 'disabled') {

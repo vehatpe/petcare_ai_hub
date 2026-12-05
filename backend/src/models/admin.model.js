@@ -22,6 +22,10 @@ const mapUser = (r) => {
   let licenseNo;
   let taxCode;
 
+  if (r.Role === 'vet') {
+    licenseNo = r.OrgLicenseNo || null; // chỉ admin gọi mapUser này
+  }
+
   if (isProv) {
     if (r.ProviderId) {
       licenseNo = r.ProvLicenseNo || null;
@@ -49,6 +53,8 @@ const mapUser = (r) => {
     mustChangePassword: Boolean(r.MustChangePassword),
     rejectReason: r.RejectReason || null
   };
+
+  if (r.Role === 'vet') out.licenseNo = licenseNo;
 
   if (isProv) {
     out.licenseNo = licenseNo;
@@ -212,7 +218,7 @@ module.exports = (db) => ({
        WHERE UserId = @userId`,
       {
         userId: [T.guid, userId],
-        providerId: [T.vstr(50), providerId],
+        providerId: [T.vstr(50), providerId || null],
         approvedBy: [T.guid, approvedBy],
         approvedAt: [T.dt, approvedAt]
       }
