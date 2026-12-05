@@ -18,6 +18,7 @@ const TARGET_JS = [
   'frontend/js/pages/booking-flow.js',
   'frontend/js/components/rating.js',
   'frontend/js/pages/dashboard-customer.js',
+  'frontend/js/pages/booking-transfer-panel.js',
   'frontend/js/pages/providers.js',
   'frontend/js/pages/services.js',
   'frontend/js/pages/provider-reviews.js'

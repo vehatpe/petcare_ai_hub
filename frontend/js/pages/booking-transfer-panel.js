@@ -1,0 +1,522 @@
+/**
+ * PetCare AI Hub - Bảng "Chuyển chi nhánh" nội tuyến trong thẻ lịch của khách
+ *
+ * Khả năng chuyển, danh sách chi nhánh cùng chuỗi, dịch vụ tương đương và khung giờ đều do MÁY CHỦ trả;
+ * client không tự suy luật chuỗi/tương đương/khả dụng. Mỗi lúc chỉ MỘT bảng mở.
+ *
+ * Dùng bởi dashboard-customer.js:
+ *   const transfer = BookingTransferPanel.create({ listEl, getItems, replaceItem, rerender, reloadList, onTransferred });
+ *   transfer.button(b)   -> HTML nút "Chuyển chi nhánh" (chỉ lịch pending/confirmed)
+ *   transfer.section(b)  -> HTML bảng đang mở của lịch này ('' nếu không mở)
+ *
+ * Exposed as window.BookingTransferPanel
+ */
+(function () {
+  'use strict';
+
+  const esc = Fmt.esc;
+
+  const TRANSFER_NOTE = 'Lịch sẽ chuyển về trạng thái chờ xác nhận tại chi nhánh mới.';
+
+  /** Thông điệp theo `reason` do máy chủ trả khi transferable = false. */
+  function reasonMessage(reason, maxTransfers) {
+    switch (reason) {
+      case 'status': return 'Lịch này không còn chuyển được.';
+      case 'too_late': return 'Lịch sát giờ hẹn nên không thể chuyển chi nhánh.';
+      case 'no_branches': return 'Chưa có chi nhánh nào cùng chuỗi có dịch vụ tương đương.';
+      case 'limit': return `Mỗi lịch chỉ được chuyển tối đa ${Number(maxTransfers) || 2} lần.`;
+      default: return 'Lịch này hiện không chuyển được.';
+    }
+  }
+
+  /** Nhãn lý do khung giờ không khả dụng (theo `reason` của máy chủ). */
+  const SLOT_REASON_LABELS = {
+    past: 'đã qua giờ',
+    full: 'kín chỗ',
+    closed: 'cơ sở không nhận lịch',
+    day_off: 'cơ sở nghỉ'
+  };
+  const VET_SLOT_REASON_LABELS = {
+    past: 'đã qua giờ',
+    full: 'Hết chỗ',
+    closed: 'cơ sở không nhận lịch',
+    day_off: 'cơ sở nghỉ',
+    vet_off: 'Bác sĩ không làm việc',
+    vet_busy: 'Bác sĩ đã có lịch'
+  };
+
+  const PAGE_STATUSES = ['pending', 'confirmed'];
+  const SERVER_STATE_CODES = ['not_transferable', 'transfer_too_late', 'transfer_limit'];
+
+  function slotLabel(t) {
+    const h = Number(String(t).split(':')[0]);
+    return `${t} ${h < 12 ? 'Sáng' : h < 18 ? 'Chiều' : 'Tối'}`;
+  }
+
+  const moneyPlain = (n) => `${new Intl.NumberFormat('vi-VN').format(Math.abs(n))}đ`;
+
+  /** Chênh lệch giá dịch vụ mới so với giá của lịch hiện tại (chữ, không chỉ màu). */
+  function priceDiffText(newPrice, currentPrice) {
+    const a = Number(newPrice);
+    const b = Number(currentPrice);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return '';
+    const diff = a - b;
+    if (diff === 0) return 'Giá không đổi';
+    return diff > 0 ? `+${moneyPlain(diff)}` : `−${moneyPlain(diff)}`;
+  }
+
+  function create({ listEl, getItems, replaceItem, rerender, reloadList, onTransferred }) {
+    let st = null;          // trạng thái bảng đang mở (hoặc null)
+    let optionsToken = 0;   // chống phản hồi lệch thứ tự
+    let slotsToken = 0;
+    let vetsToken = 0;
+    let submitting = false;
+
+    const findBooking = (id) => (getItems() || []).find((x) => String(x.id) === String(id)) || null;
+
+    /* ---------- Truy xuất theo lựa chọn hiện tại ---------- */
+    const branches = () => (st && st.opts && Array.isArray(st.opts.branches) ? st.opts.branches : []);
+    const selectedBranch = () => (st && st.branchId ? branches().find((x) => x.providerId === st.branchId) || null : null);
+    const selectedService = () => {
+      const br = selectedBranch();
+      return br && st.serviceId ? (br.services || []).find((s) => s.id === st.serviceId) || null : null;
+    };
+    const selectedVet = () => (st && st.vetId ? st.vets.find((v) => v.vetId === st.vetId) || null : null);
+    const vetChoiceVisible = () => Boolean(st) && st.vetsState === 'ready' && st.vets.length > 0;
+    const currentSlots = () => {
+      const v = selectedVet();
+      return v ? (v.slots || []) : st.slots;
+    };
+    const isDateValid = () => Boolean(st.date) && st.date >= Fmt.todayIso();
+    const isReady = () => Boolean(st && st.opts && st.opts.transferable && selectedService() && isDateValid() && st.time && st.vetsState !== 'loading' && !st.busy);
+
+    /* ---------- Vẽ lại (giữ tiêu điểm bàn phím) ---------- */
+    function activeKey() {
+      const a = typeof document !== 'undefined' ? document.activeElement : null;
+      if (!a || typeof a.getAttribute !== 'function') return null;
+      return a.getAttribute('data-xfer-key');
+    }
+
+    function restoreFocus(key) {
+      if (!key || typeof listEl.querySelectorAll !== 'function') return;
+      const nodes = listEl.querySelectorAll('[data-xfer-key]');
+      for (const n of nodes) {
+        if (n.getAttribute('data-xfer-key') === key && typeof n.focus === 'function' && !n.disabled) { n.focus(); return; }
+      }
+    }
+
+    function paint(focusKey) {
+      const key = focusKey !== undefined ? focusKey : activeKey();
+      rerender();
+      restoreFocus(key);
+    }
+
+    /* ---------- Tải bất đồng bộ (mỗi loại có token riêng) ---------- */
+    async function loadOptions({ keepSelection = false } = {}) {
+      if (!st) return;
+      const cur = st;
+      const token = ++optionsToken;
+      if (!keepSelection) { cur.phase = 'loading'; cur.error = ''; paint('title'); }
+      try {
+        const data = await BookingTransferService.options(cur.bookingId);
+        if (token !== optionsToken || st !== cur) return;
+        cur.opts = data || { transferable: false, reason: 'status', branches: [] };
+        cur.phase = 'ready';
+        if (cur.branchId && !selectedBranch()) { cur.branchId = null; cur.serviceId = null; cur.time = null; resetSlots(); resetVets(); }
+        else if (cur.serviceId && !selectedService()) { cur.serviceId = null; cur.time = null; resetSlots(); resetVets(); }
+      } catch (err) {
+        if (token !== optionsToken || st !== cur) return;
+        if (err && err.status === 404) { gone(); return; }
+        cur.phase = 'error';
+        cur.optionsError = (err && err.message) || 'Không tải được thông tin chuyển chi nhánh.';
+      }
+      paint();
+    }
+
+    function resetSlots() { slotsToken += 1; st.slots = []; st.slotsState = 'idle'; }
+    function resetVets() { vetsToken += 1; st.vets = []; st.vetsState = 'idle'; st.vetId = null; }
+
+    async function loadSlots() {
+      if (!st || !st.serviceId || !isDateValid()) return;
+      const cur = st;
+      const token = ++slotsToken;
+      cur.slotsState = 'loading';
+      paint();
+      try {
+        const data = await Catalog.slots(cur.serviceId, cur.date);
+        if (token !== slotsToken || st !== cur) return;
+        cur.slots = Array.isArray(data) ? data : [];
+        cur.slotsState = 'ready';
+      } catch (err) {
+        if (token !== slotsToken || st !== cur) return;
+        cur.slots = [];
+        cur.slotsState = 'error';
+      }
+      dropUnavailableTime();
+      paint();
+    }
+
+    async function loadVets() {
+      if (!st || !st.serviceId || !isDateValid()) return;
+      const cur = st;
+      const token = ++vetsToken;
+      cur.vetsState = 'loading';
+      let failed = false;
+      let data = [];
+      try {
+        const res = await Catalog.vets(cur.serviceId, cur.date);
+        data = (res && Array.isArray(res.vets)) ? res.vets : [];
+      } catch (err) {
+        failed = true;
+      }
+      if (token !== vetsToken || st !== cur) return;
+      cur.vets = data;
+      cur.vetsState = failed ? 'error' : 'ready';
+      if (cur.vetId && !selectedVet()) cur.vetId = null; // bác sĩ không còn trong danh sách: cơ sở sắp xếp
+      dropUnavailableTime();
+      paint();
+    }
+
+    /** Giờ đã chọn không còn khả dụng trong lưới đang hiển thị -> bỏ chọn. */
+    function dropUnavailableTime() {
+      if (!st || !st.time) return;
+      const ready = selectedVet() || st.slotsState === 'ready';
+      if (!ready) return;
+      if (!currentSlots().some((t) => t.time === st.time && t.available)) {
+        st.time = null;
+        st.notice = 'Khung giờ đã chọn không còn khả dụng. Vui lòng chọn khung giờ khác.';
+      }
+    }
+
+    /** Đổi dịch vụ/ngày: tải lại khung giờ + bác sĩ. `keepVet`: giữ bác sĩ đã chọn nếu vẫn còn trong danh sách mới. */
+    function refreshAvailability({ keepVet = false } = {}) {
+      const vetId = keepVet ? st.vetId : null;
+      resetSlots();
+      resetVets();
+      st.vetId = vetId;
+      if (st.serviceId && isDateValid()) { loadSlots(); loadVets(); }
+    }
+
+    /* ---------- Mở / đóng ---------- */
+    function open(bookingId) {
+      if (st && st.bookingId === bookingId) return; // đã mở: không gọi lại API
+      st = {
+        bookingId, phase: 'loading', opts: null, optionsError: '',
+        branchId: null, serviceId: null, date: '', time: null, vetId: null,
+        slots: [], slotsState: 'idle', vets: [], vetsState: 'idle',
+        busy: false, error: '', notice: '', fieldErrors: {}
+      };
+      slotsToken += 1; vetsToken += 1;
+      loadOptions();
+    }
+
+    function close(focusBookingId) {
+      const id = focusBookingId || (st && st.bookingId);
+      st = null;
+      optionsToken += 1; slotsToken += 1; vetsToken += 1;
+      paint(id ? `open:${id}` : null);
+    }
+
+    /** 404: lịch hoặc dịch vụ không còn -> thông báo, đóng bảng, tải lại danh sách từ trang đầu. */
+    function gone() {
+      st = null;
+      optionsToken += 1; slotsToken += 1; vetsToken += 1;
+      Toast.show({ title: 'Không chuyển được lịch', message: 'Lịch hẹn hoặc dịch vụ không còn khả dụng', type: 'danger' });
+      reloadList();
+    }
+
+    /* ---------- Gửi ---------- */
+    function confirmText(b, branch, service) {
+      const vet = selectedVet();
+      const diff = priceDiffText(service.priceVnd, b.priceVnd);
+      const parts = [
+        `Chuyển lịch từ ${b.providerName} sang ${branch.name}${branch.area ? ` (${branch.area})` : ''}.`,
+        `Dịch vụ: ${service.name}.`,
+        `Thời gian: ${Fmt.dateLong(st.date)} lúc ${st.time}.`,
+        `Giá: ${Fmt.vnd(service.priceVnd)} / ${service.unit}${diff ? ` (${diff})` : ''}.`
+      ];
+      if (vet) parts.push(`Bác sĩ ưu tiên: ${vet.fullName}.`);
+      parts.push('Lịch sẽ cần chi nhánh mới xác nhận lại.');
+      return parts.join(' ');
+    }
+
+    async function submit() {
+      if (!st || submitting || !isReady()) return;
+      const cur = st;
+      const b = findBooking(cur.bookingId);
+      const branch = selectedBranch();
+      const service = selectedService();
+      if (!b || !branch || !service) return;
+      submitting = true;
+      try {
+        const ok = await Dialog.confirm({
+          title: 'Chuyển lịch sang chi nhánh mới?',
+          text: confirmText(b, branch, service),
+          confirmLabel: 'Xác nhận chuyển',
+          cancelLabel: 'Giữ lịch hiện tại',
+          danger: false
+        });
+        if (!ok || st !== cur) return;
+
+        cur.busy = true;
+        cur.error = '';
+        cur.fieldErrors = {};
+        paint();
+        const body = { serviceId: cur.serviceId, date: cur.date, time: cur.time };
+        if (vetChoiceVisible() && cur.vetId) body.preferredVetId = cur.vetId;
+        let dto;
+        try {
+          dto = await BookingTransferService.transfer(cur.bookingId, body);
+        } catch (err) {
+          cur.busy = false;
+          handleError(cur, err);
+          return;
+        }
+        // Thành công: thay item bằng DTO máy chủ trả (giữ vị trí/trang tải), đóng bảng.
+        const toName = (dto && dto.transfer && dto.transfer.toProviderName) || branch.name;
+        replaceItem(dto);
+        st = null;
+        optionsToken += 1; slotsToken += 1; vetsToken += 1;
+        paint(`open:${cur.bookingId}`);
+        Toast.show({
+          title: 'Đã chuyển lịch',
+          message: `Đã chuyển lịch sang ${toName}. Chi nhánh sẽ xác nhận lại lịch của bạn.`,
+          type: 'success'
+        });
+        if (typeof onTransferred === 'function') onTransferred(dto);
+      } finally {
+        submitting = false;
+      }
+    }
+
+    function handleError(cur, err) {
+      if (st !== cur) return;
+      const status = err && err.status;
+      const code = err && err.code;
+      const message = (err && err.message) || 'Chưa chuyển được lịch. Vui lòng thử lại.';
+      if (status === 404) { gone(); return; }
+      if (status === 422 && err.errors && Object.keys(err.errors).length) {
+        cur.fieldErrors = { ...err.errors };
+        if (cur.fieldErrors.preferredVetId) cur.vetId = null; // bác sĩ không hợp lệ: về "Để cơ sở sắp xếp"
+        const known = ['serviceId', 'date', 'time', 'preferredVetId'];
+        cur.error = Object.keys(err.errors).some((k) => known.includes(k)) ? '' : message;
+        paint();
+        return;
+      }
+      if (status === 409 && SERVER_STATE_CODES.includes(code)) {
+        cur.error = message;
+        paint();
+        loadOptions({ keepSelection: true });
+        return;
+      }
+      if (status === 409) {
+        // slot_closed / kín chỗ / vet_unavailable / vet_slot_taken / thú cưng trùng giờ:
+        // giữ chi nhánh + dịch vụ + ngày, bỏ giờ, tải lại khung giờ và bác sĩ.
+        cur.error = message;
+        cur.fieldErrors = {};
+        cur.time = null;
+        paint();
+        if (cur.serviceId && isDateValid()) { loadSlots(); loadVets(); }
+        return;
+      }
+      cur.error = message;
+      paint();
+    }
+
+    /* ---------- Sự kiện (uỷ quyền trên danh sách lịch) ---------- */
+    listEl.addEventListener('click', (e) => {
+      const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-action]') : null;
+      const action = btn && btn.dataset ? btn.dataset.action : '';
+      if (!action || action.indexOf('xfer-') !== 0) return;
+      const id = btn.dataset.bookingId;
+      if (action === 'xfer-open') { if (id) open(id); return; }
+      if (!st) return;
+      if (action === 'xfer-close') { close(); return; }
+      if (action === 'xfer-retry') { loadOptions(); return; }
+      if (action === 'xfer-slots-retry') { loadSlots(); return; }
+      if (action === 'xfer-submit') { submit(); }
+    });
+
+    listEl.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!st || !t || typeof t.name !== 'string' || t.name.indexOf('xfer-') !== 0 || st.busy || submitting) return;
+      st.error = '';
+      st.notice = '';
+      if (t.name === 'xfer-branch') {
+        st.branchId = t.value || null;
+        st.serviceId = null; st.time = null; st.fieldErrors = {};
+        resetSlots(); resetVets();
+        paint();
+      } else if (t.name === 'xfer-service') {
+        st.serviceId = t.value || null;
+        st.time = null; st.fieldErrors = {};
+        refreshAvailability();
+        paint();
+      } else if (t.name === 'xfer-date') {
+        st.date = t.value || '';
+        st.time = null; delete st.fieldErrors.date; delete st.fieldErrors.time;
+        if (st.date && !isDateValid()) st.fieldErrors.date = 'Vui lòng chọn ngày từ hôm nay trở đi.';
+        refreshAvailability({ keepVet: true });
+        paint();
+      } else if (t.name === 'xfer-time') {
+        st.time = t.value || null;
+        delete st.fieldErrors.time;
+        paint();
+      } else if (t.name === 'xfer-vet') {
+        st.vetId = t.value || null;
+        delete st.fieldErrors.preferredVetId;
+        if (st.vetId) { dropUnavailableTime(); paint(); } else { loadSlots(); paint(); }
+      }
+    });
+
+    /* ---------- Giao diện ---------- */
+    function button(b) {
+      if (!PAGE_STATUSES.includes(b.status)) return '';
+      if (st && st.bookingId === b.id) return '';
+      return `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-open" data-booking-id="${esc(b.id)}" data-xfer-key="open:${esc(b.id)}">Chuyển chi nhánh</button>`;
+    }
+
+    const fieldError = (msg) => (msg ? `<p class="form-error xfer-error" role="alert">${esc(msg)}</p>` : '');
+
+    function renderBranches(b) {
+      const options = branches().map((br) => `
+        <label class="xfer-option${br.providerId === st.branchId ? ' selected' : ''}">
+          <input type="radio" name="xfer-branch" value="${esc(br.providerId)}" data-xfer-key="branch:${esc(br.providerId)}"${br.providerId === st.branchId ? ' checked' : ''}>
+          <span class="xfer-option-text"><strong>${esc(br.name)}</strong>${br.area ? `<span class="xfer-option-sub">${esc(br.area)}</span>` : ''}</span>
+        </label>`).join('');
+      return `
+        <fieldset class="xfer-fieldset">
+          <legend class="xfer-legend">Chi nhánh mới</legend>
+          <div class="xfer-options">${options}</div>
+        </fieldset>`;
+    }
+
+    function renderServices(b) {
+      const br = selectedBranch();
+      if (!br) return '';
+      const options = (br.services || []).map((s) => {
+        const diff = priceDiffText(s.priceVnd, b.priceVnd);
+        return `
+        <label class="xfer-option${s.id === st.serviceId ? ' selected' : ''}">
+          <input type="radio" name="xfer-service" value="${esc(s.id)}" data-xfer-key="service:${esc(s.id)}"${s.id === st.serviceId ? ' checked' : ''}>
+          <span class="xfer-option-text"><strong>${esc(s.name)}</strong>
+            <span class="xfer-option-sub">${esc(Fmt.vnd(s.priceVnd))} / ${esc(s.unit)}${diff ? ` · <span class="xfer-diff">${esc(diff)}</span>` : ''}</span>
+          </span>
+        </label>`;
+      }).join('');
+      return `
+        <fieldset class="xfer-fieldset">
+          <legend class="xfer-legend">Dịch vụ tương đương</legend>
+          <div class="xfer-options">${options}</div>
+          ${fieldError(st.fieldErrors.serviceId)}
+        </fieldset>`;
+    }
+
+    function slotNoteText(t) {
+      const labels = selectedVet() ? VET_SLOT_REASON_LABELS : SLOT_REASON_LABELS;
+      return labels[t.reason] || 'kín';
+    }
+
+    function renderSlots(b) {
+      if (!st.serviceId) return '';
+      let inner;
+      if (!st.date) {
+        inner = '<p class="form-hint">Chọn ngày hẹn mới để xem khung giờ còn trống.</p>';
+      } else if (!isDateValid()) {
+        inner = '';
+      } else if (!selectedVet() && st.slotsState === 'loading') {
+        inner = '<p class="panel-loading" role="status">Đang kiểm tra khung giờ còn trống…</p>';
+      } else if (!selectedVet() && st.slotsState === 'error') {
+        inner = '<div class="panel-error" role="alert"><p>Không tải được khung giờ.</p><button type="button" class="btn btn-outline btn-sm xfer-btn" data-action="xfer-slots-retry" data-xfer-key="slots-retry">Thử lại</button></div>';
+      } else {
+        const list = currentSlots();
+        if (!list.length) {
+          inner = '<p class="form-hint">Dịch vụ này chưa mở khung giờ cho ngày đã chọn.</p>';
+        } else {
+          const anyFree = list.some((t) => t.available);
+          const noteFound = list.find((t) => t && typeof t.note === 'string' && t.note.trim());
+          const note = noteFound ? `<p class="form-alert form-alert-info" role="status">Ghi chú của cơ sở: ${esc(noteFound.note.trim())}</p>` : '';
+          inner = `${note}<div class="xfer-slots" role="radiogroup" aria-label="Khung giờ hẹn mới">${list.map((t) => `
+            <label class="xfer-slot${t.time === st.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
+              <input type="radio" name="xfer-time" value="${esc(t.time)}" class="visually-hidden" data-xfer-key="time:${esc(t.time)}"${t.time === st.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
+              <span>${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}</span>
+            </label>`).join('')}</div>${anyFree ? '' : '<p class="form-hint">Ngày này không còn khung giờ trống. Vui lòng chọn ngày khác.</p>'}`;
+        }
+      }
+      return `
+        <fieldset class="xfer-fieldset">
+          <legend class="xfer-legend">Giờ hẹn mới</legend>
+          ${st.notice ? `<p class="form-hint xfer-notice" role="status">${esc(st.notice)}</p>` : ''}
+          ${inner}
+          ${fieldError(st.fieldErrors.time)}
+        </fieldset>`;
+    }
+
+    function renderVets() {
+      if (!vetChoiceVisible()) return '';
+      const opt = (value, label, checked, key) => `
+        <label class="xfer-option${checked ? ' selected' : ''}">
+          <input type="radio" name="xfer-vet" value="${esc(value)}" data-xfer-key="${esc(key)}"${checked ? ' checked' : ''}>
+          <span class="xfer-option-text"><strong>${esc(label)}</strong></span>
+        </label>`;
+      return `
+        <fieldset class="xfer-fieldset">
+          <legend class="xfer-legend">Chọn bác sĩ (không bắt buộc)</legend>
+          <div class="xfer-options">
+            ${opt('', 'Để cơ sở sắp xếp', !st.vetId, 'vet:auto')}
+            ${st.vets.map((v) => opt(v.vetId, v.fullName, v.vetId === st.vetId, `vet:${v.vetId}`)).join('')}
+          </div>
+          <p class="form-hint">Bác sĩ bạn chọn chỉ là ưu tiên; cơ sở sẽ xác nhận lại.</p>
+          ${fieldError(st.fieldErrors.preferredVetId)}
+        </fieldset>`;
+    }
+
+    function section(b) {
+      if (!st || st.bookingId !== b.id) return '';
+      const id = esc(b.id);
+      const head = `<h4 class="xfer-title" id="xferTitle-${id}" tabindex="-1" data-xfer-key="title">Chuyển sang chi nhánh khác</h4>`;
+      const closeBtn = `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-close" data-xfer-key="close"${st.busy ? ' disabled' : ''}>Đóng</button>`;
+      const open = `<div class="xfer-panel" role="region" aria-labelledby="xferTitle-${id}" data-xfer-panel="${id}"${st.busy ? ' aria-busy="true"' : ''}>`;
+
+      if (st.phase === 'loading') {
+        return `${open}${head}<p class="panel-loading" role="status">Đang kiểm tra khả năng chuyển…</p><div class="xfer-actions">${closeBtn}</div></div>`;
+      }
+      if (st.phase === 'error') {
+        return `${open}${head}<div class="panel-error" role="alert"><p>${esc(st.optionsError)}</p></div>
+          <div class="xfer-actions"><button type="button" class="btn btn-outline btn-sm xfer-btn" data-action="xfer-retry" data-xfer-key="retry">Thử lại</button>${closeBtn}</div></div>`;
+      }
+      const opts = st.opts || {};
+      const serverError = st.error ? `<p class="form-alert form-alert-error xfer-alert" role="alert">${esc(st.error)}</p>` : '';
+      if (!opts.transferable) {
+        return `${open}${head}${serverError}<p class="form-alert form-alert-info xfer-alert" role="status">${esc(reasonMessage(opts.reason, opts.maxTransfers))}</p>
+          <div class="xfer-actions">${closeBtn}</div></div>`;
+      }
+
+      const dateBlock = st.serviceId ? `
+        <div class="form-group xfer-date-group">
+          <label for="xferDate-${id}">Ngày hẹn mới</label>
+          <input type="date" id="xferDate-${id}" name="xfer-date" class="form-control xfer-date" min="${esc(Fmt.todayIso())}" value="${esc(st.date)}" data-xfer-key="date"${st.busy ? ' disabled' : ''}>
+          ${fieldError(st.fieldErrors.date)}
+        </div>` : '';
+      const ready = isReady();
+      return `${open}${head}
+        <p class="xfer-note">${esc(TRANSFER_NOTE)}</p>
+        ${serverError}
+        ${renderBranches(b)}
+        ${renderServices(b)}
+        ${dateBlock}
+        ${renderSlots(b)}
+        ${st.serviceId ? renderVets() : ''}
+        ${ready ? '' : '<p class="form-hint xfer-hint">Chọn chi nhánh, dịch vụ, ngày và giờ để tiếp tục.</p>'}
+        <div class="xfer-actions">
+          <button type="button" class="btn btn-primary btn-sm xfer-btn" data-action="xfer-submit" data-xfer-key="submit"${ready ? '' : ' disabled'}>${st.busy ? 'Đang chuyển…' : 'Xác nhận chuyển'}</button>
+          ${closeBtn}
+        </div>
+      </div>`;
+    }
+
+    return { button, section, isOpen: () => Boolean(st) };
+  }
+
+  window.BookingTransferPanel = { create, reasonMessage, priceDiffText };
+})();
