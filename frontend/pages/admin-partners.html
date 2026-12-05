@@ -47,15 +47,20 @@
     <section class="page-header-banner">
       <div class="container">
         <h1 class="page-title">Duyệt đối tác dịch vụ</h1>
-        <p class="page-subtitle">Danh sách cơ sở dịch vụ đăng ký mới đang chờ phê duyệt vào hệ thống.</p>
+        <p class="page-subtitle">Danh sách cơ sở dịch vụ và bác sĩ thú y đăng ký mới đang chờ phê duyệt vào hệ thống.</p>
       </div>
     </section>
 
     <div class="container" style="padding-bottom: 72px;">
       <section class="dash-section" aria-labelledby="partnersHeading">
         <div class="dash-section-head">
-          <h2 id="partnersHeading">Đối tác chờ duyệt (<span id="partnerTotal">0</span>)</h2>
+          <h2 id="partnersHeading"><span id="partnerHeadingLabel">Đối tác chờ duyệt</span> (<span id="partnerTotal">0</span>)</h2>
           <button type="button" class="btn btn-outline btn-sm" id="refreshBtn">Làm mới</button>
+        </div>
+
+        <div class="filter-tabs" id="roleTabs" role="tablist" aria-label="Loại hồ sơ chờ duyệt">
+          <button type="button" class="btn btn-sm btn-primary" role="tab" aria-selected="true" data-role="provider">Đối tác</button>
+          <button type="button" class="btn btn-sm btn-outline" role="tab" aria-selected="false" data-role="vet">Bác sĩ</button>
         </div>
 
         <div id="partnerListContainer"></div>

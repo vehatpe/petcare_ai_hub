@@ -103,10 +103,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (err.code === 'validation') {
           applyErrors(loginForm, err.errors);
         } else if (err.code === 'pending') {
-          showAlert(err.message || 'Tài khoản đối tác đang chờ quản trị viên phê duyệt.', 'info');
+          showAlert(err.message || 'Tài khoản của bạn đang chờ quản trị viên phê duyệt.', 'info');
           alertBox.focus();
         } else if (err.code === 'rejected') {
-          showAlert(err.message || 'Hồ sơ đối tác đã bị từ chối.', 'error');
+          showAlert(err.message || 'Hồ sơ của bạn đã bị từ chối.', 'error');
           alertBox.focus();
         } else if (err.code === 'disabled') {
           showAlert(err.message || 'Tài khoản đã bị tạm khóa. Vui lòng liên hệ hỗ trợ.', 'error');
@@ -123,19 +123,28 @@ document.addEventListener('DOMContentLoaded', () => {
   const registerForm = document.getElementById('registerForm');
   if (registerForm) {
     const partnerFields = document.getElementById('partnerFields');
+    const vetFields = document.getElementById('vetFields');
     const pwInput = document.getElementById('password');
     const checks = document.querySelectorAll('#password-checks [data-check]');
     const selectedRole = () => registerForm.querySelector('input[name="role"]:checked').value;
 
-    if (params.get('role') === 'provider') {
-      registerForm.querySelector('input[name="role"][value="provider"]').checked = true;
-      partnerFields.hidden = false;
+    // Khối vet dùng id riêng (vetLicenseNo/vetOrgArea) để không trùng id với khối đối tác.
+    const VET_FIELD_IDS = { licenseNo: 'vetLicenseNo', orgArea: 'vetOrgArea' };
+
+    function syncRoleBlocks() {
+      const role = selectedRole();
+      partnerFields.hidden = role !== 'provider';
+      if (vetFields) vetFields.hidden = role !== 'vet';
+    }
+
+    const roleParam = params.get('role');
+    if (roleParam === 'provider' || roleParam === 'vet') {
+      registerForm.querySelector(`input[name="role"][value="${roleParam}"]`).checked = true;
+      syncRoleBlocks();
     }
 
     registerForm.querySelectorAll('input[name="role"]').forEach((radio) => {
-      radio.addEventListener('change', () => {
-        partnerFields.hidden = selectedRole() !== 'provider';
-      });
+      radio.addEventListener('change', syncRoleBlocks);
     });
 
     pwInput.addEventListener('input', () => {
@@ -152,8 +161,17 @@ document.addEventListener('DOMContentLoaded', () => {
       clearErrors(registerForm);
       setBusy(true);
       const role = selectedRole();
+      const isVet = role === 'vet';
       try {
-        const user = await AuthService.register({
+        const user = await AuthService.register(isVet ? {
+          role,
+          fullName: registerForm.fullName.value,
+          email: registerForm.email.value,
+          phone: registerForm.phone.value,
+          password: registerForm.password.value,
+          licenseNo: registerForm.vetLicenseNo.value,
+          orgArea: registerForm.vetOrgArea.value
+        } : {
           role,
           fullName: registerForm.fullName.value,
           email: registerForm.email.value,
@@ -174,6 +192,16 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
 
+        if (isVet) {
+          document.getElementById('registerWrap').innerHTML = `
+          <div class="auth-done">
+            <h1>Đã gửi hồ sơ bác sĩ</h1>
+            <p>Cảm ơn <strong>${Fmt.esc(user.fullName)}</strong>. Quản trị viên sẽ xem xét và liên hệ qua email <strong>${Fmt.esc(user.email)}</strong>. Sau khi được duyệt, bạn đăng nhập rồi gửi yêu cầu liên kết với cơ sở để nhận lịch.</p>
+            <a class="btn btn-primary" href="login.html">Đến trang đăng nhập</a>
+          </div>`;
+          return;
+        }
+
         document.getElementById('registerWrap').innerHTML = `
           <div class="auth-done">
             <h1>Đã gửi hồ sơ đối tác</h1>
@@ -183,7 +211,15 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (err) {
         setBusy(false);
         if (err.code === 'validation' || err.code === 'duplicate') {
-          applyErrors(registerForm, err.errors);
+          const errs = isVet
+            ? Object.fromEntries(Object.entries(err.errors || {}).map(([k, v]) => [VET_FIELD_IDS[k] || k, v]))
+            : err.errors;
+          if (Object.keys(errs || {}).length) {
+            applyErrors(registerForm, errs);
+          } else {
+            showAlert(err.message);
+            alertBox.focus();
+          }
         } else {
           showAlert(err.message);
           alertBox.focus();

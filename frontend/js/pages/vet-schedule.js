@@ -552,6 +552,7 @@
       try {
         return await VetScheduleService.get(selectedProviderId);
       } catch (err) {
+        if (err && err.code === 'no_active_link') return null; // bác sĩ độc lập chưa có liên kết active -> trạng thái rỗng
         if (err && err.status === 404) {
           linkNotice = (err.message || 'Liên kết với cơ sở này không còn.');
           list = activeFacilities(await VetScheduleService.getFacilities());
@@ -588,7 +589,7 @@
   }
 
   async function handleSaveWeekly() {
-    if (savingWeekly || !isWeeklyDirty()) return;
+    if (savingWeekly || !isWeeklyDirty() || !selectedProviderId) return;
     weeklyErrors = {};
     conflicts = [];
     weeklyNotice = null;

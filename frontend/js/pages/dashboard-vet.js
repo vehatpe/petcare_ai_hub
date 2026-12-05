@@ -67,7 +67,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
     const todayLink = `vet-bookings.html?date=${today}`;
 
+    const noFacilityNote = data.facility
+      ? ''
+      : `<div class="form-alert form-alert-info" role="status">Bạn chưa có cơ sở chính. <a href="vet-facilities.html">Gửi yêu cầu liên kết</a> với cơ sở để nhận lịch khám.</div>`;
+
     container.innerHTML = `
+      ${noFacilityNote}
       <div class="admin-overview-grid">
         <section class="dash-section admin-stat-card" aria-labelledby="vdTodayHeading">
           <div class="dash-section-head">
