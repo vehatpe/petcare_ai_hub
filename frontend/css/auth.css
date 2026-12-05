@@ -187,6 +187,18 @@
   background: var(--color-surface-muted);
 }
 
+.vreg-fields[hidden] {
+  display: none;
+}
+
+.vreg-fields {
+  padding: 16px 16px 0;
+  margin-bottom: 20px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-muted);
+}
+
 .auth-done h1 {
   margin-bottom: 12px;
 }

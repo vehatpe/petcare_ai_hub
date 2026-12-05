@@ -98,15 +98,20 @@
       || String(a.providerName || '').localeCompare(String(b.providerName || ''), 'vi');
   }
 
+  function independentNote() {
+    if (links.some((l) => l.isPrimary)) return '';
+    return '<p class="form-hint vfac-note">Bạn là bác sĩ độc lập: làm việc tại các cơ sở đã duyệt liên kết.</p>';
+  }
+
   function renderList() {
     if (!links.length) {
       listEl.innerHTML = `
         <div class="empty-state">
           <h3>Bạn chưa liên kết với cơ sở nào</h3>
           <p>Tìm cơ sở bạn làm việc ở khối bên dưới và gửi yêu cầu liên kết để được cơ sở duyệt.</p>
-        </div>`;
+        </div>${independentNote()}`;
     } else {
-      listEl.innerHTML = GROUPS.map((group) => {
+      listEl.innerHTML = independentNote() + GROUPS.map((group) => {
         const rows = links.filter((l) => group.statuses.includes(l.status)).sort(sortLinks);
         if (!rows.length) return '';
         return `

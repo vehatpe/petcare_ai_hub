@@ -131,6 +131,8 @@ document.addEventListener('DOMContentLoaded', () => {
       facilityInfo = `<p class="pet-summary"><strong>Cơ sở:</strong> ${esc(u.orgName)} (${esc(u.orgArea || 'Chưa có khu vực')})</p>`;
     } else if (u.role === 'vet' && u.providerId) {
       facilityInfo = `<p class="pet-summary"><strong>Mã cơ sở:</strong> ${esc(u.providerId)}</p>`;
+    } else if (u.role === 'vet') {
+      facilityInfo = '<p class="pet-summary"><strong>Cơ sở:</strong> Bác sĩ độc lập</p>';
     }
 
     let licenseInfo = '';
