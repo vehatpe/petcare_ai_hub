@@ -702,6 +702,10 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 
 ### Giao diện dùng các endpoint trên (B2-FE, không đổi API)
 - `vet-schedule.html` (vai trò `vet`): `GET /vet/facilities`, `GET|PUT /vet/schedule`, `POST|PUT|DELETE /vet/absences`.
+  - `PUT /vet/schedule`: nhận thêm `confirmAffected` (boolean tùy chọn; sai kiểu trả `422`). Khi cắt bớt khung giờ so với lịch đang áp dụng:
+    - Nếu có lịch `pending`/`confirmed` chưa qua giờ hẹn (theo `APP_TIMEZONE`) trong vòng `VET_SCHEDULE_NOTICE_DAYS` ngày tới (mặc định `7`): trả `409` mã `schedule_notice_7_days` kèm `data: { lockedBookings (<= 20 dòng { date, time, petName }), lockedTotal }`, không lưu.
+    - Nếu mọi lịch bị ảnh hưởng đều sau `VET_SCHEDULE_NOTICE_DAYS` ngày và thiếu `confirmAffected: true`: trả `409` mã `schedule_affected_confirm` kèm `data: { affectedBookings (<= 20 dòng { date, time, petName }), affectedTotal }`, không lưu.
+    - Thành công (`200`): giữ nguyên `providerId, custom, weekly, conflictsWithFacility, affectedBookings` (số) và thêm `affectedTotal`.
 - `vet-facilities.html` (vai trò `vet`, B3a): `GET /vet/facilities`, `POST /vet/facilities/requests` (body `{ providerId }`), `POST /vet/facilities/:providerId/leave`; danh sách cơ sở để chọn lấy từ `GET /providers` (công khai) và lọc/tìm trên client (bỏ cơ sở mẫu và cơ sở đã `active`/`pending`).
 - `provider-vet-links.html` (vai trò `provider`, B3a): `GET /provider/vet-links?status=&page=&limit=` (V0: tab mặc định `active`; `?status=pending|rejected|removed` mở thẳng tab đó; số chờ duyệt lấy bằng `status=pending&limit=1` đọc `meta.total`; `limit=20`), `POST /provider/vet-links/:vetId/approve|reject|remove`, `GET /provider/vet-links/:vetId/schedule` (nút "Xem giờ làm"). Thẻ bác sĩ thống nhất: tên, trạng thái, số CCHN, khu vực; email/SĐT chỉ ở dòng `active`.
 - `booking.html` (khách): `GET /services/:id/vets` + `POST /bookings` kèm `preferredVetId` (chỉ khi khách đã chọn bác sĩ); `customer-dashboard.html` và `provider-bookings.html` hiển thị `preferredVet`, hộp "Gán bác sĩ" xử lý `409 vet_unavailable` / `vet_slot_taken`.

@@ -33,12 +33,16 @@ function formatWeeklyDto(custom, weeklyRows) {
 
 function validateScheduleInput(body) {
   const errors = {};
+  if (body && body.confirmAffected !== undefined && typeof body.confirmAffected !== 'boolean') {
+    errors.confirmAffected = 'Giá trị xác nhận lịch bị ảnh hưởng phải là kiểu boolean.';
+  }
+  const confirmAffected = body?.confirmAffected === true;
   if (!body || typeof body.custom !== 'boolean') {
     errors.custom = 'Trạng thái tùy chỉnh lịch phải là kiểu boolean.';
     return { errors, value: null };
   }
   if (!body.custom) {
-    return { errors, value: { custom: false, weekly: [] } };
+    return { errors, value: { custom: false, weekly: [], confirmAffected } };
   }
   if (!Array.isArray(body.weekly)) {
     errors.weekly = 'Danh sách lịch theo tuần là bắt buộc khi bật tùy chỉnh.';
@@ -77,7 +81,7 @@ function validateScheduleInput(body) {
       slots: TIME_SLOTS.filter((t) => seenSlots.has(t))
     });
   });
-  return { errors, value: { custom: true, weekly: normalized } };
+  return { errors, value: { custom: true, weekly: normalized, confirmAffected } };
 }
 
 function createProviderScheduleService({ models, config, clock = () => new Date() }) {

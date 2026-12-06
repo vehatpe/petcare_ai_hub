@@ -2061,6 +2061,22 @@ function createFakeModels() {
         removedSlotsByWeekday.get(weekdayOf(b.date))?.has(b.time)
       ).length;
     },
+    async listAffectedBookingsForSchedule(vetId, providerId, removedSlotsByWeekday, todayYmd, nowTime, limit = 20) {
+      if (!removedSlotsByWeekday || removedSlotsByWeekday.size === 0) {
+        return { total: 0, items: [] };
+      }
+      const matched = s.bookings
+        .filter((b) =>
+          isBookingHoldingVet(b, vetId) &&
+          b.providerId === providerId &&
+          (b.status === 'pending' || b.status === 'confirmed') &&
+          (b.date > todayYmd || (b.date === todayYmd && b.time > nowTime)) &&
+          removedSlotsByWeekday.get(weekdayOf(b.date))?.has(b.time)
+        )
+        .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)))
+        .map((b) => ({ date: b.date, time: b.time, petName: b.petName || null }));
+      return { total: matched.length, items: matched.slice(0, limit) };
+    },
     async countAffectedBookingsForAbsence(vetId, fromYmd, toYmd, mode, slots) {
       const slotSet = mode === 'custom' ? new Set(slots || []) : null;
       return s.bookings.filter((b) =>
