@@ -308,7 +308,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     assert.ok(summaryHtml.includes(`<span class="today-label">Vắng mặt</span><strong>${s.no_show || 0}</strong>`), 'Vắng mặt must be rendered');
   });
 
-  await t.test('Header nav: Customer has Lịch hẹn của tôi in account/drawer/footer; Provider has 5 nav items', () => {
+  await t.test('Header nav (H1): Customer có Lịch hẹn của tôi trong nhóm "Của tôi" của menu chính (không còn ở avatar/chân trang); Provider có 8 liên kết (2 liên kết + 3 nhóm)', () => {
     const { document, getEl } = createDom();
     const navEl = getEl('__mainNav', 'NAV');
     navEl.innerHTML = '<a href="services.html">Dịch vụ</a><a href="providers.html">Cơ sở</a>';
@@ -329,16 +329,17 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     vm.runInContext(headerJs, ctx);
 
     // Customer check
-    assert.ok(getEl('__headerSlot').innerHTML.includes('Lịch hẹn của tôi'));
-    assert.ok(getEl('__footerSlot').innerHTML.includes('Lịch hẹn của tôi'));
-    assert.ok(!navEl.innerHTML.includes('Lịch hẹn của tôi'), 'desktop main-nav must not add Lịch hẹn của tôi');
+    // H1: liên kết nghiệp vụ chuyển hết vào menu chính; avatar/chân trang chỉ còn việc tài khoản
+    assert.ok(!getEl('__headerSlot').innerHTML.includes('Lịch hẹn của tôi'), 'menu avatar không còn liên kết nghiệp vụ');
+    assert.ok(!getEl('__footerSlot').innerHTML.includes('Lịch hẹn của tôi'), 'chân trang không lặp từng mục nghiệp vụ');
+    assert.ok(navEl.innerHTML.includes('Lịch hẹn của tôi'), 'nhóm "Của tôi" của menu chính có Lịch hẹn của tôi');
 
-    // Provider check: 9 nav items (S32.1: thêm "Tổng quan"; S35: thêm "Giờ làm việc"; S39: thêm "Đánh giá"; B3a: thêm "Liên kết bác sĩ")
+    // Provider check: 8 liên kết = Trang chủ + Tổng quan + 3 nhóm x 2 mục (H1: nhóm thả xuống, bỏ "Quản lý bác sĩ")
     currentRole = 'provider';
     ctx.window.addEventListener = () => {};
     vm.runInContext(headerJs, ctx);
     const navLinks = (navEl.innerHTML.match(/<a /g) || []).length;
-    assert.equal(navLinks, 9, 'Provider main-nav must have exactly 9 items');
+    assert.equal(navLinks, 8, 'Provider main-nav must have exactly 8 links (2 + 3 groups x 2)');
     const navHrefs = [...navEl.innerHTML.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(/provider-dashboard\.html$/.test(navHrefs[1]), 'Tổng quan đứng thứ 2, sau Trang chủ');
     assert.ok(/provider-bookings\.html$/.test(navHrefs[2]), 'Lịch hẹn đứng sau Tổng quan');

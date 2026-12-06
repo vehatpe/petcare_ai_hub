@@ -118,7 +118,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <section class="dash-section admin-stat-card" aria-labelledby="pdTeamHeading">
           <div class="dash-section-head">
             <h2 id="pdTeamHeading">Bác sĩ &amp; dịch vụ</h2>
-            <a href="provider-vets.html" class="btn btn-outline btn-sm">Quản lý bác sĩ</a>
+            <a href="provider-vet-links.html" class="btn btn-outline btn-sm">Liên kết bác sĩ</a>
           </div>
           <dl class="admin-stat-dl">
             ${stat('Bác sĩ đang hoạt động', vets.active || 0)}

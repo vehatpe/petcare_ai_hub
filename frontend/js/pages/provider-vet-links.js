@@ -77,7 +77,7 @@
     }
     if (link.status === 'active') {
       if (link.isPrimary) {
-        return '<p class="form-hint vfac-note">Bác sĩ của cơ sở — quản lý ở trang Bác sĩ. <a href="provider-vets.html">Quản lý bác sĩ</a></p>';
+        return '<p class="form-hint vfac-note">Bác sĩ của cơ sở (cơ sở chính của bác sĩ) — không gỡ liên kết ở đây.</p>';
       }
       return `<button type="button" class="btn btn-outline btn-sm" data-action="remove-link" data-vet-id="${id}"${disabled}>Gỡ liên kết</button>`;
     }

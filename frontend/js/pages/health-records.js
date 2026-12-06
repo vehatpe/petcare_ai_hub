@@ -143,7 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function recordsSection(d) {
     const items = d.medicalRecords.map((r) => `
-      <li class="mr-item">
+      <li>
         <p class="mr-head"><strong>${esc(Fmt.dateLong(r.visitDate))}</strong>${r.vetName ? ` · ${esc(r.vetName)}` : ''}</p>
         <dl class="mr-soap">
           <div><dt>Triệu chứng ghi nhận</dt><dd>${esc(r.subjective || '')}</dd></div>

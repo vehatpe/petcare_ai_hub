@@ -1,0 +1,7 @@
+# Quy ước CSS
+
+- **Cấm `style="..."`** trong HTML và trong chuỗi template của JS (CSP và `s36-1-css-classes.test.js` kiểm). Giá trị thật sự động (ví dụ chiều rộng thanh tiến độ) gán bằng DOM sau khi chèn: `el.style.width = ...`.
+- **Mọi class dùng trong JS/HTML phải được định nghĩa** trong `frontend/css/*.css`. Test `s36-1-css-classes.test.js` quét toàn bộ `frontend/js/**` và `frontend/**/*.html`; ngoại lệ (gần JS, cờ trạng thái) liệt kê kèm lý do trong chính test. Một class chỉ để JS chọn phần tử thì dùng `data-*` (hoặc tiền tố `js-`).
+- **Tiền tố theo vùng**: `u-` tiện ích dùng chung (trong `style.css`, có `!important` để giữ độ ưu tiên như style nội tuyến cũ); `psvc-` provider-services, `pprof-` provider-profile, `apart-` admin-partners, `ausers-` admin-users, `provs-` providers, `land-` landing, `reg-` register, `xfer-` chuyển lịch, `vfac-` liên kết bác sĩ–cơ sở, `vreg-` đăng ký bác sĩ, `nav-group-` nhóm menu header, `drawer-group` nhóm trong ngăn kéo.
+- **Nơi đặt CSS**: dùng chung/khung → `style.css`, `components.css`; trang quản lý/bảng điều khiển → `dashboard.css`; trang công khai → `pages.css`; landing → `landing.css`; đăng nhập/đăng ký → `auth.css`. Đặt khối mới ở cuối tệp của trang (tệp tải sau thắng khi cùng độ ưu tiên).
+- **Biến**: dùng biến trong `:root` của `style.css` (màu, bán kính, khoảng cách, bóng). Không viết `var(--x, #hex)` với dự phòng cứng; không tạo biến mới nếu đã có biến tương đương (`css-vars.test.js` kiểm).

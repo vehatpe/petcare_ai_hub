@@ -77,7 +77,7 @@ const AIWidget = {
               <div class="ai-header-subtitle">Tư vấn sơ bộ, không thay bác sĩ</div>
             </div>
           </div>
-          <div class="ai-widget-header-actions">
+          <div>
             <button type="button" class="btn btn-outline btn-sm" id="aiWidgetNewChat">Cuộc trò chuyện mới</button>
             <button type="button" class="ai-close-btn" id="aiWidgetClose" aria-label="Đóng chat">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -108,7 +108,7 @@ const AIWidget = {
             <button type="button" class="ai-chip" data-query="Lịch tẩy giun định kỳ">Lịch tẩy giun</button>
           </div>
 
-          <div class="ai-widget-footer-links">
+          <div>
             <a id="aiWidgetViewAll" href="ai-assistant.html">Xem tất cả cuộc trò chuyện →</a>
           </div>
 
@@ -208,7 +208,7 @@ const AIWidget = {
       this.activePet = this.toContext(pets[0]);
     }
     ctx.innerHTML = `
-      <label for="aiWidgetPetSelect" class="ai-context-label">Hồ sơ đang chọn:</label>
+      <label for="aiWidgetPetSelect">Hồ sơ đang chọn:</label>
       <select id="aiWidgetPetSelect">
         ${pets.map((p) => `<option value="${Fmt.esc(p.id)}"${p.id === this.activePet.id ? ' selected' : ''}>${Fmt.esc(p.name)} (${Fmt.esc(PetService.speciesLabel(p.species))})</option>`).join('')}
       </select>`;

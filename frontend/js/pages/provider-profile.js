@@ -191,7 +191,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     container.innerHTML = `
       ${lockBanner}
-      <div class="dash-grid" style="grid-template-columns: 1fr; max-width: 860px; margin: 0 auto;">
+      <div class="dash-grid pprof-grid">
         <section class="dash-section" aria-labelledby="profileHeading">
           <div class="dash-section-head">
             <h2 id="profileHeading">Thông tin cơ sở dịch vụ</h2>
@@ -203,16 +203,16 @@ document.addEventListener('DOMContentLoaded', () => {
           <!-- Thông tin do Admin quản lý (Chỉ đọc) -->
           <div class="system-info-box">
             <div class="system-info-head">
-              <h3 style="font-size: 1rem; margin: 0; color: var(--color-dark-forest);">Thông tin hệ thống</h3>
-              <span class="text-muted" style="font-size: 0.8125rem;">(do quản trị viên quản lý)</span>
+              <h3 class="pprof-h-flat">Thông tin hệ thống</h3>
+              <span class="text-muted u-fs-sm">(do quản trị viên quản lý)</span>
             </div>
             <div class="system-info-grid">
               <div>
-                <label style="font-size: 0.8125rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Tên cơ sở</label>
-                <strong style="font-size: 1rem; color: var(--color-dark-forest);">${esc(profile.name || 'Chưa đặt tên')}</strong>
+                <label class="u-field-label">Tên cơ sở</label>
+                <strong class="pprof-value-lg">${esc(profile.name || 'Chưa đặt tên')}</strong>
               </div>
               <div>
-                <label style="font-size: 0.8125rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Loại hình</label>
+                <label class="u-field-label">Loại hình</label>
                 <span class="badge badge-mint">${esc(typeText)}</span>
               </div>
               <div class="profile-categories">
@@ -220,8 +220,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 ${catsHtml}
               </div>
               <div>
-                <label style="font-size: 0.8125rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Khu vực hoạt động</label>
-                <strong style="font-size: 0.9375rem;">${esc(profile.area || 'Chưa cập nhật')}</strong>
+                <label class="u-field-label">Khu vực hoạt động</label>
+                <strong class="pprof-value-md">${esc(profile.area || 'Chưa cập nhật')}</strong>
               </div>
             </div>
           </div>
@@ -245,19 +245,19 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
 
             <div class="form-group">
-              <div style="display: flex; justify-content: space-between; align-items: baseline;">
+              <div class="u-flex-between-baseline">
                 <label class="form-label" for="description">Mô tả giới thiệu cơ sở</label>
-                <span id="descCount" style="font-size: 0.8125rem; color: var(--text-secondary);">${descLen}/500</span>
+                <span class="u-hint" id="descCount">${descLen}/500</span>
               </div>
-              <textarea class="form-control" id="description" name="description" rows="4" maxlength="500"
+              <textarea class="form-control u-resize-v" id="description" name="description" rows="4" maxlength="500"
                 placeholder="Giới thiệu về cơ sở, đội ngũ, trang thiết bị và cam kết chất lượng…"
-                aria-describedby="description-error" style="resize: vertical;" ${isLocked ? 'disabled' : ''}>${esc(profile.description || '')}</textarea>
+                aria-describedby="description-error" ${isLocked ? 'disabled' : ''}>${esc(profile.description || '')}</textarea>
               <p class="field-error" id="description-error" hidden></p>
             </div>
 
-            <div style="margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border-hairline, #e2e8f0);">
-              <h3 style="font-size: 1rem; margin-bottom: 8px; color: var(--color-dark-forest);">Thông tin pháp lý (tùy chọn)</h3>
-              <p style="font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 16px;">
+            <div class="pprof-legal">
+              <h3 class="pprof-h-legal">Thông tin pháp lý (tùy chọn)</h3>
+              <p class="pprof-legal-note">
                 Chỉ quản trị viên nhìn thấy để xác minh cơ sở; không hiển thị trên trang công khai.
               </p>
 
@@ -291,7 +291,7 @@ document.addEventListener('DOMContentLoaded', () => {
               </div>
             </div>
 
-            <div style="margin-top: 28px; display: flex; justify-content: flex-end; gap: 12px;">
+            <div class="pprof-actions">
               <button type="submit" class="btn btn-primary" id="saveProfileBtn" ${isLocked ? 'disabled' : ''}>
                 Lưu thay đổi
               </button>
