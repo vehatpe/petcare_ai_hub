@@ -154,7 +154,8 @@ module.exports = (db) => ({
     const rows = await tx.query(
       `SELECT UserId, Role, Status, FullName, Email, Phone, OrgName, OrgType, CreatedAt,
               ProviderId, OrgArea, ApprovedBy, ApprovedAt, MustChangePassword, RejectReason, TokenVersion,
-              OrgLicenseNo, OrgTaxCode
+              OrgLicenseNo, OrgTaxCode, OrgLicenseExpiresOn, PendingLicenseExpiresOn,
+              PendingLicenseRequestedAt, Specialty, Qualifications, ExperienceYears, Bio
        FROM dbo.Users WITH (UPDLOCK, HOLDLOCK)
        WHERE UserId = @id`,
       { id: [T.guid, userId] }
@@ -164,6 +165,7 @@ module.exports = (db) => ({
     return {
       ...mapUser(r),
       orgLicenseNo: r.OrgLicenseNo || null,
+      orgLicenseExpiresOn: toYmdOrNull(r.OrgLicenseExpiresOn),
       orgTaxCode: r.OrgTaxCode || null,
       tokenVersion: r.TokenVersion !== undefined && r.TokenVersion !== null ? Number(r.TokenVersion) : 0
     };
