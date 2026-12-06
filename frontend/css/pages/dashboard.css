@@ -1,0 +1,26 @@
+
+/* S41-FE: Health screening dialog, reassign alerts, next visits */
+.hscr-dialog { max-width: 640px; width: 92vw; }
+.hscr-dialog-body { display: grid; gap: 0.75rem; margin: 0.75rem 0 1rem; }
+.hscr-overdue-alert {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--danger-bg, #fee2e2);
+  color: var(--danger, #b91c1c);
+  font-weight: 600;
+}
+.hscr-table-wrap { overflow-x: auto; }
+.hscr-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.hscr-table th, .hscr-table td {
+  padding: 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+}
+.hscr-empty { margin: 0; color: var(--text-muted, #64748b); }
+.reas-badge { font-weight: 600; }
+.reas-note { color: var(--danger, #b91c1c); font-weight: 500; }
+.reas-alert-card { border-color: var(--danger, #dc2626); }
+.nvis-fact { align-items: flex-start; }
+.nvis-list { list-style: none; padding: 0; margin: 0.25rem 0 0; display: grid; gap: 0.25rem; }
+.nvis-link { color: var(--primary, #0f766e); text-decoration: underline; font-size: 0.9rem; }

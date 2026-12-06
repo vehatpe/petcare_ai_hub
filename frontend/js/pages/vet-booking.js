@@ -91,6 +91,7 @@
               <p><strong>O:</strong> ${esc(r.objective)}</p>
               <p><strong>A:</strong> ${esc(r.assessment)}</p>
               <p><strong>P:</strong> ${esc(r.plan)}</p>
+              ${r.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateShort(r.nextVisitDate))}</p>` : ''}
             </li>`,
             )
             .join("")}
@@ -151,6 +152,7 @@
               <p><strong>Khám lâm sàng (O):</strong> ${esc(existingMr.objective)}</p>
               <p><strong>Đánh giá (A):</strong> ${esc(existingMr.assessment)}</p>
               <p><strong>Kế hoạch (P):</strong> ${esc(existingMr.plan)}</p>
+              ${existingMr.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateLong(existingMr.nextVisitDate))}</p>` : ''}
             </div>
           </section>`;
       }
@@ -196,6 +198,11 @@
                 </div>`,
                 )
                 .join("")}
+              <div class="form-group">
+                <label for="mr_nextVisitDate">Ngày tái khám (nếu cần)</label>
+                <input type="date" id="mr_nextVisitDate" name="nextVisitDate" class="form-control" min="${esc(String(booking.date || Fmt.todayIso()).slice(0, 10))}" max="${esc(new Date(new Date(String(booking.date || Fmt.todayIso()).slice(0, 10) + 'T00:00:00Z').getTime() + 366 * 86400000).toISOString().slice(0, 10))}">
+                <div class="form-error" id="mr_nextVisitDate_err" role="alert"></div>
+              </div>
               <button type="submit" class="btn btn-primary" id="mrSubmitBtn">Lưu bệnh án</button>
             </form>
           </div>
@@ -434,6 +441,9 @@
             assessment: mrForm.assessment.value.trim(),
             plan: mrForm.plan.value.trim(),
           };
+          if (mrForm.nextVisitDate && mrForm.nextVisitDate.value) {
+            payload.nextVisitDate = mrForm.nextVisitDate.value;
+          }
 
           try {
             await Api.post(

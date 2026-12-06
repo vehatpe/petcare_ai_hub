@@ -33,10 +33,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function readUrlFilters() {
     const q = new URLSearchParams(window.location.search);
-    const out = { status: '', from: '', to: '', awaitingClose: false, any: false };
+    const out = { status: '', from: '', to: '', awaitingClose: false, needsReassign: false, any: false };
     const st = q.get('status');
     if (st && statusTabs && statusTabs.querySelector(`[data-status="${st}"]`)) { out.status = st; out.any = true; }
     if (q.get('awaitingClose') === '1') { out.awaitingClose = true; out.any = true; }
+    if (q.get('needsReassign') === '1') { out.needsReassign = true; out.any = true; }
     const date = q.get('date');
     if (isRealYmd(date)) { out.from = date; out.to = date; out.any = true; return out; }
     if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
@@ -55,6 +56,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let isLocked = false;
   let activeStatus = urlFilters.status;
   let awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
+  let needsReassignFilter = Boolean(urlFilters.needsReassign);
+  let screeningToken = 0;
   let activeVets = [];
   let bookings = [];
   let searchTimer = null;
@@ -87,6 +90,12 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="today-fact"><span class="today-label">Đã hoàn tất</span><strong>${esc(completed)}</strong></div>
       <div class="today-fact"><span class="today-label">Đã hủy</span><strong>${esc(cancelled)}</strong></div>
       <div class="today-fact"><span class="today-label">Vắng mặt</span><strong>${esc(noShow)}</strong></div>`;
+    if (quickNeedsReassignBtn) {
+      const cnt = Number(s.needsReassign || 0);
+      quickNeedsReassignBtn.textContent = `Cần điều phối (${cnt})`;
+      quickNeedsReassignBtn.classList.toggle('is-active', needsReassignFilter);
+      quickNeedsReassignBtn.setAttribute('aria-pressed', String(needsReassignFilter));
+    }
   }
 
   function renderVetOptions() {
@@ -100,13 +109,17 @@ document.addEventListener('DOMContentLoaded', () => {
   function buildActions(b) {
     if (isLocked) return '<span class="booking-meta">Chỉ đọc</span>';
     const btns = [];
+    const assignLabel = b.needsReassign ? 'Đổi bác sĩ' : 'Gán bác sĩ';
+    const isHealthGroup = b.serviceCategory === 'grooming' || b.serviceCategory === 'hotel';
     if (b.status === 'pending') {
       btns.push(`<button type="button" class="btn btn-primary btn-sm" data-action="confirm" data-id="${esc(b.id)}">Xác nhận</button>`);
-      btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">Gán bác sĩ</button>`);
+      if (isHealthGroup) btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="health-screening" data-id="${esc(b.id)}">Xem sức khỏe</button>`);
+      btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">${assignLabel}</button>`);
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-action="cancel" data-id="${esc(b.id)}">Từ chối</button>`);
     } else if (b.status === 'confirmed') {
       btns.push(`<button type="button" class="btn btn-primary btn-sm" data-action="complete" data-id="${esc(b.id)}">Hoàn tất</button>`);
-      btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">Gán bác sĩ</button>`);
+      if (isHealthGroup) btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="health-screening" data-id="${esc(b.id)}">Xem sức khỏe</button>`);
+      btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">${assignLabel}</button>`);
       btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="no-show" data-id="${esc(b.id)}">Vắng mặt</button>`);
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-action="cancel" data-id="${esc(b.id)}">Hủy lịch</button>`);
     }
@@ -150,11 +163,14 @@ document.addEventListener('DOMContentLoaded', () => {
             ${from ? '<span class="badge badge-cream">Chuyển từ chi nhánh khác</span>' : ''}
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
+            ${b.needsReassign ? '<span class="badge badge-danger reas-badge">Cần điều phối lại bác sĩ</span>' : ''}
+            ${b.healthDeclaration ? '<span class="badge badge-mint">Đã cam kết sức khỏe</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
+          ${b.needsReassign ? `<p class="pet-summary reas-note">${esc(b.reassignNote || 'Bác sĩ đã báo vắng vào thời gian này')}</p>` : ''}
           ${transferHtml}
           ${prefHtml}
           ${prefNote}
@@ -178,6 +194,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     listEl.innerHTML = `<ul class="pet-list">${bookings.map(bookingRow).join('')}</ul>${Pager.render(currentMeta)}`;
     Pager.bind(listEl, (nextPage) => loadBookings(nextPage));
+  }
+
+  const quickNeedsReassignBtn = document.getElementById('quickNeedsReassignBtn');
+  if (quickNeedsReassignBtn) {
+    quickNeedsReassignBtn.addEventListener('click', () => {
+      needsReassignFilter = !needsReassignFilter;
+      if (needsReassignFilter) {
+        if (fromInput) fromInput.value = '';
+        if (toInput) toInput.value = '';
+      }
+      const u = new URL(window.location.href);
+      if (needsReassignFilter) u.searchParams.set('needsReassign', '1');
+      else u.searchParams.delete('needsReassign');
+      if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
+      loadBookings(1);
+    });
   }
 
   const quickAwaitingCloseBtn = document.getElementById('quickAwaitingCloseBtn');
@@ -204,6 +236,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams();
     if (activeStatus) params.set('status', activeStatus);
     if (awaitingCloseFilter) params.set('awaitingClose', '1');
+    if (needsReassignFilter) params.set('needsReassign', '1');
     if (fromInput && fromInput.value) params.set('from', fromInput.value);
     if (toInput && toInput.value) params.set('to', toInput.value);
     if (vetSelect && vetSelect.value) params.set('vetId', vetSelect.value);
@@ -474,8 +507,96 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!assigned) return;
       Toast.show({ title: 'Đã gán bác sĩ', message: 'Đã cập nhật bác sĩ phụ trách.', type: 'success' });
       await loadBookings();
+    } else if (action === 'health-screening' && booking) {
+      await openHealthScreeningDialog(id, btn);
     }
   });
+
+  const VAX_STATUS_LABEL = {
+    ok: { label: 'Còn hạn', badge: 'badge-success' },
+    'due-soon': { label: 'Sắp đến hạn', badge: 'badge-warning' },
+    overdue: { label: 'Quá hạn', badge: 'badge-danger' },
+    recorded: { label: 'Đã ghi nhận', badge: 'badge-mint' }
+  };
+
+  async function openHealthScreeningDialog(bookingId, triggerBtn) {
+    const token = ++screeningToken;
+    let res = null;
+    try {
+      res = await Api.get(`/provider/bookings/${encodeURIComponent(bookingId)}/health-screening`);
+    } catch (err) {
+      if (token !== screeningToken) return;
+      if (err && (err.status === 404 || err.status === 409)) {
+        Toast.show({ title: 'Không khả dụng', message: 'Lịch hẹn không còn ở trạng thái cần thẩm định', type: 'warning' });
+        await loadBookings();
+        return;
+      }
+      Toast.show({ title: 'Không thể tải thông tin sức khỏe', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });
+      return;
+    }
+    if (token !== screeningToken || !res) return;
+
+    const declaredAt = res.healthDeclaredAt ? Fmt.dateLong(res.healthDeclaredAt) : '';
+    const declText = res.healthDeclaration ? `Đã cam kết${declaredAt ? ` (${declaredAt})` : ''}` : 'Chưa cam kết';
+    const notesText = res.healthNotes ? esc(res.healthNotes) : 'Không có ghi chú';
+    const petName = res.pet && res.pet.name ? esc(res.pet.name) : 'Thú cưng';
+    const vax = Array.isArray(res.vaccinations) ? res.vaccinations.slice(0, 10) : [];
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'dialog-backdrop';
+    backdrop.innerHTML = `
+      <div class="dialog hscr-dialog" role="dialog" aria-modal="true" aria-labelledby="hscrDialogTitle">
+        <div class="dialog-header">
+          <h3 id="hscrDialogTitle">Thẩm định sức khỏe — ${petName}</h3>
+          <button type="button" class="dialog-close" aria-label="Đóng hộp thoại" data-modal-close>&times;</button>
+        </div>
+        <div class="hscr-dialog-body">
+          <p><strong>Cam kết sức khỏe:</strong> ${esc(declText)}</p>
+          <p><strong>Ghi chú của khách:</strong> ${notesText}</p>
+          ${res.hasOverdueVaccine ? '<p class="hscr-overdue-alert" role="alert">Cảnh báo: Thú cưng có mũi tiêm đã quá hạn.</p>' : ''}
+          <div class="hscr-table-wrap">
+            ${vax.length ? `
+              <table class="hscr-table">
+                <thead><tr><th>Vắc-xin</th><th>Ngày tiêm</th><th>Hạn</th><th>Trạng thái</th><th>Nguồn</th></tr></thead>
+                <tbody>
+                  ${vax.map((v) => {
+                    const st = VAX_STATUS_LABEL[v.status] || VAX_STATUS_LABEL.recorded;
+                    const src = v.source === 'clinic' ? 'Phòng khám' : 'Chủ nuôi';
+                    return `<tr>
+                      <td>${esc(v.vaccineName)}</td>
+                      <td>${esc(Fmt.dateShort(v.administeredOn))}</td>
+                      <td>${v.nextDueOn ? esc(Fmt.dateShort(v.nextDueOn)) : '—'}</td>
+                      <td><span class="badge ${esc(st.badge)}">${esc(st.label)}</span></td>
+                      <td>${esc(src)}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            ` : '<p class="hscr-empty">Chưa có mũi tiêm nào được ghi nhận.</p>'}
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-primary" data-modal-close>Đóng</button>
+        </div>
+      </div>`;
+
+    document.body.appendChild(backdrop);
+    document.body.classList.add('dialog-open');
+    const closeBtn = backdrop.querySelector('.dialog-close');
+    if (closeBtn) closeBtn.focus();
+
+    function close() {
+      document.removeEventListener('keydown', onKey);
+      backdrop.remove();
+      document.body.classList.remove('dialog-open');
+      if (triggerBtn && typeof triggerBtn.focus === 'function') triggerBtn.focus();
+    }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    document.addEventListener('keydown', onKey);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop || e.target.closest('[data-modal-close]')) close();
+    });
+  }
 
   if (statusTabs && activeStatus) {
     statusTabs.querySelectorAll('[data-status]').forEach((t) => {

@@ -150,6 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <div><dt>Khám lâm sàng</dt><dd>${esc(r.objective || '')}</dd></div>
           <div><dt>Đánh giá</dt><dd>${esc(r.assessment || '')}</dd></div>
           <div><dt>Hướng xử trí</dt><dd>${esc(r.plan || '')}</dd></div>
+          ${r.nextVisitDate ? `<div><dt>Ngày tái khám</dt><dd>${esc(Fmt.dateLong(r.nextVisitDate))}</dd></div>` : ''}
         </dl>
       </li>`).join('');
     const mrTotal = (d.medicalRecordsMeta && d.medicalRecordsMeta.total) ?? d.medicalRecords.length;

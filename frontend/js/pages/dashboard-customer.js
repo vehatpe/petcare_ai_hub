@@ -48,10 +48,16 @@ document.addEventListener('DOMContentLoaded', () => {
       vaccineFact = `<strong>Chưa có lịch nhắc tiêm</strong><span>${d.petCount ? 'Ghi nhận mũi tiêm trong sổ sức khỏe của bé.' : 'Thêm thú cưng để bắt đầu sổ sức khỏe.'}</span>`;
     }
 
+    const nextVisits = Array.isArray(d.nextVisits) ? d.nextVisits : [];
+    const nextVisitFact = nextVisits.length
+      ? `<div class="today-fact nvis-fact"><h2 class="today-label">Lịch tái khám</h2><ul class="nvis-list">${nextVisits.map((nv) => `<li><a class="nvis-link" href="booking.html?pet=${encodeURIComponent(nv.petId)}">Tái khám: ${esc(nv.petName)} — ${esc(Fmt.date(nv.date))}</a></li>`).join('')}</ul></div>`
+      : '';
+
     todayEl.innerHTML = `
       <div class="today-fact"><h2 class="today-label">Lịch hẹn tiếp theo</h2>${bookingFact}</div>
       <div class="today-fact${v.overdueCount ? ' is-alert' : ''}"><h2 class="today-label">Tiêm chủng</h2>${vaccineFact}</div>
-      <div class="today-fact"><h2 class="today-label">Thú cưng</h2><strong>${d.petCount} / ${PetService.MAX_PETS_PER_OWNER} hồ sơ</strong><span>${d.bookings.upcomingCount} lịch hẹn sắp tới · ${d.bookings.total} lịch đã đặt</span></div>`;
+      <div class="today-fact"><h2 class="today-label">Thú cưng</h2><strong>${d.petCount} / ${PetService.MAX_PETS_PER_OWNER} hồ sơ</strong><span>${d.bookings.upcomingCount} lịch hẹn sắp tới · ${d.bookings.total} lịch đã đặt</span></div>
+      ${nextVisitFact}`;
   }
 
   /* ---------- Pets ---------- */

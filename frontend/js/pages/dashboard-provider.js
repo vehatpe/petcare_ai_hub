@@ -114,6 +114,16 @@ document.addEventListener('DOMContentLoaded', () => {
         </section>
 
         ${overdueCard}
+        ${Number(data.needsReassignCount || 0) > 0 ? `
+        <section class="dash-section admin-stat-card admin-stat-card--alert reas-alert-card" aria-labelledby="pdReassignHeading">
+          <div class="dash-section-head">
+            <h2 id="pdReassignHeading">Cần điều phối lại bác sĩ</h2>
+            <a href="provider-bookings.html?needsReassign=1" class="btn btn-outline btn-sm">Xem lịch</a>
+          </div>
+          <dl class="admin-stat-dl">
+            ${stat('Lịch có bác sĩ báo vắng', Number(data.needsReassignCount || 0), 'provider-bookings.html?needsReassign=1')}
+          </dl>
+        </section>` : ''}
 
         <section class="dash-section admin-stat-card" aria-labelledby="pdTeamHeading">
           <div class="dash-section-head">
