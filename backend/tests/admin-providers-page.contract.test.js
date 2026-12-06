@@ -58,10 +58,15 @@ test('B3b (a) tĩnh: admin-providers.html — script đúng thứ tự, CSS có 
 
   // nav: chỉ admin
   const header = fs.readFileSync(path.join(FRONTEND, 'js/components/header.js'), 'utf8');
+  // H1: menu chính, ngăn kéo và chân trang dựng từ MỘT nguồn (NAV_BY_ROLE) nên chỉ còn đúng một dòng khai báo,
+  // và nó phải nằm trong mục của vai trò admin.
   const lines = header.split('\n').filter((l) => l.includes('admin-providers.html'));
-  assert.ok(lines.length >= 4, 'menu, nav chính, footer, drawer');
-  for (const l of lines.filter((x) => x.includes('${'))) {
-    if (l.includes('user.role')) assert.ok(l.includes("user.role === 'admin'"), l);
+  assert.equal(lines.length, 1, 'một nguồn duy nhất trong NAV_BY_ROLE');
+  const adminBlock = header.slice(header.indexOf('    admin: ['), header.indexOf('  };', header.indexOf('    admin: [')));
+  assert.ok(adminBlock.includes('admin-providers.html'), 'admin-providers.html thuộc mục admin của NAV_BY_ROLE');
+  for (const role of ['customer', 'provider', 'vet']) {
+    const start = header.indexOf(`    ${role}: [`);
+    assert.ok(start !== -1 && !header.slice(start, header.indexOf('\n    ],', start)).includes('admin-providers.html'), `${role} không có admin-providers`);
   }
   for (const f of ['admin-dashboard', 'admin-partners', 'admin-users']) {
     assert.ok(fs.readFileSync(path.join(FRONTEND, 'pages', `${f}.html`), 'utf8').includes('href="admin-providers.html"'), `${f}.html thiếu nav`);

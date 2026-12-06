@@ -194,7 +194,7 @@ test('(c) nhóm active + mục con aria-current theo trang hiện tại', () => 
   }
   // liên kết thường
   const dash = open('provider-dashboard.html', 'provider');
-  const dashLink = dash.$$('.main-nav > a, .main-nav a.nav-link').find((a) => a.textContent === 'Tổng quan');
+  const dashLink = dash.$$('a.nav-link').find((a) => a.textContent === 'Tổng quan');
   assert.ok(dashLink.classList.contains('active'));
   assert.equal(dashLink.getAttribute('aria-current'), 'page');
   assert.equal(dash.$$('.nav-group-btn.active').length, 0, 'trang tổng quan: không nhóm nào active');
