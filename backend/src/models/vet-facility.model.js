@@ -1,5 +1,6 @@
 'use strict';
 const { T, lc, iso } = require('./db');
+const { toYmdOrNull } = require('../utils/vet-license');
 
 module.exports = (db) => ({
   async getFacilitySummary(providerId, runner = db) {
@@ -175,7 +176,8 @@ module.exports = (db) => ({
     );
     const rows = await runner.query(
       `SELECT vf.VetId, u.FullName AS VetName, vf.Status, vf.RequestedAt, vf.DecidedAt,
-              u.OrgLicenseNo, u.OrgArea, u.Email, u.Phone,
+              u.OrgLicenseNo, u.OrgLicenseExpiresOn, u.OrgArea, u.Email, u.Phone,
+              u.Specialty, u.Qualifications, u.ExperienceYears, u.Bio,
               CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
        FROM dbo.Vet_Facilities vf
        INNER JOIN dbo.Users u ON u.UserId = vf.VetId
@@ -194,7 +196,12 @@ module.exports = (db) => ({
         isPrimary: Boolean(r.IsPrimary),
         // Cơ sở cần số CCHN/khu vực để thẩm định yêu cầu (mọi trạng thái).
         licenseNo: r.OrgLicenseNo || null,
+        licenseExpiresOn: toYmdOrNull(r.OrgLicenseExpiresOn),
         area: r.OrgArea || null,
+        specialty: r.Specialty || null,
+        qualifications: r.Qualifications || null,
+        experienceYears: r.ExperienceYears !== undefined && r.ExperienceYears !== null ? Number(r.ExperienceYears) : null,
+        bio: r.Bio || null,
         // Liên hệ chỉ mở khi liên kết đã `active`; trạng thái khác luôn null.
         email: r.Status === 'active' ? (r.Email || null) : null,
         phone: r.Status === 'active' ? (r.Phone || null) : null

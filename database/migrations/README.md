@@ -51,3 +51,16 @@ WHERE NOT (
 - `Medical_Records`: thêm `NextVisitDate DATE NULL`; `CK_MedicalRecords_NextVisit`: `NextVisitDate IS NULL OR NextVisitDate >= VisitDate`.
 - Dữ liệu cũ: `HealthDeclaration = 0`, KHÔNG backfill; `NextVisitDate` NULL. Lịch grooming/hotel cũ vì vậy có `healthDeclaration = false` (không phải lỗi).
 - Idempotent: mỗi `ADD COLUMN`/`ADD CONSTRAINT` một batch `GO`, có `IF NOT EXISTS` theo `sys.columns`/`sys.check_constraints`. Không sửa migration 001–018. Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`.
+
+### Migration `020_Vet_Professional_Profile.sql`
+- Thêm các cột trên `dbo.Users`: `OrgLicenseExpiresOn`, `PendingLicenseExpiresOn`, `PendingLicenseRequestedAt`, `Specialty`, `Qualifications`, `ExperienceYears`, `Bio`.
+- Ràng buộc `CK_Users_VetProfile`: `ExperienceYears <= 60` và chỉ `Role = 'vet'` mới được có giá trị ở các cột này.
+- Chỉ mục duy nhất lọc `UX_Users_VetLicense_Active` trên `(OrgLicenseNo) WHERE Role = 'vet' AND Status = 'active' AND OrgLicenseNo IS NOT NULL`.
+- Truy vấn chẩn đoán nếu lỗi 51020 (trùng `OrgLicenseNo` giữa các bác sĩ `active`):
+  ```sql
+  SELECT OrgLicenseNo, COUNT(*) AS Cnt
+  FROM dbo.Users
+  WHERE Role = 'vet' AND Status = 'active' AND OrgLicenseNo IS NOT NULL
+  GROUP BY OrgLicenseNo
+  HAVING COUNT(*) > 1;
+  ```

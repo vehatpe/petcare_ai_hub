@@ -312,15 +312,17 @@ module.exports = (db) => {
 
   async function listActiveVetsForProvider(providerId, date) {
     const vets = await db.query(
-      `SELECT TOP 50 u.UserId AS VetId, u.FullName, vf.ScheduleCustom
+      `SELECT TOP 50 u.UserId AS VetId, u.FullName, vf.ScheduleCustom,
+              u.Specialty, u.ExperienceYears, u.Bio, u.AvatarUrl
        FROM dbo.Vet_Facilities vf
        JOIN dbo.Users u ON u.UserId = vf.VetId
        WHERE vf.ProviderId = @providerId
          AND vf.Status = 'active'
          AND u.Status = 'active'
          AND u.Role = 'vet'
+         AND (u.OrgLicenseExpiresOn IS NULL OR u.OrgLicenseExpiresOn >= CAST(@date AS DATE))
        ORDER BY CASE WHEN u.ProviderId = @providerId THEN 0 ELSE 1 END, u.FullName ASC;`,
-      { providerId: [T.vstr(50), providerId] }
+      { providerId: [T.vstr(50), providerId], date: [T.ymd, date] }
     );
     if (!vets.length) return [];
 
@@ -398,6 +400,10 @@ module.exports = (db) => {
     return vets.map((v) => ({
       vetId: lc(v.VetId),
       fullName: v.FullName,
+      specialty: v.Specialty || null,
+      experienceYears: v.ExperienceYears !== undefined && v.ExperienceYears !== null ? Number(v.ExperienceYears) : null,
+      bio: v.Bio || null,
+      avatarUrl: v.AvatarUrl || null,
       vetCustom: Boolean(v.ScheduleCustom),
       vetWeekSlots: v.ScheduleCustom ? (weekSlotsByVet.get(v.VetId) || new Set()) : null,
       vetAbsences: absencesByVet.get(v.VetId) || [],

@@ -1,7 +1,7 @@
 'use strict';
 const { T, lc, iso, isUniqueViolation } = require('./db');
 const { conflict } = require('../utils/errors');
-const { HELD_VET_SQL, ACTIVE_HOLD_SQL, NEEDS_REASSIGN_SQL, REASSIGN_NOTE } = require('../utils/vet-availability');
+const { HELD_VET_SQL, ACTIVE_HOLD_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
 
 // Bản ghi chuyển MỚI NHẤT + số lần chuyển của lịch (alias bảng: bt / tcnt / lt / fp để tránh cột mơ hồ).
 const TRANSFER_APPLY = `
@@ -105,7 +105,8 @@ const mapProvider = (r) => r && ({
   healthNotes: r.HealthNotes || null,
   // Tính động (không có cột): bác sĩ giữ chỗ đã báo vắng đúng giờ. Chỉ trả thông điệp cố định, không trả lý do tự gõ.
   needsReassign: Boolean(r.NeedsReassign),
-  reassignNote: r.NeedsReassign ? REASSIGN_NOTE : null,
+  reassignReason: r.ReassignReason || null,
+  reassignNote: r.ReassignReason ? (REASSIGN_NOTES[r.ReassignReason] || REASSIGN_NOTE) : (r.NeedsReassign ? REASSIGN_NOTE : null),
   cancelledBy: r.CancelledBy || null,
   cancelReason: r.CancelReason || null,
   createdAt: iso(r.CreatedAt),
@@ -138,6 +139,7 @@ const PROVIDER_SELECT = `
          pt.Species AS PetSpecies, sv.Category AS ServiceCategory,
          b.HealthDeclaration, b.HealthNotes,
          CASE WHEN ${NEEDS_REASSIGN_SQL('b')} THEN 1 ELSE 0 END AS NeedsReassign,
+         ${NEEDS_REASSIGN_REASON_SQL('b')} AS ReassignReason,
          u.FullName AS CustomerName, u.Phone AS CustomerPhone,
          v.FullName AS VetName,
          pv.FullName AS PreferredVetName,

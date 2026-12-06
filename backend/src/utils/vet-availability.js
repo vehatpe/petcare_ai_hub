@@ -59,25 +59,56 @@ const isNonVetCategory = (category) => Boolean(category) && !isVetCategory(categ
 
 /** Thông điệp cố định (không trả lý do tự gõ của bác sĩ vì có thể mang thông tin cá nhân). */
 const REASSIGN_NOTE = 'Bác sĩ đã báo vắng vào thời gian này';
+const REASSIGN_NOTES = {
+  absence: REASSIGN_NOTE,
+  license_expired: 'Chứng chỉ hành nghề của bác sĩ đã hết hạn vào thời điểm này'
+};
 
-/**
- * SQL fragment (alias bảng lịch, tham số `@today`): lịch còn hiệu lực mà bác sĩ giữ chỗ đã báo vắng đúng ngày/giờ.
- * Cùng ngữ nghĩa với isVetAbsentAt: 'closed' phủ cả ngày; 'custom' chỉ các khung giờ trong Vet_AbsenceSlots.
- * Tính động trong MỘT câu truy vấn (EXISTS), không N+1. `@today` NULL => luôn false.
- */
-function NEEDS_REASSIGN_SQL(alias = 'b') {
+function ABSENCE_EXISTS_SQL(alias = 'b') {
   const p = alias ? `${alias}.` : '';
-  return `(${p}Status IN ('pending','confirmed')
-    AND ${p}BookingDate >= CAST(@today AS DATE)
-    AND ${HELD_VET_SQL(alias)} IS NOT NULL
-    AND EXISTS (
+  return `EXISTS (
       SELECT 1 FROM dbo.Vet_Absences va
       WHERE va.VetId = ${HELD_VET_SQL(alias)}
         AND ${p}BookingDate BETWEEN va.FromDate AND va.ToDate
         AND (va.Mode = 'closed'
              OR (va.Mode = 'custom' AND EXISTS (
                   SELECT 1 FROM dbo.Vet_AbsenceSlots vs WHERE vs.AbsenceId = va.AbsenceId AND vs.SlotTime = ${p}BookingTime)))
-    ))`;
+    )`;
+}
+
+function LICENSE_EXPIRED_EXISTS_SQL(alias = 'b') {
+  const p = alias ? `${alias}.` : '';
+  return `EXISTS (
+      SELECT 1 FROM dbo.Users vu
+      WHERE vu.UserId = ${HELD_VET_SQL(alias)}
+        AND vu.OrgLicenseExpiresOn IS NOT NULL
+        AND vu.OrgLicenseExpiresOn < ${p}BookingDate
+    )`;
+}
+
+/**
+ * SQL fragment (alias bảng lịch, tham số `@today`): lịch còn hiệu lực mà bác sĩ giữ chỗ đã báo vắng đúng ngày/giờ
+ * HOẶC có CCHN hết hạn trước ngày hẹn. Tính động trong MỘT câu truy vấn (EXISTS), không N+1. `@today` NULL => luôn false.
+ */
+function NEEDS_REASSIGN_SQL(alias = 'b') {
+  const p = alias ? `${alias}.` : '';
+  return `(${p}Status IN ('pending','confirmed')
+    AND ${p}BookingDate >= CAST(@today AS DATE)
+    AND ${HELD_VET_SQL(alias)} IS NOT NULL
+    AND (${LICENSE_EXPIRED_EXISTS_SQL(alias)} OR ${ABSENCE_EXISTS_SQL(alias)}))`;
+}
+
+function NEEDS_REASSIGN_REASON_SQL(alias = 'b') {
+  const p = alias ? `${alias}.` : '';
+  return `CASE
+    WHEN ${p}Status IN ('pending','confirmed') AND ${p}BookingDate >= CAST(@today AS DATE) AND ${HELD_VET_SQL(alias)} IS NOT NULL THEN
+      CASE
+        WHEN ${LICENSE_EXPIRED_EXISTS_SQL(alias)} THEN 'license_expired'
+        WHEN ${ABSENCE_EXISTS_SQL(alias)} THEN 'absence'
+        ELSE NULL
+      END
+    ELSE NULL
+  END`;
 }
 
 /**
@@ -103,5 +134,7 @@ module.exports = {
   isVetCategory,
   isNonVetCategory,
   REASSIGN_NOTE,
-  NEEDS_REASSIGN_SQL
+  REASSIGN_NOTES,
+  NEEDS_REASSIGN_SQL,
+  NEEDS_REASSIGN_REASON_SQL
 };

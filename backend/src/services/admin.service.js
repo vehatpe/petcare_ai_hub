@@ -1,6 +1,9 @@
 'use strict';
-const { notFound, conflict, validation, forbidden, AppError } = require('../utils/errors');
+const { notFound, conflict, validation, forbidden, AppError, DuplicateError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
+const { nowInTz, isValidYmd } = require('../utils/time');
+const { parseLegalField } = require('../utils/validators');
+const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
 
 /**
  * Tạo slug từ orgName:
@@ -71,13 +74,31 @@ function createAdminService({ models, config, storageService, clock = () => new 
 
     async listUsers(query = {}) {
       const { page, limit } = parsePagination(query);
-      return adminModel.listUsers({
+      const role = query.role ? String(query.role).trim() : undefined;
+      const licenseRenewal = query.licenseRenewal !== undefined ? String(query.licenseRenewal).trim() : undefined;
+      if (licenseRenewal !== undefined) {
+        if (licenseRenewal !== 'pending') {
+          throw validation('Giá trị licenseRenewal không hợp lệ.', { licenseRenewal: 'Chỉ hỗ trợ licenseRenewal=pending.' });
+        }
+        if (role !== 'vet') {
+          throw validation('Bộ lọc licenseRenewal chỉ áp dụng khi role=vet.', { licenseRenewal: 'Chỉ áp dụng cho vai trò bác sĩ (role=vet).' });
+        }
+      }
+      const res = await adminModel.listUsers({
         status: query.status ? String(query.status).trim() : undefined,
-        role: query.role ? String(query.role).trim() : undefined,
+        role,
         q: query.q ? String(query.q).trim() : undefined,
+        licenseRenewal,
         page,
         limit
       });
+      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      res.users = res.users.map((u) => (
+        u.role === 'vet'
+          ? { ...u, licenseStatus: licenseStatus(u.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays) }
+          : u
+      ));
+      return res;
     },
 
     async approve(adminId, userId, { area } = {}) {
@@ -101,8 +122,22 @@ function createAdminService({ models, config, storageService, clock = () => new 
           if (user.providerId) {
             throw conflict('Bác sĩ này đã thuộc một cơ sở nên không thuộc luồng duyệt bác sĩ độc lập.');
           }
+          const todayYmd = nowInTz(config.timezone, clock()).ymd;
+          if (isExpiredAt(user.orgLicenseExpiresOn, todayYmd)) {
+            throw new AppError(422, 'license_expired', 'Chứng chỉ hành nghề của bác sĩ đã hết hạn. Vui lòng từ chối để bác sĩ đăng ký lại.');
+          }
+          if (user.orgLicenseNo && await adminModel.findActiveVetByLicenseNo(tx, user.orgLicenseNo, userId)) {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+          }
           const vetApprovedAt = clock().toISOString();
-          await adminModel.updateUserApproval(tx, { userId, providerId: null, approvedBy: adminId, approvedAt: vetApprovedAt });
+          try {
+            await adminModel.updateUserApproval(tx, { userId, providerId: null, approvedBy: adminId, approvedAt: vetApprovedAt });
+          } catch (e) {
+            if (e instanceof DuplicateError && e.field === 'licenseNo') {
+              throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+            }
+            throw e;
+          }
           await adminModel.logAudit(tx, {
             actorUserId: adminId,
             action: 'approve_vet',
@@ -278,6 +313,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
         }
 
         if (user.role === 'vet') {
+          if (user.orgLicenseNo && await adminModel.findActiveVetByLicenseNo(tx, user.orgLicenseNo, userId)) {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+          }
           // Bác sĩ độc lập (ProviderId NULL) không phụ thuộc cơ sở nào.
           if (user.providerId) {
             const providerActive = await adminModel.isProviderActive(tx, user.providerId);
@@ -395,6 +433,130 @@ function createAdminService({ models, config, storageService, clock = () => new 
       const target = await adminModel.getProviderChainInfo(id);
       if (!target) throw notFound('Không tìm thấy cơ sở.');
       return adminModel.listProviderBranches(id);
+    },
+
+    async approveLicenseRenewal(adminId, userId, input = {}) {
+      const expiresOn = input && typeof input.expiresOn === 'string' ? input.expiresOn.trim() : '';
+      if (!expiresOn || !isValidYmd(expiresOn)) {
+        throw validation('Ngày hết hạn xác nhận không hợp lệ (YYYY-MM-DD).', { expiresOn: 'Ngày hết hạn không hợp lệ.' });
+      }
+      return adminModel.transaction(async (tx) => {
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ áp dụng cho tài khoản bác sĩ.');
+        }
+        if (!user.pendingLicenseExpiresOn) {
+          throw conflict('Bác sĩ không có yêu cầu gia hạn chứng chỉ hành nghề đang chờ.', undefined, 'no_pending_renewal');
+        }
+        if (user.pendingLicenseExpiresOn !== expiresOn) {
+          throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'renewal_changed');
+        }
+        const ok = await adminModel.approveLicenseRenewal(tx, userId, expiresOn);
+        if (!ok) {
+          throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'renewal_changed');
+        }
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'vet_license_renew_ok',
+          targetType: 'user',
+          targetId: userId,
+          detail: null
+        });
+        return { id: userId, licenseExpiresOn: expiresOn, pendingLicenseExpiresOn: null };
+      });
+    },
+
+    async rejectLicenseRenewal(adminId, userId) {
+      return adminModel.transaction(async (tx) => {
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ áp dụng cho tài khoản bác sĩ.');
+        }
+        if (!user.pendingLicenseExpiresOn) {
+          throw conflict('Bác sĩ không có yêu cầu gia hạn chứng chỉ hành nghề đang chờ.', undefined, 'no_pending_renewal');
+        }
+        const ok = await adminModel.rejectLicenseRenewal(tx, userId);
+        if (!ok) {
+          throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'no_pending_renewal');
+        }
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'vet_license_renew_no',
+          targetType: 'user',
+          targetId: userId,
+          detail: null
+        });
+        return { id: userId, pendingLicenseExpiresOn: null };
+      });
+    },
+
+    async updateVetLicense(adminId, userId, input = {}) {
+      const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+      const errors = {};
+      const patch = {};
+      const changedFields = [];
+      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const maxYmd = `${Number(todayYmd.slice(0, 4)) + 15}${todayYmd.slice(4) === '-02-29' ? '-02-28' : todayYmd.slice(4)}`;
+
+      if (src.licenseNo !== undefined) {
+        const lic = parseLegalField('licenseNo', src.licenseNo, errors);
+        if (!errors.licenseNo) {
+          if (!lic) errors.licenseNo = 'Số chứng chỉ hành nghề không được để trống.';
+          else { patch.licenseNo = lic; changedFields.push('licenseNo'); }
+        }
+      }
+      if (src.licenseExpiresOn !== undefined) {
+        const exp = typeof src.licenseExpiresOn === 'string' ? src.licenseExpiresOn.trim() : '';
+        if (!exp || !isValidYmd(exp)) {
+          errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề không hợp lệ (YYYY-MM-DD).';
+        } else if (exp > maxYmd) {
+          errors.licenseExpiresOn = 'Ngày hết hạn không được vượt quá 15 năm kể từ hôm nay.';
+        } else {
+          patch.licenseExpiresOn = exp;
+          changedFields.push('licenseExpiresOn');
+        }
+      }
+      if (!Object.keys(errors).length && !changedFields.length) {
+        errors.body = 'Vui lòng cung cấp ít nhất một trường cần cập nhật (licenseNo hoặc licenseExpiresOn).';
+      }
+      if (Object.keys(errors).length) {
+        throw validation(errors.body || 'Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
+      }
+
+      return adminModel.transaction(async (tx) => {
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ áp dụng cho tài khoản bác sĩ.');
+        }
+        if (patch.licenseNo !== undefined && user.status === 'active') {
+          if (await adminModel.findActiveVetByLicenseNo(tx, patch.licenseNo, userId)) {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+          }
+        }
+        try {
+          await adminModel.updateVetLicense(tx, userId, patch);
+        } catch (e) {
+          if (e instanceof DuplicateError && e.field === 'licenseNo') {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+          }
+          throw e;
+        }
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'vet_license_fix',
+          targetType: 'user',
+          targetId: userId,
+          detail: JSON.stringify({ fields: changedFields })
+        });
+        return {
+          id: userId,
+          licenseNo: patch.licenseNo ?? user.orgLicenseNo,
+          licenseExpiresOn: patch.licenseExpiresOn ?? user.orgLicenseExpiresOn
+        };
+      });
     }
   };
 }
