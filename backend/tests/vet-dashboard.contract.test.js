@@ -160,7 +160,7 @@ test('S33 Contract: vet-dashboard renders stats, empty states, XSS escape, lock 
   };
   const rEmpty = runPage('vet-dashboard.html', { user: { id: 'v1', role: 'vet', fullName: 'BS. Minh' }, overviewData: emptyOv });
   await new Promise((res) => setTimeout(res, 20));
-  assert.match(rEmpty.elements.get('vetDashSubtitle').textContent, /Chưa gắn cơ sở/);
+  assert.match(rEmpty.elements.get('vetDashSubtitle').textContent, /Chưa liên kết cơ sở nào/); // V0: đổi từ "Chưa gắn cơ sở"
   assert.match(rEmpty.elements.get('vetOverviewContainer').innerHTML, /Hôm nay chưa có lịch khám nào/);
   assert.match(rEmpty.elements.get('vetOverviewContainer').innerHTML, /Không có hồ sơ nào đang chờ/);
 

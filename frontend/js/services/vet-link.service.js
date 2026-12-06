@@ -24,6 +24,10 @@
       if (limit) query.limit = limit;
       return Api.get('/provider/vet-links', query, { withMeta: true });
     },
+    /** Giờ làm của bác sĩ CHỈ tại cơ sở của người gọi (chỉ đọc). Liên kết không còn active → 404. */
+    schedule(vetId) {
+      return Api.get(`/provider/vet-links/${encodeURIComponent(vetId)}/schedule`);
+    },
     approve(vetId) {
       return Api.post(`/provider/vet-links/${encodeURIComponent(vetId)}/approve`);
     },

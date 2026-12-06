@@ -78,7 +78,8 @@ test('B3a provider-vet-links page contract (e,f,g)', async (t) => {
   });
   const tok = (u) => makeToken(u, app.config);
   const sess = (u) => ({ token: tok(u), user: { id: u.id, role: u.role, fullName: u.fullName, email: u.email } });
-  const open = (u, extra = {}) => openPage(app, { html: 'provider-vet-links.html', session: sess(u), now: NOW, ...extra });
+  // V0: tab mặc định là "Đang làm việc"; các test B3a kiểm luồng tab "Chờ duyệt" mở thẳng bằng ?status=pending.
+  const open = (u, extra = {}) => openPage(app, { html: 'provider-vet-links.html', session: sess(u), now: NOW, search: '?status=pending', ...extra });
 
   const ROOT = 'providerVetLinksRoot';
   const LIST = 'vlinkList';
@@ -222,7 +223,7 @@ test('B3a provider-vet-links page contract (e,f,g)', async (t) => {
     assert.ok(prow.includes('Cơ sở chính của bác sĩ'));
     assert.ok(prow.includes('Bác sĩ của cơ sở (cơ sở chính của bác sĩ) — không gỡ liên kết ở đây.'));
     assert.ok(!prow.includes('provider-vets.html'), 'H1: trang Quản lý bác sĩ đã bỏ, không còn liên kết chết');
-    assert.ok(!prow.includes('<button'), 'cơ sở chính của bác sĩ không có nút gỡ');
+    assert.ok(!prow.includes('data-action="remove-link"'), 'cơ sở chính của bác sĩ không có nút gỡ (V0: có thêm nút "Xem giờ làm")');
     assert.equal(count(html, 'data-action="remove-link"'), 2);
 
     // gỡ bác sĩ tự do: hủy → 0 lệnh; đồng ý → 1 lệnh

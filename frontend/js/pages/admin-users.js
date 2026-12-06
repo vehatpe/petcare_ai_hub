@@ -135,6 +135,14 @@ document.addEventListener('DOMContentLoaded', () => {
       facilityInfo = '<p class="pet-summary"><strong>Cơ sở:</strong> Bác sĩ độc lập</p>';
     }
 
+    // Bác sĩ: số CCHN và khu vực ở MỌI trạng thái (admin là người duy nhất ngoài cơ sở được liên kết thấy CCHN).
+    let vetProfile = '';
+    if (u.role === 'vet') {
+      const unset = '<span class="admin-facility-empty">Chưa cung cấp</span>';
+      vetProfile = `<p class="pet-summary"><strong>Số CCHN:</strong> ${u.licenseNo ? esc(u.licenseNo) : unset}</p>`
+        + `<p class="pet-summary"><strong>Khu vực:</strong> ${u.orgArea ? esc(u.orgArea) : unset}</p>`;
+    }
+
     let licenseInfo = '';
     if (u.role === 'provider' && u.providerId) {
       if (u.hasLicenseDocument) {
@@ -203,6 +211,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <strong>Tạo ngày:</strong> ${esc(createdAtText)}
           </p>
           ${facilityInfo}
+          ${vetProfile}
           ${licenseInfo}
           ${facilityBlock}
         </div>

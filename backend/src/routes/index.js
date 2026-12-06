@@ -150,6 +150,7 @@ function createRouter({ services, mw, config, models }) {
   r.put('/provider/days-off/:id', provider, c.providerSchedule.updateDayOff);
   r.delete('/provider/days-off/:id', provider, c.providerSchedule.removeDayOff);
   r.get('/provider/vet-links', provider, c.vetLink.listProviderVetLinks);
+  r.get('/provider/vet-links/:vetId/schedule', provider, uuidParam('vetId'), c.vetLink.getProviderVetSchedule);
   r.post('/provider/vet-links/:vetId/approve', provider, uuidParam('vetId'), c.vetLink.approveLink);
   r.post('/provider/vet-links/:vetId/reject', provider, uuidParam('vetId'), c.vetLink.rejectLink);
   r.post('/provider/vet-links/:vetId/remove', provider, uuidParam('vetId'), c.vetLink.removeLink);
