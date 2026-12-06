@@ -2313,3 +2313,59 @@
 .nvis-link { color: var(--primary, #0f766e); text-decoration: underline; font-size: 0.9rem; }
 
 .admin-stat-card--alert { border-left: 4px solid var(--danger, #dc2626); }
+
+/* V1-FE: Vet Professional Profile & License Expiry */
+.vprof-card .vprof-license-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.vprof-pending-note {
+  margin-bottom: 1rem;
+}
+.vprof-counter {
+  text-align: right;
+  margin-top: 0.25rem;
+}
+.vprof-preline {
+  white-space: pre-line;
+}
+.vprof-expired-hint {
+  color: var(--color-danger, #c62828);
+  margin-top: 0.35rem;
+}
+.vprof-toggle-bio {
+  padding: 0 0.25rem;
+  margin-left: 0.25rem;
+}
+.lic-same-area {
+  margin-left: 0.35rem;
+}
+.lic-renewal-chip.is-active {
+  background: var(--color-primary, #1f6f5c);
+  color: #fff;
+  border-color: var(--color-primary, #1f6f5c);
+}
+.lic-renewal-box {
+  margin-top: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-surface-alt, #f6f8f7);
+  border: 1px solid var(--color-border, #dce4e0);
+}
+.lic-renewal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+.reas-badge--license-expired {
+  background: var(--color-danger, #c62828);
+  color: #fff;
+}
+.reas-note--license-expired {
+  color: var(--color-danger, #c62828);
+  font-weight: 500;
+}

@@ -256,13 +256,38 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     vetWrapEl.hidden = false;
-    const option = (value, label, checked) => `
+    const anyOption = (checked) => `
       <label class="vet-choice-option${checked ? ' selected' : ''}">
-        <input type="radio" name="preferredVet" value="${esc(value)}"${checked ? ' checked' : ''}>
-        <span>${esc(label)}</span>
+        <input type="radio" name="preferredVet" value=""${checked ? ' checked' : ''}>
+        <span>Để cơ sở sắp xếp</span>
       </label>`;
-    vetBoxEl.innerHTML = option('', 'Để cơ sở sắp xếp', !state.vetId)
-      + vets.map((v) => option(v.vetId, v.fullName, v.vetId === state.vetId)).join('')
+    const vetOption = (v, checked) => {
+      const avatarSrc = v.avatarUrl && Api && typeof Api.assetUrl === 'function' ? Api.assetUrl(v.avatarUrl) : '';
+      const avatarHtml = avatarSrc
+        ? `<img class="vprof-vet-avatar" src="${esc(avatarSrc)}" alt="" width="36" height="36">`
+        : `<span class="vprof-vet-initials" aria-hidden="true">${esc(Fmt.initials(v.fullName))}</span>`;
+      const metaParts = [];
+      if (v.specialty) metaParts.push(esc(v.specialty));
+      if (v.experienceYears != null) metaParts.push(`${esc(String(v.experienceYears))} năm kinh nghiệm`);
+      const metaLine = metaParts.length ? `<span class="vprof-vet-meta">${metaParts.join(' · ')}</span>` : '';
+      const bioRaw = typeof v.bio === 'string' ? v.bio.trim() : '';
+      const bioShort = bioRaw ? (bioRaw.length > 140 ? bioRaw.slice(0, 140) + '…' : bioRaw) : '';
+      const bioLine = bioShort ? `<span class="vprof-vet-bio">${esc(bioShort)}</span>` : '';
+      return `
+      <label class="vet-choice-option${checked ? ' selected' : ''}">
+        <input type="radio" name="preferredVet" value="${esc(v.vetId)}"${checked ? ' checked' : ''}>
+        <span class="vprof-vet-card">
+          ${avatarHtml}
+          <span class="vprof-vet-info">
+            <strong class="vprof-vet-name">${esc(v.fullName)}</strong>
+            ${metaLine}
+            ${bioLine}
+          </span>
+        </span>
+      </label>`;
+    };
+    vetBoxEl.innerHTML = anyOption(!state.vetId)
+      + vets.map((v) => vetOption(v, v.vetId === state.vetId)).join('')
       + '<p class="form-hint vet-choice-hint">Bác sĩ bạn chọn chỉ là ưu tiên; cơ sở sẽ xác nhận lại.</p>';
   }
 

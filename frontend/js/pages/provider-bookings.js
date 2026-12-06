@@ -163,14 +163,14 @@ document.addEventListener('DOMContentLoaded', () => {
             ${from ? '<span class="badge badge-cream">Chuyển từ chi nhánh khác</span>' : ''}
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
-            ${b.needsReassign ? '<span class="badge badge-danger reas-badge">Cần điều phối lại bác sĩ</span>' : ''}
+            ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
             ${b.healthDeclaration ? '<span class="badge badge-mint">Đã cam kết sức khỏe</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
-          ${b.needsReassign ? `<p class="pet-summary reas-note">${esc(b.reassignNote || 'Bác sĩ đã báo vắng vào thời gian này')}</p>` : ''}
+          ${b.needsReassign ? `<p class="pet-summary reas-note ${b.reassignReason === 'license_expired' ? 'reas-note--license-expired' : 'reas-note--absence'}">${esc(b.reassignNote || (b.reassignReason === 'license_expired' ? 'Chứng chỉ hành nghề của bác sĩ đã hết hạn' : 'Bác sĩ đã báo vắng vào thời gian này'))}</p>` : ''}
           ${transferHtml}
           ${prefHtml}
           ${prefNote}

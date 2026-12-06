@@ -32,8 +32,20 @@
 
   let links = [];
   let providers = null;
+  let vetProfile = null;
   let query = '';
   const busy = new Set();
+
+  function isSameArea(providerArea, vetArea) {
+    const a = fold(providerArea || '').trim();
+    const b = fold(vetArea || '').trim();
+    if (!a || !b) return false;
+    return a === b || a.includes(b) || b.includes(a);
+  }
+
+  function isLicenseExpired() {
+    return Boolean(vetProfile && vetProfile.licenseStatus === 'expired');
+  }
 
   function fold(text) {
     return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase();
@@ -140,9 +152,14 @@
     const needle = fold(query.trim());
     const matches = providers.filter((p) => !p.isSample && !taken.has(p.id)
       && (!needle || fold(`${p.name} ${p.area || ''}`).includes(needle)));
-    const shown = matches.slice(0, RESULT_LIMIT);
+    const vetArea = vetProfile && vetProfile.area ? vetProfile.area : '';
+    const sorted = vetArea
+      ? matches.slice().sort((a, b) => Number(isSameArea(b.area, vetArea)) - Number(isSameArea(a.area, vetArea)))
+      : matches;
+    const shown = sorted.slice(0, RESULT_LIMIT);
+    const expired = isLicenseExpired();
 
-    if (!matches.length) {
+    if (!sorted.length) {
       resultsEl.innerHTML = `
         <div class="empty-state">
           <h3>${needle ? 'Không tìm thấy cơ sở phù hợp' : 'Không còn cơ sở nào để gửi yêu cầu'}</h3>
@@ -150,17 +167,25 @@
         </div>`;
       return;
     }
+    const expiredBanner = expired
+      ? '<div class="form-alert form-alert-danger" id="vetLicExpiredAlert">CCHN đã hết hạn — bạn không thể gửi yêu cầu liên kết mới. <a href="account.html">Cập nhật gia hạn tại Tài khoản</a>.</div>'
+      : '';
     resultsEl.innerHTML = `
-      <p class="form-hint" role="status">Hiển thị ${shown.length}/${matches.length} cơ sở${matches.length > shown.length ? '. Nhập tên hoặc khu vực để thu hẹp.' : '.'}</p>
+      ${expiredBanner}
+      <p class="form-hint" role="status">Hiển thị ${shown.length}/${sorted.length} cơ sở${sorted.length > shown.length ? '. Nhập tên hoặc khu vực để thu hẹp.' : '.'}</p>
       <ul class="vfac-list">
-        ${shown.map((p) => `
+        ${shown.map((p) => {
+          const sameArea = vetArea && isSameArea(p.area, vetArea);
+          return `
           <li class="vfac-result" data-provider-id="${esc(p.id)}">
             <div class="vfac-card-main">
               <strong class="vfac-name">${esc(p.name)}</strong>
+              ${sameArea ? '<span class="badge badge-info lic-same-area">Cùng khu vực</span>' : ''}
               ${p.area ? `<span class="pet-summary">${esc(p.area)}</span>` : ''}
             </div>
-            <button type="button" class="btn btn-primary btn-sm" data-action="request-link" data-provider-id="${esc(p.id)}"${busy.has(p.id) ? ' disabled' : ''}>Gửi yêu cầu</button>
-          </li>`).join('')}
+            <button type="button" class="btn btn-primary btn-sm" data-action="request-link" data-provider-id="${esc(p.id)}"${(busy.has(p.id) || expired) ? ' disabled' : ''}>Gửi yêu cầu</button>
+          </li>`;
+        }).join('')}
       </ul>`;
   }
 
@@ -185,7 +210,12 @@
       await VetLinkService.request(providerId);
       Toast.show({ title: 'Đã gửi yêu cầu', message: `Đã gửi yêu cầu liên kết tới ${name || 'cơ sở'}.`, type: 'success' });
     } catch (err) {
-      setNotice((err && err.message) || 'Không gửi được yêu cầu liên kết.');
+      if (err && err.code === 'license_expired' && noticeEl) {
+        noticeEl.innerHTML = `${esc(err.message || 'CCHN đã hết hạn.')} <a href="account.html">Cập nhật gia hạn tại Tài khoản</a>.`;
+        noticeEl.hidden = false;
+      } else {
+        setNotice((err && err.message) || 'Không gửi được yêu cầu liên kết.');
+      }
       reloadProviders = Boolean(err && err.status === 404);
     } finally {
       busy.delete(providerId);
@@ -245,6 +275,15 @@
   if (AuthService && typeof AuthService.currentUser === 'function') {
     const user = AuthService.currentUser();
     if (!user || user.role !== 'vet') return;
+    vetProfile = user.vetProfile || null;
+  }
+  if (AuthService && typeof AuthService.getMe === 'function') {
+    AuthService.getMe().then((me) => {
+      if (me && me.vetProfile) {
+        vetProfile = me.vetProfile;
+        paintResults();
+      }
+    }).catch(() => {});
   }
 
   loadLinks();
