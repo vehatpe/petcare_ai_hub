@@ -233,11 +233,11 @@ module.exports = (db) => {
   }
 
   async function removeAbsence(vetId, absenceId, tx = db) {
-    const affected = await tx.exec(
-      `DELETE FROM dbo.Vet_Absences WHERE VetId = @vetId AND AbsenceId = @absenceId;`,
+    const rows = await tx.query(
+      `DELETE FROM dbo.Vet_Absences OUTPUT DELETED.AbsenceId WHERE VetId = @vetId AND AbsenceId = @absenceId;`,
       { vetId: [T.guid, vetId], absenceId: [T.guid, absenceId] }
     );
-    return affected > 0;
+    return rows.length > 0;
   }
 
   async function countAffectedBookingsForSchedule(vetId, providerId, removedSlotsByWeekday, fromYmd, tx = db) {
