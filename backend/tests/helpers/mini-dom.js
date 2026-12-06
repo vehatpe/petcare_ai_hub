@@ -57,7 +57,7 @@ class MiniEl {
   hasAttribute(k) { return this.attrs.has(k); }
   removeAttribute(k) { this.attrs.delete(k); }
 
-  get innerHTML() { return this._rawHtml; }
+  get innerHTML() { return this._rawHtml || this.children.map(serialize).join(''); }
   set innerHTML(html) {
     this._rawHtml = String(html ?? '');
     this.children = [];
@@ -96,13 +96,21 @@ class MiniEl {
     return out;
   }
 
-  matches(sel) { return matchesCompound(this, sel.trim()); }
+  matches(sel) { return sel.split(',').some((part) => matchesCompound(this, part.trim())); }
   closest(sel) {
     for (let el = this; el; el = el.parentElement) if (el.matches(sel)) return el;
     return null;
   }
   querySelectorAll(sel) { return queryAll(this, sel); }
   querySelector(sel) { return queryAll(this, sel)[0] || null; }
+}
+
+function escText(t) { return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function serialize(el) {
+  const attrs = [...el.attrs].map(([k, v]) => (v === '' ? ` ${k}` : ` ${k}="${v.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`)).join('');
+  const tag = el.tagName.toLowerCase();
+  if (VOID.has(tag)) return `<${tag}${attrs}>`;
+  return `<${tag}${attrs}>${escText(el._text)}${el.children.map(serialize).join('')}</${tag}>`;
 }
 
 /* ---------- selectors ---------- */
@@ -141,6 +149,10 @@ function matchesCompound(el, sel) {
 }
 
 function queryAll(root, selector) {
+  if (selector.includes(',')) {
+    const parts = selector.split(',').map((x) => x.trim());
+    return root.descendants().filter((el) => parts.some((p) => queryAll(root, p).includes(el)));
+  }
   const chain = selector.trim().split(/\s+/);
   const last = chain[chain.length - 1];
   return root.descendants().filter((el) => {
