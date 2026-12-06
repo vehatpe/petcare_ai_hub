@@ -36,8 +36,10 @@ document.addEventListener('DOMContentLoaded', () => {
   let vets = [];           // [{vetId, fullName, slots:[{time, available, reason}]}] for state.serviceId + state.date
   let vetsState = 'idle';  // idle | ready | error (a failed or empty list simply hides the optional vet choice)
   let vetsToken = 0;       // ignore out-of-order responses
+  let healthToken = 0;     // ignore out-of-order vaccination summary responses
+  const requiresHealthScreening = (service) => Boolean(service && (service.category === 'grooming' || service.category === 'hotel'));
 
-  const state = { step: 1, petId: null, serviceId: null, vetId: null, date: Fmt.todayIso(), time: null, notes: '' };
+  const state = { step: 1, petId: null, serviceId: null, vetId: null, date: Fmt.todayIso(), time: null, notes: '', healthDeclaration: false, healthNotes: '' };
 
   const stepperItems = document.querySelectorAll('.stepper-item');
   const panes = document.querySelectorAll('.wizard-step-pane');
@@ -265,6 +267,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function loadVets() {
+    const svc = serviceById(state.serviceId);
+    if (requiresHealthScreening(svc)) { resetVets(); return; }
     if (!state.serviceId || !state.date) return;
     const token = ++vetsToken;
     let failed = false;
@@ -294,6 +298,62 @@ document.addEventListener('DOMContentLoaded', () => {
     paintVets();
   }
 
+  const hscrBox = document.getElementById('healthScreeningBox');
+  const hscrVaccinesEl = document.getElementById('hscrVaccines');
+  const hscrOverdueEl = document.getElementById('hscrOverdueWarn');
+  const healthNotesInput = document.getElementById('healthNotesInput');
+  const healthNotesCount = document.getElementById('healthNotesCount');
+  const healthNotesErr = document.getElementById('healthNotesError');
+  const healthDeclInput = document.getElementById('healthDeclarationInput');
+  const healthDeclErr = document.getElementById('healthDeclarationError');
+
+  function setFieldError(el, msgText) {
+    if (!el) return;
+    el.textContent = msgText || '';
+    el.hidden = !msgText;
+  }
+
+  function resetHealthScreeningState() {
+    healthToken += 1;
+    state.healthDeclaration = false;
+    if (healthDeclInput) healthDeclInput.checked = false;
+    setFieldError(healthDeclErr, '');
+    setFieldError(healthNotesErr, '');
+  }
+
+  async function loadPetVaccines(petId) {
+    if (!hscrVaccinesEl || !petId || typeof HealthService === 'undefined') return;
+    const token = ++healthToken;
+    hscrVaccinesEl.innerHTML = '<p class="hscr-muted">Đang tải thông tin tiêm chủng...</p>';
+    if (hscrOverdueEl) hscrOverdueEl.hidden = true;
+    try {
+      const data = await HealthService.get(petId);
+      if (token !== healthToken) return;
+      const list = (data && Array.isArray(data.vaccinations)) ? data.vaccinations : [];
+      if (!list.length) {
+        hscrVaccinesEl.innerHTML = '<p class="hscr-empty">Chưa có mũi tiêm nào được ghi nhận</p>';
+        return;
+      }
+      const hasOverdue = list.some((v) => v.status === 'overdue');
+      if (hscrOverdueEl) hscrOverdueEl.hidden = !hasOverdue;
+      hscrVaccinesEl.innerHTML = `
+        <ul class="hscr-vax-list">
+          ${list.map((v) => {
+            const st = HealthService.VACCINE_STATUS[v.status] || HealthService.VACCINE_STATUS.recorded;
+            const due = v.nextDueOn ? Fmt.date(v.nextDueOn) : '—';
+            return `<li class="hscr-vax-item">
+              <span class="hscr-vax-name">${esc(v.vaccineName)}</span>
+              <span class="hscr-vax-dates">Tiêm: ${esc(Fmt.date(v.administeredOn))} · Hạn: ${esc(due)}</span>
+              <span class="badge ${esc(st.badge)}">${esc(st.label)}</span>
+            </li>`;
+          }).join('')}
+        </ul>`;
+    } catch (_) {
+      if (token !== healthToken) return;
+      hscrVaccinesEl.innerHTML = '<p class="hscr-muted">Không tải được thông tin tiêm chủng.</p>';
+    }
+  }
+
   /* ---------- Step 4: summary ---------- */
   function renderSummary() {
     const pet = petById(state.petId);
@@ -308,6 +368,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (vetLine) vetLine.textContent = chosen ? `${chosen.fullName} (khách chọn; cơ sở sẽ xác nhận)` : 'Cơ sở sắp xếp';
     document.getElementById('summaryDateTime').textContent = `${Fmt.dateLong(state.date)} lúc ${state.time}`;
     document.getElementById('summaryTotal').textContent = service ? `${Fmt.vnd(service.priceVnd)} / ${service.unit}` : '';
+    const needHealth = requiresHealthScreening(service);
+    if (hscrBox) hscrBox.hidden = !needHealth;
+    if (needHealth) {
+      setFieldError(healthDeclErr, '');
+      setFieldError(healthNotesErr, '');
+      loadPetVaccines(state.petId);
+    }
   }
 
   /* ---------- Navigation ---------- */
@@ -355,20 +422,44 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function submitBooking() {
+    const service = serviceById(state.serviceId);
+    const needHealth = requiresHealthScreening(service);
+    setFieldError(healthDeclErr, '');
+    setFieldError(healthNotesErr, '');
+    if (needHealth && !state.healthDeclaration) {
+      setFieldError(healthDeclErr, 'Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này.');
+      if (healthDeclInput) healthDeclInput.focus();
+      return;
+    }
     btnNext.disabled = true;
     btnNext.classList.add('is-loading');
     try {
-      const booking = await BookingService.create({
+      const payload = {
         petId: state.petId,
         serviceId: state.serviceId,
         date: state.date,
         time: state.time,
         notes: state.notes,
         preferredVetId: vetChoiceVisible() ? state.vetId : null
-      });
+      };
+      if (needHealth) {
+        payload.healthDeclaration = true;
+        payload.healthNotes = state.healthNotes;
+      }
+      const booking = await BookingService.create(payload);
       showConfirmation(booking);
     } catch (err) {
-      if (err.status === 409 && (err.code === 'vet_slot_taken' || err.code === 'vet_unavailable')) {
+      if (err.errors && err.errors.healthDeclaration) {
+        setFieldError(healthDeclErr, err.errors.healthDeclaration);
+        if (healthDeclInput) healthDeclInput.focus();
+      } else if (err.errors && err.errors.healthNotes) {
+        setFieldError(healthNotesErr, err.errors.healthNotes);
+        if (healthNotesInput) healthNotesInput.focus();
+      } else if (err.code === 'vet_not_applicable') {
+        state.vetId = null;
+        resetVets();
+        showMessage(err.message || 'Dịch vụ này không cần bác sĩ thú y.');
+      } else if (err.status === 409 && (err.code === 'vet_slot_taken' || err.code === 'vet_unavailable')) {
         // Bác sĩ vừa kín lịch hoặc vắng: giữ các lựa chọn khác, bỏ giờ, tải lại bác sĩ + khung giờ của ngày đó.
         state.time = null;
         goToStep(3);
@@ -419,8 +510,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const t = e.target;
     let notice = '';
     showMessage('');
-    if (t.name === 'pet') state.petId = t.value;
-    else if (t.name === 'service') { state.serviceId = t.value; state.time = null; resetVets(); }
+    if (t.name === 'pet') { state.petId = t.value; resetHealthScreeningState(); }
+    else if (t.name === 'service') { state.serviceId = t.value; state.time = null; resetVets(); resetHealthScreeningState(); }
+    else if (t.name === 'healthDeclaration') {
+      state.healthDeclaration = Boolean(t.checked);
+      if (state.healthDeclaration) setFieldError(healthDeclErr, '');
+    }
     else if (t.name === 'time') state.time = t.value;
     else if (t.name === 'preferredVet') {
       state.vetId = t.value || null;
@@ -440,7 +535,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (notice) showMessage(notice);
   });
-  card.addEventListener('input', (e) => { if (e.target.name === 'notes') state.notes = e.target.value; });
+  card.addEventListener('input', (e) => {
+    if (e.target.name === 'notes') state.notes = e.target.value;
+    else if (e.target.name === 'healthNotes') {
+      state.healthNotes = e.target.value;
+      if (healthNotesCount) healthNotesCount.textContent = `${e.target.value.length} / 500`;
+      setFieldError(healthNotesErr, '');
+    }
+  });
   card.addEventListener('submit', (e) => e.preventDefault());
 
   /* ---------- Init ---------- */
