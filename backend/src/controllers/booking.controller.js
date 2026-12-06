@@ -14,6 +14,7 @@ module.exports = ({ bookingService }) => ({
     const { items, summary, meta } = await bookingService.listForProvider(req.user.providerId, req.query);
     return ok(res, { items, summary }, 'Thành công.', 200, meta);
   }),
+  healthScreening: wrap(async (req, res) => ok(res, await bookingService.healthScreening(req.user.providerId, req.params.id), 'Thành công.')),
   confirm: wrap(async (req, res) => ok(res, await bookingService.confirmByProvider(req.user.providerId, req.user.id, req.params.id), 'Đã xác nhận lịch hẹn.')),
   complete: wrap(async (req, res) => ok(res, await bookingService.completeByProvider(req.user.providerId, req.user.id, req.params.id), 'Đã hoàn tất lịch hẹn.')),
   completeByVet: wrap(async (req, res) => ok(res, await bookingService.completeByVet(req.user, req.params.id), 'Đã hoàn tất lịch hẹn.')),

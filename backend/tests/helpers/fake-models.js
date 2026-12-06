@@ -7,7 +7,7 @@
  */
 const { AppError, DuplicateError, LimitError, conflict } = require('../../src/utils/errors');
 const { buildMeta } = require('../../src/utils/pagination');
-const { isBookingHoldingVet } = require('../../src/utils/vet-availability');
+const { isBookingHoldingVet, isVetAbsentAt, REASSIGN_NOTE } = require('../../src/utils/vet-availability');
 const { weekdayOf } = require('../../src/utils/time');
 
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
@@ -62,12 +62,14 @@ function createFakeModels() {
   };
   const bookingOut = (b) => {
     if (!b) return null;
-    const { ownerId, vetId, preferredVetId, ...rest } = b; // eslint-disable-line no-unused-vars
+    const { ownerId, vetId, preferredVetId, healthDeclaredAt, ...rest } = b; // eslint-disable-line no-unused-vars
     const prov = s.providers.find((p) => p.id === b.providerId);
     const prefU = preferredVetId ? s.users.find((u) => u.id === preferredVetId) : null;
     const rev = s.reviews.find((r) => r.bookingId === b.id);
     return {
       ...clone(rest),
+      healthDeclaration: Boolean(b.healthDeclaration),
+      healthNotes: b.healthNotes || null,
       providerIsSample: prov ? Boolean(prov.isSample) : false,
       transferCount: transferInfo(b).transferCount,
       transferredFrom: transferInfo(b).transferredFrom,
@@ -79,6 +81,14 @@ function createFakeModels() {
       preferredVet: preferredVetId ? { id: preferredVetId, fullName: prefU ? prefU.fullName : null } : null,
       review: rev ? { id: rev.id, rating: rev.rating, comment: rev.comment ?? null, createdAt: rev.createdAt } : null
     };
+  };
+  /** Cùng ngữ nghĩa NEEDS_REASSIGN_SQL: dùng đúng isVetAbsentAt (luật B2), không viết lại. */
+  const needsReassignOf = (b, today) => {
+    if (!today || !['pending', 'confirmed'].includes(b.status) || b.date < today) return false;
+    const held = b.vetId || b.preferredVetId || null;
+    if (!held) return false;
+    const absences = s.vetAbsences.filter((a) => a.vetId === held).map((a) => ({ from: a.from, to: a.to, mode: a.mode, slots: a.slots || [] }));
+    return isVetAbsentAt(absences, b.date, b.time);
   };
   const svcOut = (sv) => {
     const p = s.providers.find((x) => x.id === sv.providerId);
@@ -639,7 +649,8 @@ function createFakeModels() {
           },
           vets: { active: vets.filter((u) => u.status === 'active').length, disabled: vets.filter((u) => u.status === 'disabled').length },
           services: { active: svs.filter((x) => x.active !== false).length, inactive: svs.filter((x) => x.active === false).length },
-          awaitingClose
+          awaitingClose,
+          needsReassignCount: bs.filter((b) => needsReassignOf(b, today)).length
         };
       },
       async listServiceCategories(providerId) {
@@ -931,7 +942,7 @@ function createFakeModels() {
       async deleteVaccination(petId, id) { const n = s.vaccs.length; s.vaccs = s.vaccs.filter((v) => !(v.id === id && v.petId === petId)); return s.vaccs.length < n; },
       async listMedicalRecords(petId) {
         return s.records.filter((r) => r.petId === petId).sort((a, b) => b.visitDate.localeCompare(a.visitDate) || b.id.localeCompare(a.id))
-          .map((r) => { const vet = s.users.find((u) => u.id === r.vetId); return { id: r.id, visitDate: r.visitDate, vetName: vet ? vet.fullName : null, subjective: r.subjective, objective: r.objective, assessment: r.assessment, plan: r.plan }; });
+          .map((r) => { const vet = s.users.find((u) => u.id === r.vetId); return { id: r.id, visitDate: r.visitDate, vetName: vet ? vet.fullName : null, subjective: r.subjective, objective: r.objective, assessment: r.assessment, plan: r.plan, nextVisitDate: r.nextVisitDate || null }; });
       },
       async listMedicalRecordsPaginated(petId, { offset = 0, limit = 10 } = {}) {
         const all = await this.listMedicalRecords(petId);
@@ -941,15 +952,25 @@ function createFakeModels() {
         const r = s.records.find((x) => x.bookingId === bookingId);
         if (!r) return null;
         const vet = s.users.find((u) => u.id === r.vetId);
-        return { id: r.id, visitDate: r.visitDate, vetName: vet ? vet.fullName : null, subjective: r.subjective, objective: r.objective, assessment: r.assessment, plan: r.plan };
+        return { id: r.id, visitDate: r.visitDate, vetName: vet ? vet.fullName : null, subjective: r.subjective, objective: r.objective, assessment: r.assessment, plan: r.plan, nextVisitDate: r.nextVisitDate || null };
       },
       async addMedicalRecord(m) {
         if (m.bookingId && s.records.some((r) => r.bookingId === m.bookingId)) {
           throw conflict('Lịch hẹn này đã có bệnh án.', {}, 'already_recorded');
         }
+        // Mô phỏng CK_MedicalRecords_NextVisit: ngày tái khám không sớm hơn ngày khám.
+        if (m.nextVisitDate && m.nextVisitDate < m.visitDate) throw new Error('CHECK constraint CK_MedicalRecords_NextVisit violated');
         s.records.push(clone(m));
         const vet = s.users.find((u) => u.id === m.vetId);
-        return { id: m.id, visitDate: m.visitDate, vetName: vet ? vet.fullName : null, subjective: m.subjective, objective: m.objective, assessment: m.assessment, plan: m.plan };
+        return { id: m.id, visitDate: m.visitDate, vetName: vet ? vet.fullName : null, subjective: m.subjective, objective: m.objective, assessment: m.assessment, plan: m.plan, nextVisitDate: m.nextVisitDate || null };
+      },
+      async listNextVisitsByOwner(o, { today, limit = 5 }) {
+        const petIds = new Map(s.pets.filter((p) => p.ownerId === o).map((p) => [p.id, p.name]));
+        return s.records
+          .filter((r) => petIds.has(r.petId) && r.nextVisitDate && r.nextVisitDate >= today)
+          .sort((a, b) => a.nextVisitDate.localeCompare(b.nextVisitDate) || a.id.localeCompare(b.id))
+          .slice(0, limit)
+          .map((r) => ({ petId: r.petId, petName: petIds.get(r.petId), date: r.nextVisitDate, recordId: r.id }));
       }
     },
     reviews: {
@@ -1042,6 +1063,9 @@ function createFakeModels() {
         return out;
       },
       async create(b, { capacity }) {
+        // Mô phỏng CK_Bookings_HealthNotes: ghi chú chỉ tồn tại khi đã cam kết (và ≤ 500 ký tự như NVARCHAR(500)).
+        if (b.healthNotes && !b.healthDeclaration) throw new Error('CHECK constraint CK_Bookings_HealthNotes violated');
+        if (b.healthNotes && String(b.healthNotes).length > 500) throw new Error('String or binary data would be truncated (HealthNotes)');
         const work = async () => {
           if (b.preferredVetId && s.bookings.some((x) => isBookingHoldingVet(x, b.preferredVetId) && x.date === b.date && x.time === b.time)) {
             return { ok: false, reason: 'vet_slot_taken' };
@@ -1070,9 +1094,11 @@ function createFakeModels() {
         if (fields.vetId !== undefined) b.vetId = fields.vetId;
         return bookingOut(b);
       },
-      async getByIdForProvider(id, providerId) {
+      async getByIdForProvider(id, providerId, today = null) {
         const b = s.bookings.find((x) => x.id === id && x.providerId === providerId);
         if (!b) return null;
+        const svc = s.services.find((x) => x.id === b.serviceId);
+        const reassign = needsReassignOf(b, today);
         const pet = s.pets.find((p) => p.id === b.petId);
         const owner = s.users.find((u) => u.id === b.ownerId);
         const vet = b.vetId ? s.users.find((u) => u.id === b.vetId) : null;
@@ -1092,6 +1118,11 @@ function createFakeModels() {
           vet: vet ? { id: vet.id, name: vet.fullName } : null,
           preferredVet: prefVet ? { id: prefVet.id, fullName: prefVet.fullName } : null,
           notes: b.notes || null,
+          serviceCategory: svc ? svc.category : null,
+          healthDeclaration: Boolean(b.healthDeclaration),
+          healthNotes: b.healthNotes || null,
+          needsReassign: reassign,
+          reassignNote: reassign ? REASSIGN_NOTE : null,
           cancelledBy: b.cancelledBy || null,
           cancelReason: b.cancelReason || null,
           createdAt: b.createdAt,
@@ -1100,6 +1131,20 @@ function createFakeModels() {
           noShowAt: b.noShowAt || null,
           transferredFrom: transferInfo(b).transferredFrom
         };
+      },
+      async getHealthScreeningContext(id, providerId) {
+        const b = s.bookings.find((x) => x.id === id && x.providerId === providerId);
+        if (!b) return null;
+        const svc = s.services.find((x) => x.id === b.serviceId);
+        const pet = b.petId ? s.pets.find((p) => p.id === b.petId) : null;
+        return {
+          bookingId: b.id, status: b.status, category: svc ? svc.category : null,
+          petId: b.petId || null, petName: b.petName, petSpecies: pet ? pet.species : null,
+          healthDeclaration: Boolean(b.healthDeclaration), healthDeclaredAt: b.healthDeclaredAt || null, healthNotes: b.healthNotes || null
+        };
+      },
+      async countNeedsReassign(providerId, today) {
+        return s.bookings.filter((b) => b.providerId === providerId && needsReassignOf(b, today)).length;
       },
       async listByProvider(providerId, filters = {}, { offset = 0, limit = 20 } = {}) {
         const dateFiltered = s.bookings.filter((b) => {
@@ -1122,6 +1167,7 @@ function createFakeModels() {
         const filtered = dateFiltered.filter((b) => {
           if (filters.status && b.status !== filters.status) return false;
           if (filters.vetId && b.vetId !== filters.vetId) return false;
+          if (filters.needsReassign && !needsReassignOf(b, filters.today)) return false;
           if (filters.awaitingClose && !(b.status === 'confirmed' && (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime)))) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
@@ -1130,8 +1176,10 @@ function createFakeModels() {
           return true;
         });
 
+        // Như SQL thật: tổng needsReassign tính trên TOÀN BỘ lịch của cơ sở (không theo bộ lọc/trang).
+        summary.needsReassign = s.bookings.filter((b) => b.providerId === providerId && needsReassignOf(b, filters.today)).length;
         filtered.sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id));
-        const items = await Promise.all(filtered.slice(offset, offset + limit).map((b) => this.getByIdForProvider(b.id, providerId)));
+        const items = await Promise.all(filtered.slice(offset, offset + limit).map((b) => this.getByIdForProvider(b.id, providerId, filters.today)));
         return { items, summary, total: filtered.length };
       },
       // ---------- B3c: chuyển lịch sang chi nhánh khác trong cùng chuỗi ----------

@@ -45,3 +45,9 @@ WHERE NOT (
 );
 ```
 - Không sửa migration 001–017. Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`.
+
+### 019_Health_Screening_And_NextVisit.sql (F-6, S41-BE)
+- `Bookings`: thêm `HealthDeclaration BIT NOT NULL` (`DF_Bookings_HealthDecl DEFAULT 0`), `HealthNotes NVARCHAR(500) NULL`, `HealthDeclaredAt DATETIME2(3) NULL`. `CK_Bookings_HealthNotes`: `HealthNotes IS NULL OR HealthDeclaration = 1` (ghi chú chỉ tồn tại khi đã cam kết).
+- `Medical_Records`: thêm `NextVisitDate DATE NULL`; `CK_MedicalRecords_NextVisit`: `NextVisitDate IS NULL OR NextVisitDate >= VisitDate`.
+- Dữ liệu cũ: `HealthDeclaration = 0`, KHÔNG backfill; `NextVisitDate` NULL. Lịch grooming/hotel cũ vì vậy có `healthDeclaration = false` (không phải lỗi).
+- Idempotent: mỗi `ADD COLUMN`/`ADD CONSTRAINT` một batch `GO`, có `IF NOT EXISTS` theo `sys.columns`/`sys.check_constraints`. Không sửa migration 001–018. Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`.

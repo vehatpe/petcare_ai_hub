@@ -1,7 +1,7 @@
 'use strict';
 const { T, lc, iso, isUniqueViolation } = require('./db');
 const { conflict } = require('../utils/errors');
-const { HELD_VET_SQL, ACTIVE_HOLD_SQL } = require('../utils/vet-availability');
+const { HELD_VET_SQL, ACTIVE_HOLD_SQL, NEEDS_REASSIGN_SQL, REASSIGN_NOTE } = require('../utils/vet-availability');
 
 // Bản ghi chuyển MỚI NHẤT + số lần chuyển của lịch (alias bảng: bt / tcnt / lt / fp để tránh cột mơ hồ).
 const TRANSFER_APPLY = `
@@ -26,6 +26,7 @@ const SELECT = `
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CancelReason,
          b.CreatedAt, p.IsSample AS ProviderIsSample,
+         b.HealthDeclaration, b.HealthNotes,
          pv.FullName AS PreferredVetName,
          rv.ReviewId, rv.Rating AS ReviewRating, rv.Comment AS ReviewComment, rv.CreatedAt AS ReviewCreatedAt,
          tcnt.TransferCount AS TransferCount,
@@ -57,6 +58,9 @@ const mapCustomer = (r) => r && ({
   date: r.BookingDate,
   time: r.BookingTime,
   notes: r.Notes,
+  // F-6: khách chủ lịch (mọi truy vấn dùng mapCustomer đều lọc theo chủ sở hữu) được xem lại ghi chú của chính mình.
+  healthDeclaration: Boolean(r.HealthDeclaration),
+  healthNotes: r.HealthNotes || null,
   status: r.Status,
   confirmedAt: iso(r.ConfirmedAt),
   completedAt: iso(r.CompletedAt),
@@ -95,6 +99,13 @@ const mapProvider = (r) => r && ({
   vet: r.VetId ? { id: lc(r.VetId), name: r.VetName } : null,
   preferredVet: r.PreferredVetId ? { id: lc(r.PreferredVetId), fullName: r.PreferredVetName || null } : null,
   notes: r.Notes,
+  serviceCategory: r.ServiceCategory || null,
+  // F-6: cơ sở sở hữu lịch xem được khai báo + ghi chú; KHÔNG có ở DTO bác sĩ (mapVet) và API công khai.
+  healthDeclaration: Boolean(r.HealthDeclaration),
+  healthNotes: r.HealthNotes || null,
+  // Tính động (không có cột): bác sĩ giữ chỗ đã báo vắng đúng giờ. Chỉ trả thông điệp cố định, không trả lý do tự gõ.
+  needsReassign: Boolean(r.NeedsReassign),
+  reassignNote: r.NeedsReassign ? REASSIGN_NOTE : null,
   cancelledBy: r.CancelledBy || null,
   cancelReason: r.CancelReason || null,
   createdAt: iso(r.CreatedAt),
@@ -124,7 +135,9 @@ const PROVIDER_SELECT = `
          b.PetName, b.ServiceName, b.PriceVnd,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledBy, b.CancelReason, b.CreatedAt,
-         pt.Species AS PetSpecies,
+         pt.Species AS PetSpecies, sv.Category AS ServiceCategory,
+         b.HealthDeclaration, b.HealthNotes,
+         CASE WHEN ${NEEDS_REASSIGN_SQL('b')} THEN 1 ELSE 0 END AS NeedsReassign,
          u.FullName AS CustomerName, u.Phone AS CustomerPhone,
          v.FullName AS VetName,
          pv.FullName AS PreferredVetName,
@@ -132,6 +145,7 @@ const PROVIDER_SELECT = `
          lt.ToProviderId AS TransferToProviderId, lt.TransferredAt AS TransferredAt
   FROM dbo.Bookings b
   LEFT JOIN dbo.Pets pt ON b.PetId = pt.PetId
+  LEFT JOIN dbo.Services sv ON sv.ServiceId = b.ServiceId
   INNER JOIN dbo.Users u ON b.UserId = u.UserId
   LEFT JOIN dbo.Users v ON b.VetId = v.UserId
   LEFT JOIN dbo.Users pv ON pv.UserId = b.PreferredVetId
@@ -244,15 +258,20 @@ module.exports = (db) => {
           if (used.n >= capacity) return { ok: false, reason: 'full' };
           await tx.query(
             `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, PreferredVetId, PetName, ServiceName, ProviderLabel,
-                                       PriceVnd, BookingDate, BookingTime, Notes, Status)
-             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, @notes, 'pending')`,
+                                       PriceVnd, BookingDate, BookingTime, Notes, Status,
+                                       HealthDeclaration, HealthNotes, HealthDeclaredAt)
+             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, @notes, 'pending',
+                     @healthDecl, @healthNotes, @healthAt)`,
             {
               ...p, id: [T.guid, b.id], code: [T.vstr(11), b.code], owner: [T.guid, b.ownerId],
               providerId: [T.vstr(50), b.providerId],
               preferredVetId: [T.guid, b.preferredVetId || null],
               petName: [T.str(40), b.petName],
               svcName: [T.str(200), b.serviceName], provider: [T.str(260), b.providerName], price: [T.int, b.priceVnd],
-              notes: [T.str(500), b.notes]
+              notes: [T.str(500), b.notes],
+              healthDecl: [T.bit, b.healthDeclaration ? 1 : 0],
+              healthNotes: [T.str(500), b.healthDeclaration ? (b.healthNotes || null) : null],
+              healthAt: [T.dt, b.healthDeclaration && b.healthDeclaredAt ? new Date(b.healthDeclaredAt) : null]
             });
           const row = (await tx.query(`${SELECT} WHERE b.BookingId = @id`, { id: [T.guid, b.id] }))[0];
           return { ok: true, booking: mapCustomer(row) };
@@ -344,10 +363,11 @@ module.exports = (db) => {
       }
       return db.transaction(runInTx);
     },
-    async getByIdForProvider(id, providerId) {
+    /** `today` (YYYY-MM-DD, giờ dự án) dùng tính `needsReassign`; bỏ trống => cờ luôn false. */
+    async getByIdForProvider(id, providerId, today = null) {
       const rows = await db.query(
         `${PROVIDER_SELECT} WHERE b.BookingId = @id AND b.ProviderId = @providerId`,
-        { id: [T.guid, id], providerId: [T.vstr(50), providerId] }
+        { id: [T.guid, id], providerId: [T.vstr(50), providerId], today: [T.ymd, today] }
       );
       return mapProvider(rows[0]);
     },
@@ -369,7 +389,11 @@ module.exports = (db) => {
         }
       }
 
+      params.today = [T.ymd, filters.today || null];
       const itemWhere = [...dateWhere];
+      if (filters.needsReassign) {
+        itemWhere.push(NEEDS_REASSIGN_SQL('b'));
+      }
       if (filters.status) {
         itemWhere.push('b.Status = @status');
         params.status = [T.vstr(15), filters.status];
@@ -380,7 +404,6 @@ module.exports = (db) => {
       }
       if (filters.awaitingClose) {
         itemWhere.push(AWAITING_CLOSE_SQL('b'));
-        params.today = [T.ymd, filters.today];
         params.nowTime = [T.vstr(5), filters.nowTime];
       }
       if (filters.q) {
@@ -416,6 +439,12 @@ module.exports = (db) => {
           summary[r.Status] = r.n;
         }
       }
+      // Số lịch cần điều phối: TOÀN BỘ lịch còn hiệu lực của cơ sở (không theo bộ lọc/trang hiện tại).
+      const [reassignRow] = await db.query(
+        `SELECT COUNT(*) AS n FROM dbo.Bookings b WHERE b.ProviderId = @providerId AND ${NEEDS_REASSIGN_SQL('b')}`,
+        { providerId: params.providerId, today: params.today }
+      );
+      summary.needsReassign = Number(reassignRow?.n) || 0;
 
       return { items: rows.map(mapProvider), summary, total: Number(countRow?.total) || 0 };
     },
@@ -561,6 +590,40 @@ module.exports = (db) => {
         if (isUniqueViolation(e) && /UX_Bookings_Vet_GlobalSlot/.test(e.message)) return { ok: false, reason: 'vet_slot_taken' };
         throw e;
       }
+    },
+    /**
+     * Ngữ cảnh thẩm định sức khỏe của lịch (CHỈ cơ sở sở hữu lịch). Không trả SĐT/email chủ, cân nặng hay bệnh án.
+     * Lịch của cơ sở khác => null (service trả 404).
+     */
+    async getHealthScreeningContext(id, providerId) {
+      const r = (await db.query(
+        `SELECT b.BookingId, b.Status, b.PetId, b.PetName, b.HealthDeclaration, b.HealthNotes, b.HealthDeclaredAt,
+                sv.Category AS ServiceCategory, pt.Species AS PetSpecies
+         FROM dbo.Bookings b
+         LEFT JOIN dbo.Services sv ON sv.ServiceId = b.ServiceId
+         LEFT JOIN dbo.Pets pt ON pt.PetId = b.PetId
+         WHERE b.BookingId = @id AND b.ProviderId = @providerId`,
+        { id: [T.guid, id], providerId: [T.vstr(50), providerId] }
+      ))[0];
+      if (!r) return null;
+      return {
+        bookingId: lc(r.BookingId),
+        status: r.Status,
+        category: r.ServiceCategory || null,
+        petId: lc(r.PetId) || null,
+        petName: r.PetName,
+        petSpecies: r.PetSpecies || null,
+        healthDeclaration: Boolean(r.HealthDeclaration),
+        healthDeclaredAt: iso(r.HealthDeclaredAt),
+        healthNotes: r.HealthNotes || null
+      };
+    },
+    async countNeedsReassign(providerId, today, runner = db) {
+      const [row] = await runner.query(
+        `SELECT COUNT(*) AS n FROM dbo.Bookings b WHERE b.ProviderId = @providerId AND ${NEEDS_REASSIGN_SQL('b')}`,
+        { providerId: [T.vstr(50), providerId], today: [T.ymd, today] }
+      );
+      return Number(row?.n) || 0;
     },
     async hasMedicalRecordForBooking(bookingId, vetId) {
       const rows = await db.query(

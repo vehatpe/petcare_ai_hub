@@ -96,7 +96,7 @@ test('bookings', async (t) => {
     assert.equal(r.status, 409); assert.equal(r.body.code, 'conflict'); assert.ok(r.body.errors.time);
     assert.match(r.body.message, /Bơ/);
     // different service, same pet, same time is still a clash
-    assert.equal((await book(A.token, { serviceId: 'spa-combo' })).status, 409);
+    assert.equal((await book(A.token, { serviceId: 'spa-combo', healthDeclaration: true })).status, 409);
   });
 
   await t.test('capacity: full slot -> 409; other slot ok; slots endpoint shows unavailable', async () => {
@@ -150,14 +150,15 @@ test('dashboard numbers come from rows', async (t) => {
     assert.deepEqual(r.data, {
       petCount: 0,
       bookings: { total: 0, upcomingCount: 0, next: null },
-      vaccines: { dueSoonCount: 0, overdueCount: 0, nextDue: null }
+      vaccines: { dueSoonCount: 0, overdueCount: 0, nextDue: null },
+      nextVisits: []
     });
   });
 
   await t.test('counts upcoming (not cancelled, >= now in APP_TIMEZONE) and vaccines across pets', async () => {
     const a = await app.createPet(token, { name: 'A' });
     const b = await app.createPet(token, { name: 'B' });
-    const mk = (petId, date, time) => call('POST', '/bookings', { token, body: { petId, serviceId: 'spa-combo', date, time } });
+    const mk = (petId, date, time) => call('POST', '/bookings', { token, body: { petId, serviceId: 'spa-combo', date, time, healthDeclaration: true } });
     const later = (await mk(a.id, '2026-06-15', '09:30')).data;
     const sooner = (await mk(a.id, '2026-06-10', '14:00')).data;
     const cancelled = (await mk(b.id, '2026-06-11', '09:30')).data;

@@ -26,7 +26,8 @@ const EXPECTED_HASHES = {
   'database/migrations/015_Vet_Chain_Foundation.sql': '7e01cc22f8258b3a0eaf6c58477a007d003842cff81cdb0831f01fc488161bba',
   'database/migrations/016_Vet_Schedule_Mode.sql': '826f606d8c056db729335e400eacba631c523b466e9378e821658ea8206aafe5',
   'database/migrations/017_Booking_Transfers.sql': '98d3c3e51932a0d19fbcbb99043e635f2bf912d10591950374d0b429d1086724',
-  'database/migrations/018_Independent_Vet.sql': '502252212cc988333bf3fd390c7d2f0c4532d0bee34aa5df413c0cc2f413012b'
+  'database/migrations/018_Independent_Vet.sql': '502252212cc988333bf3fd390c7d2f0c4532d0bee34aa5df413c0cc2f413012b',
+  'database/migrations/019_Health_Screening_And_NextVisit.sql': '55017e191ed9b4043d550b8ab284b283a01bcd64d91e8edd12f6373965037d99'
 };
 
 function computeChecksum(filePath) {
@@ -34,7 +35,7 @@ function computeChecksum(filePath) {
   return crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
 }
 
-test('Applied migrations 001-018 are immutable (SHA-256 matches)', () => {
+test('Applied migrations 001-019 are immutable (SHA-256 matches)', () => {
   for (const [relPath, expected] of Object.entries(EXPECTED_HASHES)) {
     const absPath = path.join(ROOT, relPath);
     assert.ok(fs.existsSync(absPath), `Missing migration file: ${relPath}`);

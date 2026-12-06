@@ -48,6 +48,38 @@ function isVetAbsentAt(vetAbsences, date, time) {
   return false;
 }
 
+/** Nhóm dịch vụ có bác sĩ thú y phụ trách (F-6). Tắm/spa (grooming) và lưu trú (hotel) không cần bác sĩ. */
+const VET_CATEGORIES = ['medical', 'emergency'];
+const isVetCategory = (category) => VET_CATEGORIES.includes(category);
+/**
+ * Nhóm dịch vụ ĐÃ BIẾT và không cần bác sĩ. Category luôn có trong DB thật (FK + CHECK), nên với dữ liệu thật
+ * đây tương đương `!isVetCategory`; nhóm không xác định (fixture thiếu dịch vụ) không bị chặn.
+ */
+const isNonVetCategory = (category) => Boolean(category) && !isVetCategory(category);
+
+/** Thông điệp cố định (không trả lý do tự gõ của bác sĩ vì có thể mang thông tin cá nhân). */
+const REASSIGN_NOTE = 'Bác sĩ đã báo vắng vào thời gian này';
+
+/**
+ * SQL fragment (alias bảng lịch, tham số `@today`): lịch còn hiệu lực mà bác sĩ giữ chỗ đã báo vắng đúng ngày/giờ.
+ * Cùng ngữ nghĩa với isVetAbsentAt: 'closed' phủ cả ngày; 'custom' chỉ các khung giờ trong Vet_AbsenceSlots.
+ * Tính động trong MỘT câu truy vấn (EXISTS), không N+1. `@today` NULL => luôn false.
+ */
+function NEEDS_REASSIGN_SQL(alias = 'b') {
+  const p = alias ? `${alias}.` : '';
+  return `(${p}Status IN ('pending','confirmed')
+    AND ${p}BookingDate >= CAST(@today AS DATE)
+    AND ${HELD_VET_SQL(alias)} IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM dbo.Vet_Absences va
+      WHERE va.VetId = ${HELD_VET_SQL(alias)}
+        AND ${p}BookingDate BETWEEN va.FromDate AND va.ToDate
+        AND (va.Mode = 'closed'
+             OR (va.Mode = 'custom' AND EXISTS (
+                  SELECT 1 FROM dbo.Vet_AbsenceSlots vs WHERE vs.AbsenceId = va.AbsenceId AND vs.SlotTime = ${p}BookingTime)))
+    ))`;
+}
+
 /**
  * Pure check whether a vet is available at a facility on a given date and time:
  * 1) Facility must be open (isSlotOpen)
@@ -66,5 +98,10 @@ module.exports = {
   ACTIVE_HOLD_SQL,
   isBookingHoldingVet,
   isVetAbsentAt,
-  isVetSlotOpen
+  isVetSlotOpen,
+  VET_CATEGORIES,
+  isVetCategory,
+  isNonVetCategory,
+  REASSIGN_NOTE,
+  NEEDS_REASSIGN_SQL
 };

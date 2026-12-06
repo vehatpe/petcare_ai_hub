@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
-const { validateWeight, validateVaccination, validateMedicalRecord, isUuid } = require('../utils/validators');
+const { validateWeight, validateVaccination, validateMedicalRecord, checkNextVisitRange, isUuid } = require('../utils/validators');
 const { todayInTz, nowInTz, isValidYmd } = require('../utils/time');
 const { evaluateVaccinations } = require('../utils/health');
 const { parsePagination, buildMeta } = require('../utils/pagination');
@@ -218,6 +218,9 @@ function createHealthService({ models, config, clock = () => new Date() }) {
         if (!pet) {
           throw conflict('Hồ sơ thú cưng đã bị xóa, không thể ghi bệnh án.', {}, 'pet_deleted');
         }
+        // Ngày tái khám so với NGÀY KHÁM của lịch (b.date): lỗi ném TRƯỚC mọi thao tác ghi.
+        const nextErr = checkNextVisitRange(value.nextVisitDate, b.date);
+        if (nextErr) fail({ nextVisitDate: nextErr });
         const existing = await models.health.getMedicalRecordByBooking(b.id, tx);
         if (existing) {
           throw conflict('Lịch hẹn này đã có bệnh án.', {}, 'already_recorded');
@@ -231,7 +234,8 @@ function createHealthService({ models, config, clock = () => new Date() }) {
           subjective: value.subjective,
           objective: value.objective,
           assessment: value.assessment,
-          plan: value.plan
+          plan: value.plan,
+          nextVisitDate: value.nextVisitDate
         }, tx);
         await models.audit.log({
           actorUserId: vet.id,
