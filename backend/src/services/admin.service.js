@@ -92,7 +92,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
         page,
         limit
       });
-      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const todayYmd = nowInTz(clock(), config.timezone).date;
       res.users = res.users.map((u) => (
         u.role === 'vet'
           ? { ...u, licenseStatus: licenseStatus(u.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays) }
@@ -122,7 +122,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
           if (user.providerId) {
             throw conflict('Bác sĩ này đã thuộc một cơ sở nên không thuộc luồng duyệt bác sĩ độc lập.');
           }
-          const todayYmd = nowInTz(config.timezone, clock()).ymd;
+          const todayYmd = nowInTz(clock(), config.timezone).date;
           if (isExpiredAt(user.orgLicenseExpiresOn, todayYmd)) {
             throw new AppError(422, 'license_expired', 'Chứng chỉ hành nghề của bác sĩ đã hết hạn. Vui lòng từ chối để bác sĩ đăng ký lại.');
           }
@@ -497,7 +497,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
       const errors = {};
       const patch = {};
       const changedFields = [];
-      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const todayYmd = nowInTz(clock(), config.timezone).date;
       const maxYmd = `${Number(todayYmd.slice(0, 4)) + 15}${todayYmd.slice(4) === '-02-29' ? '-02-28' : todayYmd.slice(4)}`;
 
       if (src.licenseNo !== undefined) {
