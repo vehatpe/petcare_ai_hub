@@ -752,3 +752,16 @@ Chỉ vai trò `provider` của cơ sở sở hữu lịch. Cơ sở khác / id 
 - `needsReassign = true` khi lịch `pending|confirmed`, ngày ≥ hôm nay, có bác sĩ giữ chỗ `COALESCE(VetId, PreferredVetId)` và bác sĩ đó vắng đúng ngày (`closed`) hoặc đúng khung giờ (`custom`). Gán lại/gỡ bác sĩ hoặc xóa lịch vắng → cờ tự hết.
 - `data.summary.needsReassign`: tổng trên toàn bộ lịch còn hiệu lực của cơ sở (không theo bộ lọc/trang). Bộ lọc `?needsReassign=1` (giá trị khác → `422 errors.needsReassign`; rỗng = bỏ lọc). `GET /provider/overview` thêm `needsReassignCount`.
 - `POST/PUT /vet/absences` trả `affectedBookings` (đã có từ trước S41): số lịch `pending|confirmed` của bác sĩ trong khoảng vắng. Không chặn tạo lịch vắng, không tự hủy/đổi lịch.
+
+## V1-BE (Giai đoạn F-7): Hồ sơ chuyên môn bác sĩ & hạn CCHN
+- `POST /auth/register` (`role: 'vet'`): bắt buộc `licenseExpiresOn` (`YYYY-MM-DD`, sau hôm nay, ≤ hôm nay + 15 năm).
+- `GET /auth/me` & `PUT /auth/me` (bác sĩ): trả thêm `vetProfile: { licenseNo, licenseExpiresOn, licenseStatus, pendingLicenseExpiresOn, area, specialty, qualifications, experienceYears, bio }`. `PUT /auth/me` cho phép bác sĩ cập nhật `orgArea`, `specialty`, `qualifications`, `experienceYears`, `bio`, `licenseExpiresOn` (lưu vào trường chờ xác minh); `orgLicenseNo` bị khóa (422).
+- `GET /services/:id/vets`: trả thêm `specialty`, `experienceYears`, `bio`, `avatarUrl`; tự động loại bác sĩ có CCHN hết hạn tại ngày hẹn (`OrgLicenseExpiresOn < date`); không trả `licenseNo`, `licenseExpiresOn`, `licenseStatus`, `email`, `phone`.
+- `GET /provider/vet-links`: trả thêm `licenseExpiresOn`, `licenseStatus`, `specialty`, `qualifications`, `experienceYears`, `bio` (không trả `pendingLicenseExpiresOn`).
+- Chặn `license_expired` (HTTP 422): `POST /vet/facility-links`, `POST /provider/vet-links/:vetId/approve`, `POST /bookings` (`preferredVetId`), `PATCH /provider/bookings/:id/assign-vet`; xác nhận lịch (`confirm`) tự động bỏ qua `PreferredVetId` nếu hết hạn.
+- `needsReassign`: bổ sung `reassignReason` (`'absence' | 'license_expired' | null`, ưu tiên `'license_expired'`).
+- Admin:
+  - `GET /admin/users`: thêm `licenseExpiresOn`, `licenseStatus`, `pendingLicenseExpiresOn`, `specialty`, `qualifications`, `experienceYears`, `bio` cho `vet`; hỗ trợ `licenseRenewal=pending` khi `role=vet`.
+  - `POST /admin/users/:id/license-renewal/approve` (`{ expiresOn }`): xác nhận gia hạn (409 `renewal_changed` / `no_pending_renewal`).
+  - `POST /admin/users/:id/license-renewal/reject`: từ chối gia hạn (409 `no_pending_renewal`).
+  - `PATCH /admin/users/:id/vet-license` (`{ licenseNo?, licenseExpiresOn? }`): sửa CCHN/hạn CCHN bác sĩ (409 `license_duplicate`).

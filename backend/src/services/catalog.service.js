@@ -93,7 +93,15 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
           else if (v.busySlots.has(time)) reason = 'vet_busy';
           return { time, available: reason === null, reason };
         });
-        return { vetId: v.vetId, fullName: v.fullName, slots };
+        return {
+          vetId: v.vetId,
+          fullName: v.fullName,
+          specialty: v.specialty ?? null,
+          experienceYears: v.experienceYears ?? null,
+          bio: v.bio ?? null,
+          avatarUrl: v.avatarUrl ?? null,
+          slots
+        };
       });
       return { vets };
     }

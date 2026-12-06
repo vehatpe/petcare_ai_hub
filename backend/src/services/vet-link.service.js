@@ -1,6 +1,7 @@
 'use strict';
-const { validation, notFound, conflict } = require('../utils/errors');
-const { todayInTz } = require('../utils/time');
+const { AppError, validation, notFound, conflict } = require('../utils/errors');
+const { nowInTz, todayInTz } = require('../utils/time');
+const { isExpiredAt, licenseStatus } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { formatWeeklyDto } = require('./provider-schedule.service');
 
@@ -26,6 +27,15 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
     },
 
     async requestLink(vetUser, input = {}) {
+      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      if (isExpiredAt(vetUser.orgLicenseExpiresOn, todayYmd)) {
+        throw new AppError(
+          422,
+          'license_expired',
+          'Chứng chỉ hành nghề của bạn đã hết hạn. Vui lòng gia hạn trước khi gửi yêu cầu liên kết.',
+          { licenseExpiresOn: 'Chứng chỉ hành nghề đã hết hạn.' }
+        );
+      }
       const providerId = input && typeof input.providerId === 'string' ? input.providerId.trim() : '';
       if (!providerId) {
         throw validation('Vui lòng chọn cơ sở.', { providerId: 'Mã cơ sở là bắt buộc.' });
@@ -107,7 +117,12 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       }
       const { page, limit, offset } = parsePagination(query);
       const { rows, total } = await models.vetFacilities.listByProvider(providerUser.providerId, { ...filters, offset, limit });
-      return { items: rows, meta: buildMeta({ page, limit, total }) };
+      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const items = rows.map((r) => ({
+        ...r,
+        licenseStatus: licenseStatus(r.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays)
+      }));
+      return { items, meta: buildMeta({ page, limit, total }) };
     },
 
     /**
@@ -153,6 +168,15 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       if (!link) throw notFound('Không tìm thấy yêu cầu liên kết này.');
       if (link.status !== 'pending') {
         throw conflict('Chỉ có thể duyệt yêu cầu đang chờ.', undefined, 'invalid_transition');
+      }
+      const vet = await models.users.findById(vetId);
+      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      if (vet && isExpiredAt(vet.orgLicenseExpiresOn, todayYmd)) {
+        throw new AppError(
+          422,
+          'license_expired',
+          'Chứng chỉ hành nghề của bác sĩ đã hết hạn. Không thể duyệt liên kết.'
+        );
       }
       await models.transaction(async (tx) => {
         const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {

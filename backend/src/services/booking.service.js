@@ -7,6 +7,7 @@ const { nowInTz, isValidYmd } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability');
+const { isExpiredAt } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 
@@ -102,6 +103,10 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       }
 
       if (preferredVetId) {
+        const prefVet = await models.users.findById(preferredVetId);
+        if (prefVet && isExpiredAt(prefVet.orgLicenseExpiresOn, value.date)) {
+          throw new AppError(422, 'license_expired', 'Chứng chỉ hành nghề của bác sĩ đã hết hạn vào ngày hẹn.', { preferredVetId: 'Chứng chỉ hành nghề đã hết hạn.' });
+        }
         const vetAvail = await models.vetSchedule.getVetAvailabilityData(preferredVetId, service.providerId, value.date);
         if (!vetAvail) {
           throw validation('Bác sĩ được chọn không thuộc cơ sở này hoặc không còn hoạt động.', { preferredVetId: 'Bác sĩ không hợp lệ cho cơ sở này.' });
@@ -309,6 +314,10 @@ function createBookingService({ models, config, clock = () => new Date() }) {
           throw conflict(msg, { time: 'Cơ sở không nhận lịch vào ngày/khung giờ này. Vui lòng chọn khung giờ khác.' }, 'slot_closed');
         }
         if (preferredVetId) {
+          const prefVet = await models.users.findById(preferredVetId);
+          if (prefVet && isExpiredAt(prefVet.orgLicenseExpiresOn, date)) {
+            throw new AppError(422, 'license_expired', 'Chứng chỉ hành nghề của bác sĩ đã hết hạn vào ngày hẹn.', { preferredVetId: 'Chứng chỉ hành nghề đã hết hạn.' });
+          }
           const vetAvail = await models.vetSchedule.getVetAvailabilityData(preferredVetId, target.providerId, date);
           if (!vetAvail) {
             throw validation('Bác sĩ được chọn không thuộc cơ sở này hoặc không còn hoạt động.', { preferredVetId: 'Bác sĩ không hợp lệ cho cơ sở này.' });
@@ -482,13 +491,18 @@ function createBookingService({ models, config, clock = () => new Date() }) {
           // F-6: dữ liệu cũ có thể gắn PreferredVetId vào lịch grooming/hotel => không tự gán bác sĩ cho lịch đó.
           if (prefId && !b.vet && !isNonVetCategory(b.serviceCategory)) {
             try {
-              const [rawSchedule, vetAvail, conflictSlot] = await Promise.all([
+              const [rawSchedule, vetAvail, conflictSlot, prefVet] = await Promise.all([
                 models.schedule.getForProvider(providerId, b.date),
                 models.vetSchedule.getVetAvailabilityData(prefId, providerId, b.date),
-                models.bookings.hasVetSlotConflict(prefId, b.date, b.time, id)
+                models.bookings.hasVetSlotConflict(prefId, b.date, b.time, id),
+                models.users.findById(prefId)
               ]);
               const sched = toScheduleCheck(rawSchedule);
-              if (vetAvail && !conflictSlot && isVetSlotOpen({ facilitySchedule: sched, ...vetAvail }, b.date, b.time)) {
+              if (
+                vetAvail && !conflictSlot &&
+                !(prefVet && isExpiredAt(prefVet.orgLicenseExpiresOn, b.date)) &&
+                isVetSlotOpen({ facilitySchedule: sched, ...vetAvail }, b.date, b.time)
+              ) {
                 fields.vetId = prefId;
               }
             } catch (_) {
@@ -653,6 +667,10 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       if (vetId !== null && isNonVetCategory(b.serviceCategory)) throw vetNotApplicable('vetId');
 
       if (vetId !== null) {
+        const vetUser = await models.users.findById(vetId);
+        if (vetUser && isExpiredAt(vetUser.orgLicenseExpiresOn, b.date)) {
+          throw new AppError(422, 'license_expired', 'Chứng chỉ hành nghề của bác sĩ đã hết hạn vào ngày hẹn.', { vetId: 'Chứng chỉ hành nghề đã hết hạn.' });
+        }
         const vetAvail = await models.vetSchedule.getVetAvailabilityData(vetId, providerId, b.date);
         if (!vetAvail) {
           throw validation('Bác sĩ không thuộc cơ sở hoặc chưa được kích hoạt.', { vetId: 'Bác sĩ không thuộc cơ sở hoặc chưa được kích hoạt.' });

@@ -71,7 +71,14 @@ function passwordOk(v) {
   return s.length >= 8 && /[A-Za-zÀ-ỹ]/.test(s) && /\d/.test(s);
 }
 
-function validateRegister(input) {
+function maxLicenseYmd(todayYmd) {
+  const year = Number(todayYmd.slice(0, 4)) + 15;
+  const rest = todayYmd.slice(4);
+  if (rest === '-02-29') return `${year}-02-28`;
+  return `${year}${rest}`;
+}
+
+function validateRegister(input, { todayYmd = nowInTz('Asia/Ho_Chi_Minh').ymd } = {}) {
   const role = input.role;
   const value = {
     role,
@@ -119,6 +126,18 @@ function validateRegister(input) {
     }
     if (!value.orgArea) errors.orgArea = 'Vui lòng nhập khu vực hoạt động.';
     else if (value.orgArea.length > 100) errors.orgArea = 'Khu vực tối đa 100 ký tự.';
+    const exp = str(input.licenseExpiresOn).trim();
+    if (!exp) {
+      errors.licenseExpiresOn = 'Vui lòng nhập ngày hết hạn chứng chỉ hành nghề.';
+    } else if (!isValidYmd(exp)) {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề không hợp lệ (YYYY-MM-DD).';
+    } else if (exp <= todayYmd) {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề phải sau ngày hôm nay.';
+    } else if (exp > maxLicenseYmd(todayYmd)) {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề không được vượt quá 15 năm kể từ hôm nay.';
+    } else {
+      value.licenseExpiresOn = exp;
+    }
   } else {
     if (input.licenseNo !== undefined && input.licenseNo !== null && str(input.licenseNo).trim() !== '') {
       errors.licenseNo = 'Thông tin pháp lý chỉ áp dụng cho tài khoản đối tác.';
@@ -126,28 +145,36 @@ function validateRegister(input) {
     if (input.taxCode !== undefined && input.taxCode !== null && str(input.taxCode).trim() !== '') {
       errors.taxCode = 'Mã số thuế chỉ áp dụng cho tài khoản đối tác.';
     }
+    if (input.licenseExpiresOn !== undefined && input.licenseExpiresOn !== null && str(input.licenseExpiresOn).trim() !== '') {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề chỉ áp dụng cho tài khoản bác sĩ.';
+    }
   }
   return { errors, value };
 }
 
 const PROFILE_FIELDS = ['fullName', 'phone'];
+const VET_PROFILE_FIELDS = ['fullName', 'phone', 'orgArea', 'specialty', 'qualifications', 'experienceYears', 'bio', 'licenseExpiresOn'];
 
 /**
- * Cập nhật hồ sơ của chính mình: chỉ `fullName` và `phone`, cập nhật từng phần.
- * - trường vắng mặt (undefined) → giữ nguyên, không có trong `value`;
- * - null / rỗng / sai kiểu → lỗi (cả hai trường đều bắt buộc, không xóa được);
- * - trường lạ (email, role, …) → lỗi, để giao diện không tưởng là đã lưu;
- * - không có trường hợp lệ nào → errors.body.
+ * Cập nhật hồ sơ của chính mình:
+ * - customer/provider/admin: chỉ `fullName` và `phone`, cập nhật từng phần.
+ * - vet: thêm `orgArea`, `specialty`, `qualifications`, `experienceYears`, `bio`, `licenseExpiresOn` (xin gia hạn);
+ *   `orgLicenseNo` bị khóa (422).
  */
-function validateProfileUpdate(input) {
+function validateProfileUpdate(input, { role = 'customer', todayYmd = nowInTz('Asia/Ho_Chi_Minh').ymd, currentExpiresOn = null } = {}) {
   const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const errors = {};
   const value = {};
   // defineProperty: khóa lạ như "__proto__" vẫn phải thành lỗi thật, không bị nuốt im lặng
   const setError = (key, message) => Object.defineProperty(errors, key, { value: message, enumerable: true, writable: true, configurable: true });
 
+  const allowed = role === 'vet' ? VET_PROFILE_FIELDS : PROFILE_FIELDS;
   for (const key of Object.keys(src)) {
-    if (!PROFILE_FIELDS.includes(key)) setError(key, 'Trường này không thể thay đổi tại đây.');
+    if (role === 'vet' && key === 'orgLicenseNo') {
+      setError('orgLicenseNo', 'Số CCHN đã khóa; liên hệ quản trị viên để chỉnh sửa.');
+    } else if (!allowed.includes(key)) {
+      setError(key, 'Trường này không thể thay đổi tại đây.');
+    }
   }
 
   if (src.fullName !== undefined) {
@@ -160,6 +187,52 @@ function validateProfileUpdate(input) {
     const phone = typeof src.phone === 'string' ? normalizePhone(src.phone) : null;
     if (!phone) setError('phone', PHONE_ERROR);
     else value.phone = phone;
+  }
+
+  if (role === 'vet') {
+    const optStr = (key, maxLen, label) => {
+      if (src[key] === undefined) return;
+      if (src[key] === null) { value[key] = null; return; }
+      if (typeof src[key] !== 'string') { setError(key, `${label} không hợp lệ.`); return; }
+      const trimmed = src[key].trim();
+      if (!trimmed) { value[key] = null; return; }
+      if (trimmed.length > maxLen) { setError(key, `${label} tối đa ${maxLen} ký tự.`); return; }
+      value[key] = trimmed;
+    };
+    optStr('orgArea', 100, 'Khu vực');
+    optStr('specialty', 120, 'Chuyên khoa');
+    optStr('qualifications', 500, 'Bằng cấp / chứng chỉ');
+    optStr('bio', 1000, 'Giới thiệu');
+
+    if (src.experienceYears !== undefined) {
+      if (src.experienceYears === null || src.experienceYears === '') {
+        value.experienceYears = null;
+      } else if (typeof src.experienceYears === 'boolean') {
+        setError('experienceYears', 'Số năm kinh nghiệm phải là số nguyên từ 0 đến 60.');
+      } else {
+        const n = Number(src.experienceYears);
+        if (!Number.isInteger(n) || n < 0 || n > 60) {
+          setError('experienceYears', 'Số năm kinh nghiệm phải là số nguyên từ 0 đến 60.');
+        } else {
+          value.experienceYears = n;
+        }
+      }
+    }
+
+    if (src.licenseExpiresOn !== undefined) {
+      const exp = typeof src.licenseExpiresOn === 'string' ? src.licenseExpiresOn.trim() : '';
+      if (!exp || !isValidYmd(exp)) {
+        setError('licenseExpiresOn', 'Ngày hết hạn chứng chỉ hành nghề không hợp lệ (YYYY-MM-DD).');
+      } else if (exp <= todayYmd) {
+        setError('licenseExpiresOn', 'Ngày hết hạn mới phải sau ngày hôm nay.');
+      } else if (currentExpiresOn && exp <= currentExpiresOn) {
+        setError('licenseExpiresOn', 'Ngày hết hạn mới phải sau ngày hết hạn hiện tại.');
+      } else if (exp > maxLicenseYmd(todayYmd)) {
+        setError('licenseExpiresOn', 'Ngày hết hạn mới không được vượt quá 15 năm kể từ hôm nay.');
+      } else {
+        value.pendingLicenseExpiresOn = exp;
+      }
+    }
   }
 
   if (Object.keys(errors).length === 0 && Object.keys(value).length === 0) {

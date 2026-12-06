@@ -82,14 +82,17 @@ function createFakeModels() {
       review: rev ? { id: rev.id, rating: rev.rating, comment: rev.comment ?? null, createdAt: rev.createdAt } : null
     };
   };
-  /** Cùng ngữ nghĩa NEEDS_REASSIGN_SQL: dùng đúng isVetAbsentAt (luật B2), không viết lại. */
-  const needsReassignOf = (b, today) => {
-    if (!today || !['pending', 'confirmed'].includes(b.status) || b.date < today) return false;
+  /** Cùng ngữ nghĩa NEEDS_REASSIGN_SQL / NEEDS_REASSIGN_REASON_SQL. */
+  const needsReassignReasonOf = (b, today) => {
+    if (!today || !['pending', 'confirmed'].includes(b.status) || b.date < today) return null;
     const held = b.vetId || b.preferredVetId || null;
-    if (!held) return false;
+    if (!held) return null;
+    const vet = s.users.find((u) => u.id === held);
+    if (vet && isExpiredAt(vet.orgLicenseExpiresOn, b.date)) return 'license_expired';
     const absences = s.vetAbsences.filter((a) => a.vetId === held).map((a) => ({ from: a.from, to: a.to, mode: a.mode, slots: a.slots || [] }));
-    return isVetAbsentAt(absences, b.date, b.time);
+    return isVetAbsentAt(absences, b.date, b.time) ? 'absence' : null;
   };
+  const needsReassignOf = (b, today) => Boolean(needsReassignReasonOf(b, today));
   const svcOut = (sv) => {
     const p = s.providers.find((x) => x.id === sv.providerId);
     const sum = providerRatingSummary(sv.providerId, Boolean(p?.isSample || sv.isSample));
@@ -186,20 +189,40 @@ function createFakeModels() {
           u.tokenVersion = (u.tokenVersion || 0) + 1;
         }
       },
-      async updateProfile(tx, userId, { fullName, phone } = {}) { // eslint-disable-line no-unused-vars
+      async updateProfile(tx, userId, { fullName, phone, orgArea, specialty, qualifications, experienceYears, bio, pendingLicenseExpiresOn, pendingLicenseRequestedAt } = {}) { // eslint-disable-line no-unused-vars
         const u = s.users.find((x) => x.id === userId);
         if (!u) return null;
         const fields = [];
+        let renewalRequested = false;
         if (fullName !== undefined && fullName !== u.fullName) fields.push('fullName');
         if (phone !== undefined && phone !== u.phone) {
           if (s.users.some((x) => x.id !== userId && x.phone === phone)) throw new DuplicateError('phone');
           fields.push('phone');
         }
-        if (!fields.length) return { changed: false, fields: [] };
+        if (orgArea !== undefined && orgArea !== (u.orgArea || null)) fields.push('orgArea');
+        if (specialty !== undefined && specialty !== (u.specialty || null)) fields.push('specialty');
+        if (qualifications !== undefined && qualifications !== (u.qualifications || null)) fields.push('qualifications');
+        const curExp = u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null;
+        if (experienceYears !== undefined && experienceYears !== curExp) fields.push('experienceYears');
+        if (bio !== undefined && bio !== (u.bio || null)) fields.push('bio');
+        if (pendingLicenseExpiresOn !== undefined) {
+          fields.push('pendingLicenseExpiresOn');
+          renewalRequested = true;
+        }
+        if (!fields.length) return { changed: false, fields: [], renewalRequested: false };
         profileWrites += 1; // đếm số lần UPDATE thật sự chạy
         if (fields.includes('fullName')) u.fullName = fullName;
         if (fields.includes('phone')) u.phone = phone;
-        return { changed: true, fields };
+        if (fields.includes('orgArea')) u.orgArea = orgArea;
+        if (fields.includes('specialty')) u.specialty = specialty;
+        if (fields.includes('qualifications')) u.qualifications = qualifications;
+        if (fields.includes('experienceYears')) u.experienceYears = experienceYears;
+        if (fields.includes('bio')) u.bio = bio;
+        if (renewalRequested) {
+          u.pendingLicenseExpiresOn = pendingLicenseExpiresOn;
+          u.pendingLicenseRequestedAt = pendingLicenseRequestedAt || new Date().toISOString();
+        }
+        return { changed: true, fields, renewalRequested };
       },
       async setAvatar(tx, userId, { url, publicId }) {
         const u = s.users.find((x) => x.id === userId);
@@ -241,7 +264,7 @@ function createFakeModels() {
       }
     },
     admin: {
-      async listUsers({ status, role, q, page = 1, limit = 20 }) {
+      async listUsers({ status, role, q, licenseRenewal, page = 1, limit = 20 }) {
         const p = Math.max(1, Number(page) || 1);
         const lim = Math.max(1, Math.min(50, Number(limit) || 20));
         const off = (p - 1) * lim;
@@ -250,6 +273,7 @@ function createFakeModels() {
         let filtered = s.users.slice();
         if (status) filtered = filtered.filter((u) => u.status === status);
         if (role) filtered = filtered.filter((u) => u.role === role);
+        if (licenseRenewal === 'pending') filtered = filtered.filter((u) => Boolean(u.pendingLicenseExpiresOn));
         if (search) {
           filtered = filtered.filter((u) =>
             (u.fullName && u.fullName.toLowerCase().includes(search)) ||
@@ -270,7 +294,15 @@ function createFakeModels() {
             delete out.tokenVersion;
             delete out.orgLicenseNo;
             delete out.orgTaxCode;
-            if (u.role === 'vet') out.licenseNo = u.orgLicenseNo || null; // khớp admin.model.mapUser
+            if (u.role === 'vet') {
+              out.licenseNo = u.orgLicenseNo || null; // khớp admin.model.mapUser
+              out.licenseExpiresOn = u.orgLicenseExpiresOn || null;
+              out.pendingLicenseExpiresOn = u.pendingLicenseExpiresOn || null;
+              out.specialty = u.specialty || null;
+              out.qualifications = u.qualifications || null;
+              out.experienceYears = u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null;
+              out.bio = u.bio || null;
+            }
             if (u.role === 'provider') {
               let licenseNo = null;
               let taxCode = null;
@@ -415,11 +447,51 @@ function createFakeModels() {
         const u = s.users.find((x) => x.id === userId);
         if (u) {
           assertProviderLink({ ...u, providerId, status: 'active' });
+          if (u.role === 'vet' && u.orgLicenseNo) {
+            if (s.users.some((x) => x.id !== userId && x.role === 'vet' && x.status === 'active' && x.orgLicenseNo === u.orgLicenseNo)) {
+              throw new DuplicateError('licenseNo');
+            }
+          }
           u.providerId = providerId;
           u.status = 'active';
           u.approvedBy = approvedBy;
           u.approvedAt = approvedAt;
         }
+      },
+
+      async findActiveVetByLicenseNo(tx, licenseNo, excludeUserId) {
+        if (!licenseNo) return null;
+        const found = s.users.find((x) => x.id !== excludeUserId && x.role === 'vet' && x.status === 'active' && x.orgLicenseNo === licenseNo);
+        return found ? found.id : null;
+      },
+
+      async approveLicenseRenewal(tx, userId, expiresOn) {
+        const u = s.users.find((x) => x.id === userId && x.role === 'vet' && x.pendingLicenseExpiresOn === expiresOn);
+        if (!u) return false;
+        u.orgLicenseExpiresOn = u.pendingLicenseExpiresOn;
+        u.pendingLicenseExpiresOn = null;
+        u.pendingLicenseRequestedAt = null;
+        return true;
+      },
+
+      async rejectLicenseRenewal(tx, userId) {
+        const u = s.users.find((x) => x.id === userId && x.role === 'vet' && Boolean(x.pendingLicenseExpiresOn));
+        if (!u) return false;
+        u.pendingLicenseExpiresOn = null;
+        u.pendingLicenseRequestedAt = null;
+        return true;
+      },
+
+      async updateVetLicense(tx, userId, { licenseNo, licenseExpiresOn } = {}) {
+        const u = s.users.find((x) => x.id === userId);
+        if (!u) return;
+        if (licenseNo !== undefined && u.status === 'active') {
+          if (s.users.some((x) => x.id !== userId && x.role === 'vet' && x.status === 'active' && x.orgLicenseNo === licenseNo)) {
+            throw new DuplicateError('licenseNo');
+          }
+        }
+        if (licenseNo !== undefined) u.orgLicenseNo = licenseNo;
+        if (licenseExpiresOn !== undefined) u.orgLicenseExpiresOn = licenseExpiresOn;
       },
 
       async updateUserRejection(tx, { userId, rejectReason }) {
@@ -1098,7 +1170,8 @@ function createFakeModels() {
         const b = s.bookings.find((x) => x.id === id && x.providerId === providerId);
         if (!b) return null;
         const svc = s.services.find((x) => x.id === b.serviceId);
-        const reassign = needsReassignOf(b, today);
+        const reason = needsReassignReasonOf(b, today);
+        const reassign = Boolean(reason);
         const pet = s.pets.find((p) => p.id === b.petId);
         const owner = s.users.find((u) => u.id === b.ownerId);
         const vet = b.vetId ? s.users.find((u) => u.id === b.vetId) : null;
@@ -1122,7 +1195,8 @@ function createFakeModels() {
           healthDeclaration: Boolean(b.healthDeclaration),
           healthNotes: b.healthNotes || null,
           needsReassign: reassign,
-          reassignNote: reassign ? REASSIGN_NOTE : null,
+          reassignReason: reason,
+          reassignNote: reason ? (REASSIGN_NOTES[reason] || REASSIGN_NOTE) : null,
           cancelledBy: b.cancelledBy || null,
           cancelReason: b.cancelReason || null,
           createdAt: b.createdAt,
@@ -2001,7 +2075,7 @@ function createFakeModels() {
       const activeLinks = s.vetFacilities.filter((x) => x.providerId === providerId && x.status === 'active');
       const vets = activeLinks
         .map((vf) => ({ vf, u: s.users.find((x) => x.id === vf.vetId && x.role === 'vet' && x.status === 'active') }))
-        .filter((x) => Boolean(x.u))
+        .filter((x) => Boolean(x.u) && !isExpiredAt(x.u.orgLicenseExpiresOn, date))
         .slice(0, 50);
       return vets.map(({ vf, u }) => {
         const vetCustom = Boolean(vf.scheduleCustom);
@@ -2014,7 +2088,18 @@ function createFakeModels() {
         const busySlots = new Set(
           s.bookings.filter((b) => isBookingHoldingVet(b, u.id) && b.date === date).map((b) => b.time)
         );
-        return { vetId: u.id, fullName: u.fullName, vetCustom, vetWeekSlots, vetAbsences, busySlots };
+        return {
+          vetId: u.id,
+          fullName: u.fullName,
+          specialty: u.specialty || null,
+          experienceYears: u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null,
+          bio: u.bio || null,
+          avatarUrl: u.avatarUrl || null,
+          vetCustom,
+          vetWeekSlots,
+          vetAbsences,
+          busySlots
+        };
       });
     }
   };

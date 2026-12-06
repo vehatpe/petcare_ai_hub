@@ -5,6 +5,8 @@ const jwt = require('jsonwebtoken');
 const { AppError, DuplicateError, validation, conflict, notFound } = require('../utils/errors');
 const { validateRegister, validateProfileUpdate, validateChangePassword, normalizePhone } = require('../utils/validators');
 const { assertImage } = require('../utils/file-sniff');
+const { nowInTz } = require('../utils/time');
+const { licenseStatus } = require('../utils/vet-license');
 
 async function removeQuietly(storageService, logger, publicId, context) {
   if (!publicId || !storageService?.remove) return;
@@ -39,6 +41,24 @@ function toPublicUser(u) {
   return out;
 }
 
+function toSelfUser(u, { todayYmd = nowInTz('Asia/Ho_Chi_Minh').ymd, expiringDays } = {}) {
+  const out = toPublicUser(u);
+  if (u.role === 'vet') {
+    out.vetProfile = {
+      licenseNo: u.orgLicenseNo || null,
+      licenseExpiresOn: u.orgLicenseExpiresOn || null,
+      licenseStatus: licenseStatus(u.orgLicenseExpiresOn, todayYmd, expiringDays),
+      pendingLicenseExpiresOn: u.pendingLicenseExpiresOn || null,
+      area: u.orgArea || null,
+      specialty: u.specialty || null,
+      qualifications: u.qualifications || null,
+      experienceYears: u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null,
+      bio: u.bio || null
+    };
+  }
+  return out;
+}
+
 function createAuthService({ models, config, storageService, logger = console, clock = () => new Date() }) {
   // Used to keep timing similar when the account does not exist.
   const dummyHash = bcrypt.hashSync('not-a-real-password-1', config.bcryptCost);
@@ -54,9 +74,14 @@ function createAuthService({ models, config, storageService, logger = console, c
 
   return {
     toPublicUser,
+    toSelfUser: (u) => toSelfUser(u, {
+      todayYmd: nowInTz(config.timezone, clock()).ymd,
+      expiringDays: config.vetLicenseExpiringDays
+    }),
 
     async register(input) {
-      const { errors, value } = validateRegister(input || {});
+      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const { errors, value } = validateRegister(input || {}, { todayYmd });
       if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
       if (await models.users.findByEmail(value.email)) throw dupError('email');
       if (await models.users.findByPhone(value.phone)) throw dupError('phone');
@@ -73,6 +98,7 @@ function createAuthService({ models, config, storageService, logger = console, c
         orgType: value.role === 'provider' ? value.orgType : null,
         orgArea: value.role !== 'customer' ? value.orgArea : null,
         orgLicenseNo: value.role !== 'customer' ? value.licenseNo : null,
+        orgLicenseExpiresOn: value.role === 'vet' ? value.licenseExpiresOn : null,
         orgTaxCode: value.role === 'provider' ? value.taxCode : null,
         createdAt: clock().toISOString()
       };
@@ -139,35 +165,60 @@ function createAuthService({ models, config, storageService, logger = console, c
       return { user: toPublicUser(updatedUser), token: newToken };
     },
 
-    /** PUT /auth/me — chỉ họ tên và SĐT của chính mình; không đổi TokenVersion, không cấp token mới. */
+    /** PUT /auth/me — cập nhật hồ sơ của chính mình; vet được cập nhật thêm chuyên môn & xin gia hạn CCHN. */
     async updateProfile(userId, input) {
-      const { errors, value } = validateProfileUpdate(input);
+      const current = await models.users.findById(userId);
+      if (!current) throw notFound('Không tìm thấy tài khoản.');
+      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const { errors, value } = validateProfileUpdate(input, {
+        role: current.role,
+        todayYmd,
+        currentExpiresOn: current.orgLicenseExpiresOn
+      });
       if (Object.keys(errors).length) {
         throw validation(
           errors.body ? errors.body : 'Vui lòng kiểm tra lại các trường được đánh dấu.',
           errors
         );
       }
+      const updatePayload = { ...value };
+      if (updatePayload.pendingLicenseExpiresOn !== undefined) {
+        updatePayload.pendingLicenseRequestedAt = clock().toISOString();
+      }
       try {
         await models.transaction(async (tx) => {
-          const res = await models.users.updateProfile(tx, userId, value);
+          const res = await models.users.updateProfile(tx, userId, updatePayload);
           if (!res) throw notFound('Không tìm thấy tài khoản.');
           if (!res.changed) return;
-          // Chỉ ghi TÊN trường đã đổi — không ghi họ tên/SĐT (dữ liệu cá nhân)
-          await models.audit.log({
-            actorUserId: userId,
-            action: 'profile_updated',
-            targetType: 'user',
-            targetId: userId,
-            detail: JSON.stringify({ fields: res.fields })
-          }, tx);
+          const profileFields = res.fields.filter((f) => f !== 'pendingLicenseExpiresOn');
+          if (profileFields.length) {
+            // Chỉ ghi TÊN trường đã đổi — không ghi dữ liệu cá nhân
+            await models.audit.log({
+              actorUserId: userId,
+              action: 'profile_updated',
+              targetType: 'user',
+              targetId: userId,
+              detail: JSON.stringify({ fields: profileFields })
+            }, tx);
+          }
+          if (res.renewalRequested) {
+            await models.audit.log({
+              actorUserId: userId,
+              action: 'vet_license_renew_req',
+              targetType: 'user',
+              targetId: userId,
+              detail: null
+            }, tx);
+          }
         });
       } catch (err) {
         if (err instanceof DuplicateError) throw dupError(err.field);
         throw err;
       }
       const updatedUser = await models.users.findById(userId);
-      return { user: toPublicUser(updatedUser) };
+      return {
+        user: toSelfUser(updatedUser, { todayYmd, expiringDays: config.vetLicenseExpiringDays })
+      };
     },
 
     async setAvatar(userId, buffer) {

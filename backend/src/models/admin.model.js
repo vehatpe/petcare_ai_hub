@@ -1,11 +1,14 @@
 'use strict';
-const { T, lc, iso } = require('./db');
-const { AppError } = require('../utils/errors');
+const { T, lc, iso, isUniqueViolation } = require('./db');
+const { AppError, DuplicateError } = require('../utils/errors');
 const { buildMeta } = require('../utils/pagination');
+const { toYmdOrNull } = require('../utils/vet-license');
 
 const USER_COLS = `u.UserId, u.Role, u.Status, u.FullName, u.Email, u.Phone, u.OrgName, u.OrgType, u.CreatedAt,
                    u.ProviderId, u.OrgArea, u.ApprovedBy, u.ApprovedAt, u.MustChangePassword, u.RejectReason,
-                   u.OrgLicenseNo, u.OrgTaxCode, p.LicenseNo AS ProvLicenseNo, p.TaxCode AS ProvTaxCode,
+                   u.OrgLicenseNo, u.OrgTaxCode, u.OrgLicenseExpiresOn, u.PendingLicenseExpiresOn,
+                   u.PendingLicenseRequestedAt, u.Specialty, u.Qualifications, u.ExperienceYears, u.Bio,
+                   p.LicenseNo AS ProvLicenseNo, p.TaxCode AS ProvTaxCode,
                    p.LicenseDocKey AS ProvLicenseDocKey, p.LicenseDocUpdatedAt AS ProvLicenseDocUpdatedAt,
                    p.Name AS ProvName, p.Area AS ProvArea, p.Type AS ProvType, p.Address AS ProvAddress,
                    p.Phone AS ProvPhone, p.Description AS ProvDescription, p.IsActive AS ProvIsActive,
@@ -54,7 +57,15 @@ const mapUser = (r) => {
     rejectReason: r.RejectReason || null
   };
 
-  if (r.Role === 'vet') out.licenseNo = licenseNo;
+  if (r.Role === 'vet') {
+    out.licenseNo = licenseNo;
+    out.licenseExpiresOn = toYmdOrNull(r.OrgLicenseExpiresOn);
+    out.pendingLicenseExpiresOn = toYmdOrNull(r.PendingLicenseExpiresOn);
+    out.specialty = r.Specialty || null;
+    out.qualifications = r.Qualifications || null;
+    out.experienceYears = r.ExperienceYears !== undefined && r.ExperienceYears !== null ? Number(r.ExperienceYears) : null;
+    out.bio = r.Bio || null;
+  }
 
   if (isProv) {
     out.licenseNo = licenseNo;
@@ -80,7 +91,7 @@ const mapUser = (r) => {
 };
 
 module.exports = (db) => ({
-  async listUsers({ status, role, q, page = 1, limit = 20 }) {
+  async listUsers({ status, role, q, licenseRenewal, page = 1, limit = 20 }) {
     const p = Math.max(1, Number(page) || 1);
     const lim = Math.max(1, Math.min(50, Number(limit) || 20));
     const off = (p - 1) * lim;
@@ -103,6 +114,9 @@ module.exports = (db) => ({
     if (search) {
       whereClauses.push(`(u.FullName LIKE @like ESCAPE '\\' OR u.Email LIKE @like ESCAPE '\\' OR u.Phone LIKE @like ESCAPE '\\')`);
       params.like = [T.str(110), '%' + search.replace(/[\\%_[]/g, (m) => '\\' + m) + '%'];
+    }
+    if (licenseRenewal === 'pending') {
+      whereClauses.push('u.PendingLicenseExpiresOn IS NOT NULL');
     }
 
     const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
@@ -212,17 +226,22 @@ module.exports = (db) => ({
   },
 
   async updateUserApproval(tx, { userId, providerId, approvedBy, approvedAt }) {
-    await tx.query(
-      `UPDATE dbo.Users
-       SET ProviderId = @providerId, Status = 'active', ApprovedBy = @approvedBy, ApprovedAt = @approvedAt
-       WHERE UserId = @userId`,
-      {
-        userId: [T.guid, userId],
-        providerId: [T.vstr(50), providerId || null],
-        approvedBy: [T.guid, approvedBy],
-        approvedAt: [T.dt, approvedAt]
-      }
-    );
+    try {
+      await tx.query(
+        `UPDATE dbo.Users
+         SET ProviderId = @providerId, Status = 'active', ApprovedBy = @approvedBy, ApprovedAt = @approvedAt
+         WHERE UserId = @userId`,
+        {
+          userId: [T.guid, userId],
+          providerId: [T.vstr(50), providerId || null],
+          approvedBy: [T.guid, approvedBy],
+          approvedAt: [T.dt, approvedAt]
+        }
+      );
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new DuplicateError('licenseNo');
+      throw e;
+    }
   },
 
   async updateUserRejection(tx, { userId, rejectReason }) {
@@ -483,5 +502,61 @@ module.exports = (db) => ({
       `UPDATE dbo.Providers SET ParentProviderId = @parentId WHERE ProviderId = @id`,
       { id: [T.vstr(50), providerId], parentId: [T.vstr(50), parentProviderId] }
     );
+  },
+
+  async findActiveVetByLicenseNo(tx, licenseNo, excludeUserId) {
+    if (!licenseNo) return null;
+    const rows = await tx.query(
+      `SELECT TOP 1 UserId
+       FROM dbo.Users WITH (UPDLOCK)
+       WHERE Role = 'vet' AND Status = 'active' AND OrgLicenseNo = @licenseNo AND UserId <> @excludeId`,
+      { licenseNo: [T.str(50), licenseNo], excludeId: [T.guid, excludeUserId] }
+    );
+    return rows[0] ? lc(rows[0].UserId) : null;
+  },
+
+  async approveLicenseRenewal(tx, userId, expiresOn) {
+    const rows = await tx.query(
+      `UPDATE dbo.Users
+       SET OrgLicenseExpiresOn = PendingLicenseExpiresOn,
+           PendingLicenseExpiresOn = NULL,
+           PendingLicenseRequestedAt = NULL
+       WHERE UserId = @id AND Role = 'vet' AND PendingLicenseExpiresOn = CAST(@expiresOn AS DATE);
+       SELECT @@ROWCOUNT AS n;`,
+      { id: [T.guid, userId], expiresOn: [T.vstr(10), expiresOn] }
+    );
+    return Number(rows[0]?.n || 0) > 0;
+  },
+
+  async rejectLicenseRenewal(tx, userId) {
+    const rows = await tx.query(
+      `UPDATE dbo.Users
+       SET PendingLicenseExpiresOn = NULL,
+           PendingLicenseRequestedAt = NULL
+       WHERE UserId = @id AND Role = 'vet' AND PendingLicenseExpiresOn IS NOT NULL;
+       SELECT @@ROWCOUNT AS n;`,
+      { id: [T.guid, userId] }
+    );
+    return Number(rows[0]?.n || 0) > 0;
+  },
+
+  async updateVetLicense(tx, userId, { licenseNo, licenseExpiresOn } = {}) {
+    const sets = [];
+    const params = { id: [T.guid, userId] };
+    if (licenseNo !== undefined) {
+      sets.push('OrgLicenseNo = @licenseNo');
+      params.licenseNo = [T.str(50), licenseNo];
+    }
+    if (licenseExpiresOn !== undefined) {
+      sets.push('OrgLicenseExpiresOn = @licenseExpiresOn');
+      params.licenseExpiresOn = [T.vstr(10), licenseExpiresOn];
+    }
+    if (!sets.length) return;
+    try {
+      await tx.exec(`UPDATE dbo.Users SET ${sets.join(', ')} WHERE UserId = @id`, params);
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new DuplicateError('licenseNo');
+      throw e;
+    }
   }
 });
