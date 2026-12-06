@@ -2194,3 +2194,94 @@
 .psvc-avatar-off {
   background: var(--color-surface-muted);
 }
+
+/* ---- V0: Liên kết bác sĩ (thẻ thống nhất, giờ làm) & tổng quan bác sĩ độc lập ---- */
+.vlink-line {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.vlink-line strong {
+  color: var(--color-dark-forest);
+}
+.vlink-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.vlink-muted {
+  color: var(--text-muted);
+}
+.vlink-tab-attention {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning);
+  color: var(--color-warning-text);
+  font-weight: 700;
+}
+.vlink-dialog {
+  max-width: 520px;
+}
+.vlink-dialog-body {
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+.vlink-schedule-mode {
+  margin: 12px 0 8px;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+}
+.vlink-week {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vlink-week-row {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  gap: 8px 12px;
+  align-items: start;
+  padding: 8px 12px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+}
+.vlink-week-day {
+  font-weight: 600;
+  color: var(--color-dark-forest);
+}
+.vlink-week-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vlink-slot {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-hero-lime-soft);
+  color: var(--color-dark-forest);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.vlink-sub {
+  margin: 20px 0 8px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+}
+.vlink-absences {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-secondary);
+}
+.vdash-facility-list {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+@media (max-width: 480px) {
+  .vlink-week-row {
+    grid-template-columns: 1fr;
+  }
+}

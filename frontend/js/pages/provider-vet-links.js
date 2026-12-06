@@ -11,12 +11,16 @@
   const esc = (v) => Fmt.esc(v);
 
   const PAGE_SIZE = 20;
+  // Thứ tự tab: việc đang diễn ra trước; yêu cầu chờ duyệt luôn có số đếm + kiểu nhấn khi > 0.
   const TABS = [
-    { status: 'pending', label: 'Chờ duyệt' },
     { status: 'active', label: 'Đang làm việc' },
+    { status: 'pending', label: 'Chờ duyệt' },
     { status: 'rejected', label: 'Từ chối' },
     { status: 'removed', label: 'Đã gỡ' }
   ];
+  const DEFAULT_STATUS = 'active';
+  const ABSENCE_MODE_LABEL = { closed: 'Nghỉ cả ngày', custom: 'Vắng một số khung giờ' };
+  const NOT_PROVIDED = 'Chưa cung cấp';
   const STATUS_VIEW = {
     pending: { label: 'Chờ duyệt', badge: 'badge-warning' },
     active: { label: 'Đang làm việc', badge: 'badge-success' },
@@ -37,11 +41,24 @@
   const noticeEl = document.getElementById('vlinkNotice');
   const refreshBtn = document.getElementById('refreshVetLinksBtn');
 
-  let status = 'pending';
+  // `?status=pending` mở thẳng tab đó (trang khác có thể trỏ tới); giá trị lạ → tab mặc định.
+  function initialStatus() {
+    try {
+      const q = new URLSearchParams(window.location.search || '').get('status');
+      return TABS.some((t) => t.status === q) ? q : DEFAULT_STATUS;
+    } catch (_) {
+      return DEFAULT_STATUS;
+    }
+  }
+
+  let status = initialStatus();
   let page = 1;
   let items = [];
   let meta = { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 };
   let pendingCount = null;
+  let loadToken = 0;
+  let countToken = 0;
+  let scheduleToken = 0;
   const busy = new Set();
 
   function setNotice(message) {
@@ -53,8 +70,11 @@
   function renderTabs() {
     tabsEl.innerHTML = TABS.map((t) => {
       const active = t.status === status;
-      const count = t.status === 'pending' && pendingCount !== null ? ` (${pendingCount})` : '';
-      return `<button type="button" class="btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}" role="tab" aria-selected="${active ? 'true' : 'false'}" data-action="set-status" data-status="${esc(t.status)}">${esc(t.label)}${esc(count)}</button>`;
+      const isPending = t.status === 'pending';
+      const count = isPending && pendingCount !== null ? ` (${pendingCount})` : '';
+      // Có yêu cầu chờ duyệt mà đang ở tab khác → tab nổi bật để không bị bỏ sót.
+      const attention = isPending && pendingCount > 0 && !active ? ' vlink-tab-attention' : '';
+      return `<button type="button" class="btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}${attention}" role="tab" aria-selected="${active ? 'true' : 'false'}" data-action="set-status" data-status="${esc(t.status)}">${esc(t.label)}${esc(count)}</button>`;
     }).join('');
   }
 
@@ -76,12 +96,27 @@
         <button type="button" class="btn btn-outline btn-sm" data-action="reject-link" data-vet-id="${id}"${disabled}>Từ chối</button>`;
     }
     if (link.status === 'active') {
+      const schedule = `<button type="button" class="btn btn-outline btn-sm" data-action="view-schedule" data-vet-id="${id}">Xem giờ làm</button>`;
       if (link.isPrimary) {
-        return '<p class="form-hint vfac-note">Bác sĩ của cơ sở (cơ sở chính của bác sĩ) — không gỡ liên kết ở đây.</p>';
+        return `${schedule}<p class="form-hint vfac-note">Bác sĩ của cơ sở (cơ sở chính của bác sĩ) — không gỡ liên kết ở đây.</p>`;
       }
-      return `<button type="button" class="btn btn-outline btn-sm" data-action="remove-link" data-vet-id="${id}"${disabled}>Gỡ liên kết</button>`;
+      return `${schedule}<button type="button" class="btn btn-outline btn-sm" data-action="remove-link" data-vet-id="${id}"${disabled}>Gỡ liên kết</button>`;
     }
     return '';
+  }
+
+  function textOrNotProvided(value) {
+    const v = typeof value === 'string' ? value.trim() : '';
+    return v ? esc(v) : `<span class="vlink-muted">${NOT_PROVIDED}</span>`;
+  }
+
+  function contactLine(link) {
+    // Liên hệ chỉ có khi liên kết đã active (server trả null ở trạng thái khác).
+    if (link.status !== 'active') return '';
+    const parts = [];
+    if (link.email) parts.push(`<span><strong>Email:</strong> <a href="mailto:${esc(link.email)}">${esc(link.email)}</a></span>`);
+    if (link.phone) parts.push(`<span><strong>SĐT:</strong> <a class="tel-link" href="tel:${esc(link.phone)}">${esc(link.phone)}</a></span>`);
+    return parts.length ? `<p class="vlink-line vlink-contact">${parts.join('')}</p>` : '';
   }
 
   function rowHtml(link) {
@@ -95,6 +130,9 @@
             <span class="badge ${view.badge}">${esc(view.label)}</span>
             ${link.isPrimary ? '<span class="badge badge-lime">Cơ sở chính của bác sĩ</span>' : ''}
           </div>
+          <p class="vlink-line"><strong>Số CCHN:</strong> ${textOrNotProvided(link.licenseNo)}</p>
+          <p class="vlink-line"><strong>Khu vực:</strong> ${textOrNotProvided(link.area)}</p>
+          ${contactLine(link)}
           <p class="pet-summary">${esc(dateLine(link))}</p>
         </div>
         ${actions ? `<div class="vfac-card-actions">${actions}</div>` : ''}
@@ -113,21 +151,43 @@
   }
 
   function load() {
+    const myToken = ++loadToken;
     renderTabs();
     pagerEl.innerHTML = '';
     return Panel.load(listEl, async () => {
       let { data, meta: got } = await ProviderVetLinkService.list({ status, page, limit: PAGE_SIZE });
       let rows = Array.isArray(data) ? data : [];
-      while (rows.length === 0 && page > 1) {
+      while (rows.length === 0 && page > 1 && myToken === loadToken) {
         page -= 1;
         ({ data, meta: got } = await ProviderVetLinkService.list({ status, page, limit: PAGE_SIZE }));
         rows = Array.isArray(data) ? data : [];
       }
+      // Kết quả muộn của lần tải cũ (đổi tab/trang nhanh) không được ghi đè trạng thái mới.
+      if (myToken !== loadToken) return null;
       items = rows;
       meta = got || { page, limit: PAGE_SIZE, total: rows.length, totalPages: 1 };
-      if (status === 'pending') pendingCount = Number(meta.total) || 0;
+      if (status === 'pending') {
+        // Tab đang xem chính là danh sách chờ duyệt → số đếm lấy luôn từ meta, khỏi gọi thêm.
+        countToken += 1;
+        pendingCount = Number(meta.total) || 0;
+      }
       return items;
-    }, renderList, { loading: 'Đang tải danh sách liên kết…' });
+    }, (rows) => { if (myToken === loadToken && rows) renderList(); }, { loading: 'Đang tải danh sách liên kết…' });
+  }
+
+  /** Số yêu cầu chờ duyệt luôn đúng ở mọi tab: một yêu cầu status=pending&limit=1, đọc meta.total. */
+  async function refreshPendingCount() {
+    const myToken = ++countToken;
+    try {
+      const { meta: m } = await ProviderVetLinkService.list({ status: 'pending', page: 1, limit: 1 });
+      if (myToken !== countToken) return;
+      if (m && Number.isFinite(Number(m.total))) {
+        pendingCount = Number(m.total);
+        renderTabs();
+      }
+    } catch (_) {
+      // Không lấy được số đếm: giữ nguyên (không bịa số); danh sách chính vẫn hoạt động.
+    }
   }
 
   function nameOf(vetId) {
@@ -135,7 +195,7 @@
     return link ? link.vetName : '';
   }
 
-  async function act(vetId, run, successTitle, successText) {
+  async function act(vetId, run, successTitle, successText, affectsPending = false) {
     if (busy.has(vetId)) return;
     busy.add(vetId);
     setNotice('');
@@ -148,12 +208,14 @@
       busy.delete(vetId);
     }
     await load();
+    // Duyệt/từ chối làm đổi số chờ duyệt; nếu không đứng ở tab Chờ duyệt thì lấy lại số đếm.
+    if (affectsPending && status !== 'pending') await refreshPendingCount();
   }
 
   async function handle(action, vetId) {
     const name = nameOf(vetId);
     if (action === 'approve-link') {
-      await act(vetId, (id) => ProviderVetLinkService.approve(id), 'Đã duyệt', `Đã duyệt liên kết bác sĩ ${name}.`);
+      await act(vetId, (id) => ProviderVetLinkService.approve(id), 'Đã duyệt', `Đã duyệt liên kết bác sĩ ${name}.`, true);
       return;
     }
     if (action === 'reject-link') {
@@ -165,7 +227,7 @@
         danger: true
       });
       if (!ok) return;
-      await act(vetId, (id) => ProviderVetLinkService.reject(id), 'Đã từ chối', `Đã từ chối yêu cầu của bác sĩ ${name}.`);
+      await act(vetId, (id) => ProviderVetLinkService.reject(id), 'Đã từ chối', `Đã từ chối yêu cầu của bác sĩ ${name}.`, true);
       return;
     }
     if (action === 'remove-link') {
@@ -179,6 +241,109 @@
       if (!ok) return;
       await act(vetId, (id) => ProviderVetLinkService.remove(id), 'Đã gỡ', `Đã gỡ liên kết bác sĩ ${name}.`);
     }
+  }
+
+  // ---------- Xem giờ làm (chỉ đọc, chỉ tại cơ sở của người gọi) ----------
+  function weeklyHtml(weekly) {
+    const days = Array.isArray(weekly) ? weekly : [];
+    return `<ul class="vlink-week">${days.map((d) => {
+      const slots = Array.isArray(d.slots) ? d.slots : [];
+      const body = slots.length
+        ? slots.map((t) => `<span class="vlink-slot">${esc(t)}</span>`).join('')
+        : '<span class="vlink-muted">Nghỉ</span>';
+      return `<li class="vlink-week-row"><span class="vlink-week-day">${esc(d.label || `Ngày ${d.weekday}`)}</span><span class="vlink-week-slots">${body}</span></li>`;
+    }).join('')}</ul>`;
+  }
+
+  function absencesHtml(absences) {
+    const list = Array.isArray(absences) ? absences : [];
+    if (!list.length) return '<p class="vlink-muted">Không có lịch vắng sắp tới.</p>';
+    return `<ul class="vlink-absences">${list.map((a) => {
+      const from = Fmt.dateOnly(a.fromDate);
+      const to = Fmt.dateOnly(a.toDate);
+      const range = from && to && from !== to ? `${from} – ${to}` : (from || to || '');
+      return `<li>${esc(range)} · ${esc(ABSENCE_MODE_LABEL[a.mode] || 'Vắng')}</li>`;
+    }).join('')}</ul>`;
+  }
+
+  function scheduleDialogHtml(name, state) {
+    let body;
+    if (state.kind === 'loading') {
+      body = '<p class="panel-loading" role="status">Đang tải giờ làm…</p>';
+    } else if (state.kind === 'gone') {
+      body = '<p role="alert">Liên kết không còn hoạt động.</p>';
+    } else if (state.kind === 'error') {
+      body = `<div class="panel-error" role="alert"><p>${esc(state.message || 'Không tải được giờ làm.')}</p><button type="button" class="btn btn-outline btn-sm" data-act="retry">Thử lại</button></div>`;
+    } else {
+      const d = state.data;
+      body = `
+        <p class="vlink-schedule-mode">${d.custom ? 'Lịch riêng của bác sĩ' : 'Theo lịch của cơ sở'}</p>
+        ${weeklyHtml(d.weekly)}
+        <h3 class="vlink-sub">Lịch vắng sắp tới</h3>
+        ${absencesHtml(d.absences)}`;
+    }
+    return `
+      <div class="pc-dialog-body vlink-dialog-body">
+        <h2 id="vlinkDlgTitle">Giờ làm của ${esc(name)}</h2>
+        <p class="form-hint">Chỉ hiển thị giờ làm tại cơ sở của bạn.</p>
+        ${body}
+        <div class="pc-dialog-actions">
+          <button type="button" class="btn btn-outline" data-act="cancel">Đóng</button>
+        </div>
+      </div>`;
+  }
+
+  function openScheduleDialog(vetId, opener) {
+    const myToken = ++scheduleToken;
+    const name = nameOf(vetId);
+    const dlg = document.createElement('dialog');
+    dlg.className = 'pc-dialog vlink-dialog';
+    dlg.setAttribute('aria-labelledby', 'vlinkDlgTitle');
+    let closing = false;
+
+    const paint = (state) => {
+      if (myToken !== scheduleToken || closing) return;
+      dlg.innerHTML = scheduleDialogHtml(name, state);
+      const first = dlg.querySelector('[data-act="retry"]') || dlg.querySelector('[data-act="cancel"]');
+      if (first && typeof first.focus === 'function') first.focus();
+    };
+
+    const fetchSchedule = async () => {
+      paint({ kind: 'loading' });
+      try {
+        const data = await ProviderVetLinkService.schedule(vetId);
+        paint({ kind: 'ok', data });
+      } catch (err) {
+        if (err && err.status === 404) paint({ kind: 'gone' });
+        else paint({ kind: 'error', message: err && err.message });
+      }
+    };
+
+    const requestClose = () => {
+      if (closing) return;
+      closing = true;
+      dlg.classList.add('is-closing');
+      const finish = () => { if (dlg.open) dlg.close(); };
+      dlg.addEventListener('animationend', (e) => { if (e.target === dlg) finish(); }, { once: true });
+      setTimeout(finish, 320);
+    };
+
+    dlg.addEventListener('click', (e) => {
+      const act = e.target && e.target.getAttribute && e.target.getAttribute('data-act');
+      if (act === 'retry') fetchSchedule();
+      else if (act === 'cancel' || e.target === dlg) requestClose();
+    });
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); requestClose(); });
+    dlg.addEventListener('close', () => {
+      scheduleToken += 1; // kết quả đến muộn sau khi đóng bị bỏ
+      dlg.remove();
+      const target = opener && opener.isConnected !== false ? opener : null;
+      if (target && typeof target.focus === 'function') target.focus();
+    });
+
+    document.body.appendChild(dlg);
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    fetchSchedule();
   }
 
   if (rootEl) {
@@ -195,6 +360,10 @@
         load();
         return;
       }
+      if (action === 'view-schedule') {
+        openScheduleDialog(btn.dataset.vetId, btn);
+        return;
+      }
       if (action === 'approve-link' || action === 'reject-link' || action === 'remove-link') {
         handle(action, btn.dataset.vetId);
       }
@@ -209,7 +378,11 @@
   }
 
   if (refreshBtn) {
-    refreshBtn.addEventListener('click', () => { setNotice(''); load(); });
+    refreshBtn.addEventListener('click', () => {
+      setNotice('');
+      load();
+      if (status !== 'pending') refreshPendingCount();
+    });
   }
 
   if (AuthService && typeof AuthService.currentUser === 'function') {
@@ -218,4 +391,5 @@
   }
 
   load();
+  if (status !== 'pending') refreshPendingCount();
 })();

@@ -38,6 +38,36 @@ module.exports = (db) => ({
     }));
   },
 
+  /** Cơ sở mà bác sĩ đang làm việc (liên kết `active`), thứ tự ổn định: DecidedAt tăng dần rồi ProviderId. */
+  async listActiveByVet(vetId, runner = db) {
+    const rows = await runner.query(
+      `SELECT vf.ProviderId, p.Name, p.IsActive
+       FROM dbo.Vet_Facilities vf
+       INNER JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
+       WHERE vf.VetId = @vetId AND vf.Status = 'active'
+       ORDER BY vf.DecidedAt ASC, vf.ProviderId ASC`,
+      { vetId: [T.guid, vetId] }
+    );
+    return rows.map((r) => ({
+      providerId: r.ProviderId,
+      name: r.Name,
+      isActive: Boolean(r.IsActive)
+    }));
+  },
+
+  /** Tóm tắt liên kết theo cơ sở (kèm tên bác sĩ) để cơ sở xem giờ làm; null nếu không có liên kết. */
+  async getLinkSummary(vetId, providerId, runner = db) {
+    const [r] = await runner.query(
+      `SELECT vf.VetId, u.FullName AS VetName, vf.Status
+       FROM dbo.Vet_Facilities vf
+       INNER JOIN dbo.Users u ON u.UserId = vf.VetId
+       WHERE vf.VetId = @vetId AND vf.ProviderId = @providerId`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+    );
+    if (!r) return null;
+    return { vetId: lc(r.VetId), vetName: r.VetName, status: r.Status };
+  },
+
   async getLink(vetId, providerId, runner = db) {
     const [r] = await runner.query(
       `SELECT vf.VetId, vf.ProviderId, vf.Status, vf.RequestedAt, vf.DecidedAt,
@@ -145,11 +175,12 @@ module.exports = (db) => ({
     );
     const rows = await runner.query(
       `SELECT vf.VetId, u.FullName AS VetName, vf.Status, vf.RequestedAt, vf.DecidedAt,
+              u.OrgLicenseNo, u.OrgArea, u.Email, u.Phone,
               CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
        FROM dbo.Vet_Facilities vf
        INNER JOIN dbo.Users u ON u.UserId = vf.VetId
        WHERE ${where.join(' AND ')}
-       ORDER BY vf.RequestedAt DESC, u.FullName ASC
+       ORDER BY vf.RequestedAt DESC, u.FullName ASC, vf.VetId ASC
        OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
       { ...params, offset: [T.int, offset], limit: [T.int, limit] }
     );
@@ -160,7 +191,13 @@ module.exports = (db) => ({
         status: r.Status,
         requestedAt: iso(r.RequestedAt),
         decidedAt: iso(r.DecidedAt),
-        isPrimary: Boolean(r.IsPrimary)
+        isPrimary: Boolean(r.IsPrimary),
+        // Cơ sở cần số CCHN/khu vực để thẩm định yêu cầu (mọi trạng thái).
+        licenseNo: r.OrgLicenseNo || null,
+        area: r.OrgArea || null,
+        // Liên hệ chỉ mở khi liên kết đã `active`; trạng thái khác luôn null.
+        email: r.Status === 'active' ? (r.Email || null) : null,
+        phone: r.Status === 'active' ? (r.Phone || null) : null
       })),
       total: Number(countRow?.total || 0)
     };

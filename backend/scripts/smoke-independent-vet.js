@@ -222,6 +222,55 @@ async function run() {
       assert.ok(put.status === 200, JSON.stringify(put.body));
     });
 
+    // (m) V0: hiển thị bác sĩ độc lập (overview.facilities, vet-links DTO, lịch tại cơ sở)
+    await step('m. V0: /vet/overview.facilities đủ 2 + facility null; /provider/vet-links có licenseNo/area, email/phone chỉ ở active; /schedule đúng và 404 cho cơ sở khác', async () => {
+      const ov = await api('GET', '/vet/overview', { token: indep.token });
+      assert.equal(ov.status, 200);
+      assert.equal(ov.data.facility, null);
+      assert.deepEqual(ov.data.facilities.map((f) => f.providerId).sort(), [pA, pB].sort());
+      assert.ok(ov.data.facilities.every((f) => f.isActive === true));
+      assert.equal(ov.data.pendingLinkCount, 0);
+
+      for (const [ptok, pid] of [[tok.provA, pA], [tok.provB, pB]]) {
+        const list = await api('GET', '/provider/vet-links?status=active', { token: ptok });
+        assert.equal(list.status, 200);
+        const row = (list.data || []).find((r) => r.vetId === indep.id);
+        assert.ok(row, `bác sĩ độc lập phải có trong danh sách của ${pid}`);
+        assert.equal(row.licenseNo, LIC);
+        assert.ok(row.area);
+        assert.equal(row.email, indep.email.toLowerCase());
+        assert.equal(row.phone, indep.phone);
+        assert.equal(row.isPrimary, false);
+      }
+      // trạng thái không active: licenseNo/area có, email/phone = null (dùng liên kết đã bị gỡ/chờ nếu có; nếu không có thì bỏ qua)
+      const pend = await api('GET', '/provider/vet-links?status=pending', { token: tok.provA });
+      for (const r of pend.data || []) { assert.equal(r.email, null); assert.equal(r.phone, null); assert.ok('licenseNo' in r && 'area' in r); }
+
+      // lịch tại cơ sở: custom=false → theo lịch cơ sở (mặc định đủ 8 khung, 7 ngày)
+      const sa = await api('GET', `/provider/vet-links/${indep.id}/schedule`, { token: tok.provA });
+      assert.equal(sa.status, 200, JSON.stringify(sa.body));
+      assert.equal(sa.data.custom, false);
+      assert.equal(sa.data.weekly.length, 7);
+      assert.deepEqual(sa.data.weekly[0].slots, T);
+      assert.ok(!JSON.stringify(sa.body).includes('reason'), 'không lộ lý do vắng');
+
+      // custom=true tại A: chỉ 2 khung thứ Hai; B vẫn theo lịch cơ sở → không lộ chéo
+      const put = await api('PUT', '/vet/schedule', { token: indep.token, body: { providerId: pA, custom: true, weekly: [{ weekday: 1, slots: ['08:30', '09:30'] }] } });
+      assert.equal(put.status, 200, JSON.stringify(put.body));
+      const sa2 = await api('GET', `/provider/vet-links/${indep.id}/schedule`, { token: tok.provA });
+      assert.equal(sa2.data.custom, true);
+      assert.deepEqual(sa2.data.weekly.find((d) => d.weekday === 1).slots, ['08:30', '09:30']);
+      const sb = await api('GET', `/provider/vet-links/${indep.id}/schedule`, { token: tok.provB });
+      assert.equal(sb.data.custom, false);
+      assert.deepEqual(sb.data.weekly[0].slots, T);
+
+      // 404: vetId lạ, và liên kết không active (xin liên kết tới cơ sở khác chưa duyệt → chưa có ở cơ sở này)
+      assert.equal((await api('GET', `/provider/vet-links/${crypto.randomUUID()}/schedule`, { token: tok.provA })).status, 404);
+      assert.equal((await api('GET', `/provider/vet-links/${users.facVet.id}/schedule`, { token: tok.provB })).status, 404, 'vet của cơ sở A không xem được qua cơ sở B');
+      // trả lại lịch mặc định để các bước sau không bị ảnh hưởng
+      await api('PUT', '/vet/schedule', { token: indep.token, body: { providerId: pA, custom: false } });
+    });
+
     // (g) Khách thấy vet + đặt lịch
     const mkPet = async (token, name) => (await api('POST', '/pets', { token, body: { name, species: 'dog', sex: 'male', birthDate: '2024-01-01' } })).data.id;
     const pet1 = await mkPet(tok.cust, 'SmokeIV1');

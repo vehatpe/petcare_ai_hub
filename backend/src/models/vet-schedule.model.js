@@ -114,6 +114,23 @@ module.exports = (db) => {
     return rows.map((r) => mapAbsence(r, r.Mode === 'custom' ? (slotsMap.get(r.AbsenceId) || []) : []));
   }
 
+  /**
+   * Khoảng vắng còn hiệu lực từ `fromYmd` (ToDate >= fromYmd) — CHỈ ngày và chế độ, một truy vấn.
+   * Cố ý không chọn Reason/khung giờ: dùng cho cơ sở xem lịch bác sĩ (không lộ lý do tự gõ).
+   */
+  async function listAbsenceRanges(vetId, fromYmd, tx = db) {
+    const rows = await tx.query(
+      `SELECT CONVERT(VARCHAR(10), FromDate, 23) AS FromDate,
+              CONVERT(VARCHAR(10), ToDate, 23) AS ToDate,
+              Mode
+       FROM dbo.Vet_Absences
+       WHERE VetId = @vetId AND ToDate >= CAST(@fromYmd AS DATE)
+       ORDER BY FromDate ASC, ToDate ASC, CreatedAt ASC;`,
+      { vetId: [T.guid, vetId], fromYmd: [T.ymd, fromYmd] }
+    );
+    return rows.map((r) => ({ fromDate: r.FromDate, toDate: r.ToDate, mode: r.Mode || 'closed' }));
+  }
+
   async function getAbsenceById(vetId, absenceId, tx = db) {
     const rows = await tx.query(
       `SELECT AbsenceId,
@@ -392,6 +409,7 @@ module.exports = (db) => {
     getForVetFacility,
     saveVetSchedule,
     listAbsences,
+    listAbsenceRanges,
     getAbsenceById,
     countAbsences,
     createAbsence,

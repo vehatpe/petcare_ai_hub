@@ -46,13 +46,47 @@ document.addEventListener('DOMContentLoaded', () => {
       </li>`;
   }
 
+  const MAX_NAMES_IN_SUBTITLE = 2;
+
+  /**
+   * Nơi bác sĩ thật sự làm việc = `facilities` (liên kết active). `facility` chỉ là cơ sở chính và NULL với bác sĩ
+   * độc lập, nên không dùng làm điều kiện. Payload kiểu cũ (chưa có `facilities`) suy ra từ `facility`.
+   */
+  function facilitiesOf(data) {
+    const named = (f) => ({ name: String((f && f.name) || '').trim(), isActive: !f || f.isActive !== false });
+    if (Array.isArray(data.facilities)) return data.facilities.map(named).filter((f) => f.name);
+    return data.facility ? [named(data.facility)].filter((f) => f.name) : [];
+  }
+
+  function subtitleOf(vetName, facilities) {
+    if (!facilities.length) {
+      const none = 'Chưa liên kết cơ sở nào';
+      return { text: vetName ? `${vetName} · ${none}` : none, title: '' };
+    }
+    const names = facilities.map((f) => f.name);
+    const shown = names.slice(0, MAX_NAMES_IN_SUBTITLE).join(', ');
+    const more = names.length > MAX_NAMES_IN_SUBTITLE ? ` +${names.length - MAX_NAMES_IN_SUBTITLE}` : '';
+    const where = `Làm việc tại ${shown}${more}`;
+    return { text: vetName ? `${vetName} · ${where}` : where, title: names.join(', ') };
+  }
+
   function render(data) {
     const vetName = (data.vet && data.vet.name) || user.fullName || '';
-    const facilityName = data.facility ? data.facility.name : 'Chưa gắn cơ sở';
-    subtitleEl.textContent = vetName ? `${vetName} · ${facilityName}` : facilityName;
+    const facilities = facilitiesOf(data);
+    const sub = subtitleOf(vetName, facilities);
+    subtitleEl.textContent = sub.text;
+    if (typeof subtitleEl.setAttribute === 'function') {
+      if (sub.title) subtitleEl.setAttribute('title', sub.title);
+      else if (typeof subtitleEl.removeAttribute === 'function') subtitleEl.removeAttribute('title');
+    }
 
-    if (data.facility && data.facility.isActive === false) {
-      lockBanner.innerHTML = '<strong>Cơ sở đang bị khóa.</strong> Bạn chỉ có quyền xem dữ liệu; các thao tác ghi bệnh án tạm thời bị chặn.';
+    // Khóa: cơ sở chính hoặc bất kỳ cơ sở đang liên kết bị khóa (payload cũ chỉ có `facility`).
+    const lockedNames = facilities.filter((f) => !f.isActive).map((f) => f.name);
+    const primaryLocked = Boolean(data.facility && data.facility.isActive === false);
+    if (primaryLocked && data.facility.name && !lockedNames.includes(data.facility.name)) lockedNames.push(data.facility.name);
+    if (lockedNames.length || primaryLocked) {
+      const which = lockedNames.length ? ` (${lockedNames.map((n) => esc(n)).join(', ')})` : '';
+      lockBanner.innerHTML = `<strong>Cơ sở đang bị khóa${which}.</strong> Bạn chỉ có quyền xem dữ liệu; các thao tác ghi bệnh án tại cơ sở đó tạm thời bị chặn.`;
       lockBanner.hidden = false;
     } else {
       lockBanner.innerHTML = '';
@@ -67,12 +101,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
     const todayLink = `vet-bookings.html?date=${today}`;
 
-    const noFacilityNote = data.facility
+    // Nhắc liên kết CHỈ khi thật sự chưa có liên kết active nào.
+    const noFacilityNote = facilities.length
       ? ''
-      : `<div class="form-alert form-alert-info" role="status">Bạn chưa có cơ sở chính. <a href="vet-facilities.html">Gửi yêu cầu liên kết</a> với cơ sở để nhận lịch khám.</div>`;
+      : `<div class="form-alert form-alert-info" role="status">Bạn chưa có cơ sở nào đang hoạt động. <a href="vet-facilities.html">Gửi yêu cầu liên kết</a> để nhận lịch khám.</div>`;
+    const pendingLinks = Number(data.pendingLinkCount) || 0;
+    const pendingLinkNote = pendingLinks > 0
+      ? `<div class="form-alert form-alert-info" role="status">Có ${esc(String(pendingLinks))} yêu cầu liên kết đang chờ cơ sở duyệt. <a href="vet-facilities.html">Xem yêu cầu</a></div>`
+      : '';
+    // Hơn 2 cơ sở: tiêu đề phụ đã rút gọn, nên liệt kê đầy đủ ở đây (không chỉ dựa vào `title`).
+    const allFacilitiesNote = facilities.length > MAX_NAMES_IN_SUBTITLE
+      ? `<div class="form-alert form-alert-info" role="status">Bạn đang làm việc tại ${esc(String(facilities.length))} cơ sở:<ul class="vdash-facility-list">${facilities.map((f) => `<li>${esc(f.name)}</li>`).join('')}</ul></div>`
+      : '';
 
     container.innerHTML = `
       ${noFacilityNote}
+      ${pendingLinkNote}
+      ${allFacilitiesNote}
       <div class="admin-overview-grid">
         <section class="dash-section admin-stat-card" aria-labelledby="vdTodayHeading">
           <div class="dash-section-head">

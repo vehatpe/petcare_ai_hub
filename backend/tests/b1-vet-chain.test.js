@@ -76,8 +76,9 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
     const p2List = await request(app, 'GET', '/api/v1/provider/vet-links?status=pending', null, p2Tok);
     assert.equal(p2List.status, 200);
     assert.equal(p2List.body.data.length, 1);
-    assert.equal(p2List.body.data[0].phone, undefined);
-    assert.equal(p2List.body.data[0].email, undefined);
+    // V0: liên hệ chỉ mở khi liên kết `active`; trạng thái khác trả null (trước V0: không có khóa).
+    assert.equal(p2List.body.data[0].phone ?? null, null);
+    assert.equal(p2List.body.data[0].email ?? null, null);
 
     // Approve -> active
     const appRes = await request(app, 'POST', `/api/v1/provider/vet-links/${vet1.id}/approve`, {}, p2Tok);

@@ -532,8 +532,9 @@ Request body:
 - Kiểm thử smoke F-2 trên SQL Server thật: `node backend/scripts/smoke-knowledge-review.js`.
 - Tài liệu chi tiết về luồng ingest và revision: `docs/knowledge-review.md`.
 
-### `GET /vet/overview` (S33 — F-3)
+### `GET /vet/overview` (S33 — F-3; V0 mở rộng)
 - **Quyền:** `vet` (`Cache-Control: no-store`).
+- **V0 — trường mới (không phá hợp đồng cũ):** `facilities` = các liên kết `Vet_Facilities.Status='active'` của bác sĩ (`providerId`, `name`, `isActive`), sắp theo `DecidedAt` tăng dần rồi `ProviderId`; `pendingLinkCount` = số liên kết đang `pending`. `facility` vẫn là **cơ sở chính** (`Users.ProviderId`) và là `null` với bác sĩ độc lập — giao diện dùng `facilities`, không dùng `facility`, để biết bác sĩ đang làm ở đâu.
 - **Response `200`:**
 ```json
 {
@@ -542,6 +543,8 @@ Request body:
     "today": "2026-12-01",
     "vet": { "name": "BS. Minh" },
     "facility": { "id": "...", "name": "Phòng khám PetCare", "isActive": true },
+    "facilities": [{ "providerId": "...", "name": "Phòng khám PetCare", "isActive": true }],
+    "pendingLinkCount": 0,
     "bookings": {
       "today": { "pending": 0, "confirmed": 1, "completed": 0, "cancelled": 0, "no_show": 0, "total": 1 },
       "upcoming7Days": 2,
@@ -671,7 +674,8 @@ Request body:
   - `POST /api/v1/vet/facilities/requests` body `{ providerId }` → `201`. Lỗi: `404`, `409 link_pending`, `409 link_exists`, `409 too_many_requests` (tối đa 10 pending).
   - `POST /api/v1/vet/facilities/:id/leave` → `200`. Lỗi: `404`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`.
 - **Duyệt liên kết (`provider`)**:
-  - `GET /api/v1/provider/vet-links?status=&page=&limit=`: danh sách bác sĩ liên kết (không trả SĐT/email).
+  - `GET /api/v1/provider/vet-links?status=&page=&limit=`: danh sách bác sĩ liên kết. Mỗi dòng: `vetId, vetName, status, isPrimary, requestedAt, decidedAt, licenseNo, area` (số CCHN và khu vực, **mọi** trạng thái — để cơ sở thẩm định yêu cầu) và `email, phone` **chỉ khi `status='active'`** (trạng thái khác trả `null`). Không trả mật khẩu/ngày sinh/giấy tờ nào khác. DTO bác sĩ công khai (`GET /services/:id/vets`) và DTO khách **không** có `licenseNo`.
+  - `GET /api/v1/provider/vet-links/:vetId/schedule` (V0, chỉ đọc, không ghi `AuditLog`): giờ làm của bác sĩ **chỉ tại cơ sở của người gọi**. Liên kết phải thuộc cơ sở này và `active`, ngược lại `404` (không phân biệt "không tồn tại" và "của cơ sở khác"). Response `200`: `{ vetId, vetName, custom, weekly: [{ weekday 1..7, label, slots: ["HH:mm"] }], absences: [{ fromDate, toDate, mode }] }`. `weekly` là lịch **hiệu lực**: `custom=false` → theo lịch cơ sở; `custom=true` → khung giờ riêng của bác sĩ giao với giờ mở cửa cơ sở (đúng quy tắc `isVetSlotOpen`). `absences` chỉ gồm khoảng ngày + chế độ (`closed`|`custom`) còn hiệu lực từ hôm nay (`toDate ≥ hôm nay` theo `config.timezone`); **không** trả lý do vắng hay khung giờ vắng.
   - `POST /api/v1/provider/vet-links/:vetId/approve|reject|remove`: `409 facility_inactive`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`, `404`.
 - **Chỉ mục toàn cục bác sĩ**: `PATCH /api/v1/bookings/:id/vet` trả `409 vet_slot_taken` nếu bác sĩ đã có lịch khác cùng ngày giờ.
 
@@ -699,7 +703,7 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 ### Giao diện dùng các endpoint trên (B2-FE, không đổi API)
 - `vet-schedule.html` (vai trò `vet`): `GET /vet/facilities`, `GET|PUT /vet/schedule`, `POST|PUT|DELETE /vet/absences`.
 - `vet-facilities.html` (vai trò `vet`, B3a): `GET /vet/facilities`, `POST /vet/facilities/requests` (body `{ providerId }`), `POST /vet/facilities/:providerId/leave`; danh sách cơ sở để chọn lấy từ `GET /providers` (công khai) và lọc/tìm trên client (bỏ cơ sở mẫu và cơ sở đã `active`/`pending`).
-- `provider-vet-links.html` (vai trò `provider`, B3a): `GET /provider/vet-links?status=&page=&limit=` (mặc định `status=pending`, `limit=20`), `POST /provider/vet-links/:vetId/approve|reject|remove`. API không trả SĐT/email bác sĩ; giao diện chỉ hiển thị tên.
+- `provider-vet-links.html` (vai trò `provider`, B3a): `GET /provider/vet-links?status=&page=&limit=` (V0: tab mặc định `active`; `?status=pending|rejected|removed` mở thẳng tab đó; số chờ duyệt lấy bằng `status=pending&limit=1` đọc `meta.total`; `limit=20`), `POST /provider/vet-links/:vetId/approve|reject|remove`, `GET /provider/vet-links/:vetId/schedule` (nút "Xem giờ làm"). Thẻ bác sĩ thống nhất: tên, trạng thái, số CCHN, khu vực; email/SĐT chỉ ở dòng `active`.
 - `booking.html` (khách): `GET /services/:id/vets` + `POST /bookings` kèm `preferredVetId` (chỉ khi khách đã chọn bác sĩ); `customer-dashboard.html` và `provider-bookings.html` hiển thị `preferredVet`, hộp "Gán bác sĩ" xử lý `409 vet_unavailable` / `vet_slot_taken`.
 
 
@@ -710,4 +714,4 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 
 ### Giao diện bác sĩ độc lập (B3d-FE)
 - Luồng: `register.html` (chọn "Bác sĩ thú y", `?role=vet` chọn sẵn; chỉ gửi `role, fullName, email, phone, password, licenseNo, orgArea`) → trạng thái `pending` (đăng nhập báo 403 theo thông điệp server) → Admin duyệt ở `admin-partners.html`, tab "Bác sĩ" (`GET /admin/users?status=pending&role=vet`, `/approve` body `{}`, `/reject` `{reason}` ≤ 200) → bác sĩ đăng nhập, gửi yêu cầu liên kết ở `vet-facilities.html` → cơ sở duyệt ở `provider-vet-links.html` → bác sĩ đặt lịch làm việc ở `vet-schedule.html` (PUT luôn kèm `providerId`).
-- Bác sĩ độc lập (`providerId: null`): `vet-schedule` hiển thị trạng thái rỗng khi chưa có liên kết active (kể cả `404 no_active_link`); `vet-facilities` hiện dòng giải thích khi không có cơ sở chính; `vet-dashboard` nhắc gửi yêu cầu liên kết khi `facility` là null; `admin-users` ghi "Bác sĩ độc lập" khi vet không có `providerId`.
+- Bác sĩ độc lập (`providerId: null`): `vet-schedule` hiển thị trạng thái rỗng khi chưa có liên kết active (kể cả `404 no_active_link`); `vet-facilities` hiện dòng giải thích khi không có cơ sở chính; `vet-dashboard` (V0) dùng `facilities`/`pendingLinkCount` — chỉ nhắc liên kết khi `facilities` rỗng, hiện "Làm việc tại …" và số yêu cầu đang chờ; `admin-users` (V0) hiện số CCHN + khu vực của bác sĩ ở mọi trạng thái; `admin-users` ghi "Bác sĩ độc lập" khi vet không có `providerId`.

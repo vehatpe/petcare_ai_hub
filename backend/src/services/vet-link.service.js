@@ -2,6 +2,7 @@
 const { validation, notFound, conflict } = require('../utils/errors');
 const { todayInTz } = require('../utils/time');
 const { parsePagination, buildMeta } = require('../utils/pagination');
+const { formatWeeklyDto } = require('./provider-schedule.service');
 
 const VALID_LINK_STATUSES = new Set(['pending', 'active', 'rejected', 'removed']);
 const MAX_PENDING_REQUESTS = 10;
@@ -107,6 +108,43 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       const { page, limit, offset } = parsePagination(query);
       const { rows, total } = await models.vetFacilities.listByProvider(providerUser.providerId, { ...filters, offset, limit });
       return { items: rows, meta: buildMeta({ page, limit, total }) };
+    },
+
+    /**
+     * Giờ làm của một bác sĩ CHỈ tại cơ sở của người gọi (chỉ đọc).
+     * weekly = lịch hiệu lực: giao của lịch cơ sở và lịch riêng của bác sĩ (khi `custom`), đúng quy tắc
+     * `isVetSlotOpen` (cơ sở phải mở, rồi mới tới lịch bác sĩ). absences = chỉ khoảng ngày + chế độ, từ hôm nay;
+     * không có lý do tự gõ, không có lịch ở cơ sở khác. Liên kết không `active`/của cơ sở khác → 404.
+     */
+    async getProviderVetSchedule(providerUser, vetId) {
+      const providerId = providerUser.providerId;
+      if (!providerId) throw notFound('Không tìm thấy liên kết này.');
+      const link = await models.vetFacilities.getLinkSummary(vetId, providerId);
+      if (!link || link.status !== 'active') throw notFound('Liên kết không còn hoạt động.');
+
+      const todayYmd = today();
+      const [vetFac, facData, absences] = await Promise.all([
+        models.vetSchedule.getForVetFacility(vetId, providerId),
+        models.schedule.getForProvider(providerId, todayYmd),
+        models.vetSchedule.listAbsenceRanges(vetId, todayYmd)
+      ]);
+      if (!vetFac) throw notFound('Liên kết không còn hoạt động.');
+
+      const facilityWeekly = formatWeeklyDto(facData.custom, facData.weeklyRows);
+      const vetWeekly = formatWeeklyDto(vetFac.custom, vetFac.weeklyRows);
+      const weekly = facilityWeekly.map((fd, i) => {
+        const own = new Set(vetWeekly[i].slots);
+        const slots = vetFac.custom ? fd.slots.filter((s) => own.has(s)) : [...fd.slots];
+        return { weekday: fd.weekday, label: fd.label, slots };
+      });
+
+      return {
+        vetId: link.vetId,
+        vetName: link.vetName,
+        custom: Boolean(vetFac.custom),
+        weekly,
+        absences: absences.map((a) => ({ fromDate: a.fromDate, toDate: a.toDate, mode: a.mode }))
+      };
     },
 
     async approveLink(providerUser, vetId) {

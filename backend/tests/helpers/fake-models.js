@@ -1768,6 +1768,22 @@ function createFakeModels() {
           };
         });
     },
+    async listActiveByVet(vetId) {
+      const ts = (x) => (x.decidedAt ? new Date(x.decidedAt).getTime() : 0);
+      return s.vetFacilities
+        .filter((vf) => vf.vetId === vetId && vf.status === 'active')
+        .sort((a, b) => (ts(a) - ts(b)) || (a.providerId < b.providerId ? -1 : a.providerId > b.providerId ? 1 : 0))
+        .map((vf) => {
+          const p = s.providers.find((x) => x.id === vf.providerId);
+          return { providerId: vf.providerId, name: p ? p.name : '', isActive: Boolean(p) && p.isActive !== false && p.active !== false };
+        });
+    },
+    async getLinkSummary(vetId, providerId) {
+      const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId);
+      if (!vf) return null;
+      const u = s.users.find((x) => x.id === vetId);
+      return { vetId: vf.vetId, vetName: u ? u.fullName : '', status: vf.status };
+    },
     async getLink(vetId, providerId) {
       const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId);
       if (!vf) return null;
@@ -1826,7 +1842,11 @@ function createFakeModels() {
           status: vf.status,
           requestedAt: vf.requestedAt,
           decidedAt: vf.decidedAt || null,
-          isPrimary: Boolean(u && u.providerId === vf.providerId)
+          isPrimary: Boolean(u && u.providerId === vf.providerId),
+          licenseNo: (u && u.orgLicenseNo) || null,
+          area: (u && u.orgArea) || null,
+          email: vf.status === 'active' ? ((u && u.email) || null) : null,
+          phone: vf.status === 'active' ? ((u && u.phone) || null) : null
         };
       });
       return { rows, total: filtered.length };
@@ -1861,6 +1881,12 @@ function createFakeModels() {
       return s.vetAbsences
         .filter((a) => a.vetId === vetId && (!fromYmd || a.to >= fromYmd))
         .map((a) => ({ id: a.id, from: a.from, to: a.to, mode: a.mode, slots: [...(a.slots || [])], reason: a.reason || null }));
+    },
+    async listAbsenceRanges(vetId, fromYmd) {
+      return s.vetAbsences
+        .filter((a) => a.vetId === vetId && a.to >= fromYmd)
+        .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+        .map((a) => ({ fromDate: a.from, toDate: a.to, mode: a.mode || 'closed' }));
     },
     async getAbsenceById(vetId, absenceId) {
       const a = s.vetAbsences.find((x) => x.vetId === vetId && x.id === absenceId);

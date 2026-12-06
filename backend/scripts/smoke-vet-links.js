@@ -181,6 +181,58 @@ async function run() {
       assert.equal((await api('POST', '/vet/facilities/requests', { token: tok.vet, body: { providerId: pChild } })).status, 409);
     });
 
+    // (d2) V0: DTO liên kết cho cơ sở + giờ làm tại cơ sở + tổng quan bác sĩ
+    await step('d2. V0: vet-links có licenseNo/area, email/phone chỉ ở active; /schedule custom=false/true, 404 cơ sở khác; /vet/overview.facilities', async () => {
+      await pool.request()
+        .input('u', sql.UniqueIdentifier, users.vet.id)
+        .input('lic', sql.NVarChar(50), `SMK-VL-${suffix}`)
+        .input('area', sql.NVarChar(100), 'Quan Smoke')
+        .query(`UPDATE dbo.Users SET OrgLicenseNo = @lic, OrgArea = @area WHERE UserId = @u`);
+
+      const act = await api('GET', '/provider/vet-links?status=active', { token: tok.prov2 });
+      assert.equal(act.status, 200);
+      const row = act.data.find((r) => r.vetId === users.vet.id);
+      assert.ok(row, 'bác sĩ phải nằm trong danh sách active của cơ sở 2');
+      assert.equal(row.licenseNo, `SMK-VL-${suffix}`);
+      assert.equal(row.area, 'Quan Smoke');
+      assert.equal(row.email, users.vet.email);
+      assert.equal(row.phone, users.vet.phone);
+      assert.equal(row.isPrimary, false);
+      // dòng cơ sở chính (pParent): bác sĩ là bác sĩ của cơ sở → isPrimary = true
+      const act1 = await api('GET', '/provider/vet-links?status=active', { token: tok.prov1 });
+      const row1 = act1.data.find((r) => r.vetId === users.vet.id);
+      assert.ok(row1 && row1.isPrimary === true);
+
+      // lịch tại cơ sở 2: mặc định (custom=false) → 7 ngày × 8 khung; không lộ lý do vắng
+      const s1 = await api('GET', `/provider/vet-links/${users.vet.id}/schedule`, { token: tok.prov2 });
+      assert.equal(s1.status, 200, JSON.stringify(s1.body));
+      assert.equal(s1.data.custom, false);
+      assert.equal(s1.data.weekly.length, 7);
+      assert.ok(s1.data.weekly.every((d) => d.slots.length === 8));
+      assert.ok(!JSON.stringify(s1.body).includes('reason'));
+      // custom=true ở cơ sở 2 → chỉ khung đã chọn; cơ sở 1 (chính) không bị ảnh hưởng
+      const put = await api('PUT', '/vet/schedule', { token: tok.vet, body: { providerId: pChild, custom: true, weekly: [{ weekday: 2, slots: ['09:30'] }] } });
+      assert.equal(put.status, 200, JSON.stringify(put.body));
+      const s2 = await api('GET', `/provider/vet-links/${users.vet.id}/schedule`, { token: tok.prov2 });
+      assert.equal(s2.data.custom, true);
+      assert.deepEqual(s2.data.weekly.find((d) => d.weekday === 2).slots, ['09:30']);
+      assert.equal(s2.data.weekly.find((d) => d.weekday === 1).slots.length, 0);
+      const s3 = await api('GET', `/provider/vet-links/${users.vet.id}/schedule`, { token: tok.prov1 });
+      assert.equal(s3.status, 200);
+      assert.equal(s3.data.custom, false, 'lịch riêng ở cơ sở 2 không lộ sang cơ sở 1');
+      assert.equal((await api('PUT', '/vet/schedule', { token: tok.vet, body: { providerId: pChild, custom: false } })).status, 200);
+
+      // 404: cơ sở khác chưa liên kết (pOther không có liên kết với bác sĩ)
+      const outsider = { id: crypto.randomUUID() };
+      assert.equal((await api('GET', `/provider/vet-links/${outsider.id}/schedule`, { token: tok.prov2 })).status, 404);
+
+      const ov = await api('GET', '/vet/overview', { token: tok.vet });
+      assert.equal(ov.status, 200);
+      assert.deepEqual(ov.data.facilities.map((f) => f.providerId).sort(), [pParent, pChild].sort());
+      assert.equal(ov.data.pendingLinkCount, 0);
+      assert.ok(ov.data.facility && ov.data.facility.id === pParent, 'facility (cơ sở chính) giữ nguyên');
+    });
+
     // Chuẩn bị lịch: 2 thú cưng, 2 booking cùng ngày giờ ở 2 cơ sở khác nhau
     const todayYmd = nowInTz(new Date(), config.timezone).date;
     const futureDate = addDaysYmd(todayYmd, 2);

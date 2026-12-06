@@ -87,7 +87,13 @@ function createHealthService({ models, config, clock = () => new Date() }) {
       const weekEnd = addDaysYmd(t, 6);
       const thirtyDaysAgo = addDaysYmd(t, -29);
       const overview = await models.bookings.getVetOverview(vet.id, { today: t, nowTime, weekEnd, thirtyDaysAgo });
-      return { today: t, ...overview };
+      // `facility` (cơ sở chính, có thể null) giữ nguyên cho hợp đồng cũ; `facilities` là nơi bác sĩ thật sự làm việc.
+      const [active, pendingLinkCount] = await Promise.all([
+        models.vetFacilities.listActiveByVet(vet.id),
+        models.vetFacilities.countPendingByVet(vet.id)
+      ]);
+      const facilities = active.map((f) => ({ providerId: f.providerId, name: f.name, isActive: f.isActive }));
+      return { today: t, ...overview, facilities, pendingLinkCount };
     },
 
     async listVetBookings(vet, query = {}) {
