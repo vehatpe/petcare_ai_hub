@@ -1,5 +1,5 @@
 'use strict';
-const { isValidYmd, addDays } = require('./time');
+const { isValidYmd, addDays, nowInTz } = require('./time');
 const { SPECIES_IDS } = require('./species');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -78,7 +78,7 @@ function maxLicenseYmd(todayYmd) {
   return `${year}${rest}`;
 }
 
-function validateRegister(input, { todayYmd = nowInTz('Asia/Ho_Chi_Minh').ymd } = {}) {
+function validateRegister(input, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date } = {}) {
   const role = input.role;
   const value = {
     role,
@@ -161,7 +161,7 @@ const VET_PROFILE_FIELDS = ['fullName', 'phone', 'orgArea', 'specialty', 'qualif
  * - vet: thêm `orgArea`, `specialty`, `qualifications`, `experienceYears`, `bio`, `licenseExpiresOn` (xin gia hạn);
  *   `orgLicenseNo` bị khóa (422).
  */
-function validateProfileUpdate(input, { role = 'customer', todayYmd = nowInTz('Asia/Ho_Chi_Minh').ymd, currentExpiresOn = null } = {}) {
+function validateProfileUpdate(input, { role = 'customer', todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date, currentExpiresOn = null } = {}) {
   const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const errors = {};
   const value = {};

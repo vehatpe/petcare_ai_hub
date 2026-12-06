@@ -27,7 +27,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
     },
 
     async requestLink(vetUser, input = {}) {
-      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const todayYmd = nowInTz(clock(), config.timezone).date;
       if (isExpiredAt(vetUser.orgLicenseExpiresOn, todayYmd)) {
         throw new AppError(
           422,
@@ -117,7 +117,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       }
       const { page, limit, offset } = parsePagination(query);
       const { rows, total } = await models.vetFacilities.listByProvider(providerUser.providerId, { ...filters, offset, limit });
-      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const todayYmd = nowInTz(clock(), config.timezone).date;
       const items = rows.map((r) => ({
         ...r,
         licenseStatus: licenseStatus(r.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays)
@@ -170,7 +170,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
         throw conflict('Chỉ có thể duyệt yêu cầu đang chờ.', undefined, 'invalid_transition');
       }
       const vet = await models.users.findById(vetId);
-      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const todayYmd = nowInTz(clock(), config.timezone).date;
       if (vet && isExpiredAt(vet.orgLicenseExpiresOn, todayYmd)) {
         throw new AppError(
           422,

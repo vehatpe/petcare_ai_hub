@@ -41,7 +41,7 @@ function toPublicUser(u) {
   return out;
 }
 
-function toSelfUser(u, { todayYmd = nowInTz('Asia/Ho_Chi_Minh').ymd, expiringDays } = {}) {
+function toSelfUser(u, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date, expiringDays } = {}) {
   const out = toPublicUser(u);
   if (u.role === 'vet') {
     out.vetProfile = {
@@ -75,12 +75,12 @@ function createAuthService({ models, config, storageService, logger = console, c
   return {
     toPublicUser,
     toSelfUser: (u) => toSelfUser(u, {
-      todayYmd: nowInTz(config.timezone, clock()).ymd,
+      todayYmd: nowInTz(clock(), config.timezone).date,
       expiringDays: config.vetLicenseExpiringDays
     }),
 
     async register(input) {
-      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const todayYmd = nowInTz(clock(), config.timezone).date;
       const { errors, value } = validateRegister(input || {}, { todayYmd });
       if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
       if (await models.users.findByEmail(value.email)) throw dupError('email');
@@ -169,7 +169,7 @@ function createAuthService({ models, config, storageService, logger = console, c
     async updateProfile(userId, input) {
       const current = await models.users.findById(userId);
       if (!current) throw notFound('Không tìm thấy tài khoản.');
-      const todayYmd = nowInTz(config.timezone, clock()).ymd;
+      const todayYmd = nowInTz(clock(), config.timezone).date;
       const { errors, value } = validateProfileUpdate(input, {
         role: current.role,
         todayYmd,
