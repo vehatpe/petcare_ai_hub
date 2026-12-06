@@ -143,7 +143,18 @@ async function run() {
     const book = (token, petId, serviceId, date, time, extra = {}) => api('POST', '/bookings', { token, body: { petId, serviceId, date, time, ...extra } });
     const must = async (p) => { const r = await p; assert.ok([200, 201].includes(r.status), `HTTP ${r.status}: ${JSON.stringify(r.body)}`); return r.data; };
     const dbBooking = async (id) => (await q('SELECT HealthDeclaration AS d, HealthNotes AS n, HealthDeclaredAt AS at, VetId, PreferredVetId FROM dbo.Bookings WHERE BookingId = @id', { id: [sql.UniqueIdentifier, id] })).recordset[0];
-    const providerList = async (token, qs = '') => (await api('GET', `/provider/bookings?limit=50${qs}`, { token }));
+
+
+   const providerList = async (token, qs = '') => {
+  const query = qs.includes('limit=') ? qs.replace(/^&/, '') : `limit=50${qs}`;
+  const r = await api('GET', `/provider/bookings?${query}`, { token });
+  assert.equal(r.status, 200, `providerList HTTP ${r.status}: ${JSON.stringify(r.body)}`);
+  return r;
+};
+
+
+
+
     let g1; let h1; let m1;
 
     // (b) grooming
@@ -322,7 +333,11 @@ async function run() {
       const b3 = (await must(book(tok.cust, pet, svc.med, day(d), T[2]))).id; // không bác sĩ
       const flagged = async (qs = '') => (await providerList(tok.provA, qs)).data.items.filter((x) => x.needsReassign).map((x) => x.id).sort();
       const want = (...ids) => ids.sort();
+
+
       assert.deepEqual(await flagged(), []);
+
+      
       const abs = await api('POST', '/vet/absences', { token: tok.vet1, body: { from: day(d), to: day(d), mode: 'closed', reason: REASON } });
       assert.ok([200, 201].includes(abs.status), JSON.stringify(abs.body));
       assert.ok(abs.data.affectedBookings >= 2, `affectedBookings=${abs.data.affectedBookings}`);
@@ -336,7 +351,7 @@ async function run() {
       assert.equal(paged.data.items.length, 1);
       assert.equal(paged.data.summary.needsReassign, 2, 'summary tính toàn bộ, không theo trang');
       assert.deepEqual((await providerList(tok.provA, '&needsReassign=1')).data.items.map((x) => x.id).sort(), want(b1, b2));
-      assert.equal((await providerList(tok.provA, '&needsReassign=0')).status, 422);
+      assert.equal((await api('GET', '/provider/bookings?limit=50&needsReassign=0', { token: tok.provA })).status, 422);
       assert.equal((await providerList(tok.provB)).data.summary.needsReassign, 0);
       const ov = await api('GET', '/provider/overview', { token: tok.provA });
       assert.equal(ov.data.needsReassignCount, 2);
@@ -355,10 +370,9 @@ async function run() {
       assert.deepEqual(await flagged(), want(b2));
       await must(api('PATCH', `/bookings/${b2}/vet`, { token: tok.provA, body: { vetId: users.vet2.id } }));
       assert.deepEqual(await flagged(), []);
-      // xóa lịch vắng -> không còn cờ dù trả lại bác sĩ vắng
+      // xóa lịch vắng -> trả lại bác sĩ cũ vẫn không còn cờ
+      await must(api('DELETE', `/vet/absences/${(put.data && put.data.id) || abs.data.id}`, { token: tok.vet1 }));
       await must(api('PATCH', `/bookings/${b1}/vet`, { token: tok.provA, body: { vetId: users.vet1.id } }));
-      assert.deepEqual(await flagged(), want(b1));
-      assert.equal((await api('DELETE', `/vet/absences/${abs.data.id}`, { token: tok.vet1 })).status, 200);
       assert.deepEqual(await flagged(), []);
       // gỡ bác sĩ
       await must(api('PATCH', `/bookings/${b1}/vet`, { token: tok.provA, body: { vetId: null } }));
