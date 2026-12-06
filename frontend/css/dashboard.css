@@ -2369,3 +2369,35 @@
   color: var(--color-danger, #c62828);
   font-weight: 500;
 }
+.vprof-license-label {
+  color: var(--color-muted, #5c6b66);
+}
+.vprof-bio-wrap {
+  display: block;
+}
+.vprof-bio-short,
+.vprof-bio-full {
+  display: inline;
+}
+.reas-badge--absence,
+.reas-note--absence {
+  color: inherit;
+}
+.form-alert-danger {
+  background: var(--color-danger-soft, #fdecea);
+  color: var(--color-danger, #c62828);
+  border-color: var(--color-danger, #c62828);
+}
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.app-dialog {
+  border: 1px solid var(--color-border, #dce4e0);
+  border-radius: var(--radius-md, 8px);
+  padding: 1.25rem;
+  max-width: 440px;
+  width: 100%;
+}

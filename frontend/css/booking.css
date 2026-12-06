@@ -33,3 +33,6 @@
   font-size: 0.85rem;
   color: var(--color-text, #1d2925);
 }
+.vprof-vet-name {
+  font-weight: 600;
+}
