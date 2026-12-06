@@ -140,7 +140,7 @@ async function run() {
 
     // (b) Đăng ký
     await step('b. Đăng ký vet: 201 pending, ProviderId NULL, không token, không lộ giấy phép; thiếu licenseNo/orgArea 422', async () => {
-      const body = { role: 'vet', fullName: 'Smoke IV Indep', email: indep.email, phone: indep.phone, password: pw, licenseNo: LIC, orgArea: 'Quận 3' };
+      const body = { role: 'vet', fullName: 'Smoke IV Indep', email: indep.email, phone: indep.phone, password: pw, licenseNo: LIC, orgArea: 'Quận 3', licenseExpiresOn: day(730) };
       const bad = await api('POST', '/auth/register', { body: { ...body, licenseNo: undefined, orgArea: '' } });
       assert.equal(bad.status, 422);
       assert.ok(bad.body.errors.licenseNo && bad.body.errors.orgArea);

@@ -12,7 +12,7 @@ const { validateRegister } = require('../src/utils/validators');
 
 const NOW = new Date('2026-06-10T03:00:00.000Z');
 const uid = (n) => `cccccccc-cccc-4ccc-8ccc-${String(n).padStart(12, '0')}`;
-const VET_BODY = { role: 'vet', fullName: 'Bác sĩ Độc Lập', email: 'dv1@b3d.test', phone: '0961000001', password: 'matkhau123', licenseNo: 'HN-123/2020', orgArea: 'Quận 3' };
+const VET_BODY = { role: 'vet', fullName: 'Bác sĩ Độc Lập', email: 'dv1@b3d.test', phone: '0961000001', password: 'matkhau123', licenseNo: 'HN-123/2020', orgArea: 'Quận 3', licenseExpiresOn: '2030-12-31' };
 
 async function setup() {
   const app = await startTestApp({ now: NOW.toISOString() });
