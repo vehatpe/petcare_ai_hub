@@ -7,8 +7,9 @@
  */
 const { AppError, DuplicateError, LimitError, conflict } = require('../../src/utils/errors');
 const { buildMeta } = require('../../src/utils/pagination');
-const { isBookingHoldingVet, isVetAbsentAt, REASSIGN_NOTE } = require('../../src/utils/vet-availability');
+const { isBookingHoldingVet, isVetAbsentAt, REASSIGN_NOTE, REASSIGN_NOTES } = require('../../src/utils/vet-availability');
 const { weekdayOf } = require('../../src/utils/time');
+const { isExpiredAt } = require('../../src/utils/vet-license');
 
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
@@ -138,7 +139,14 @@ function createFakeModels() {
       orgLicenseNo: u.orgLicenseNo || null,
       orgTaxCode: u.orgTaxCode || null,
       avatarUrl: u.avatarUrl || null,
-      avatarPublicId: u.avatarPublicId || null
+      avatarPublicId: u.avatarPublicId || null,
+      orgLicenseExpiresOn: u.orgLicenseExpiresOn || null,
+      pendingLicenseExpiresOn: u.pendingLicenseExpiresOn || null,
+      pendingLicenseRequestedAt: u.pendingLicenseRequestedAt || null,
+      specialty: u.specialty || null,
+      qualifications: u.qualifications || null,
+      experienceYears: u.experienceYears === undefined || u.experienceYears === null ? null : Number(u.experienceYears),
+      bio: u.bio || null
     };
   };
 
@@ -1966,7 +1974,12 @@ function createFakeModels() {
           decidedAt: vf.decidedAt || null,
           isPrimary: Boolean(u && u.providerId === vf.providerId),
           licenseNo: (u && u.orgLicenseNo) || null,
+          licenseExpiresOn: (u && u.orgLicenseExpiresOn) || null,
           area: (u && u.orgArea) || null,
+          specialty: (u && u.specialty) || null,
+          qualifications: (u && u.qualifications) || null,
+          experienceYears: u && u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null,
+          bio: (u && u.bio) || null,
           email: vf.status === 'active' ? ((u && u.email) || null) : null,
           phone: vf.status === 'active' ? ((u && u.phone) || null) : null
         };
