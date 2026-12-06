@@ -72,7 +72,7 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (pets.length === 1) state.petId = pets[0].id;
 
     wrap.innerHTML = `<div class="selection-cards-grid" role="radiogroup" aria-label="Chọn thú cưng">${pets.map((p) => `
-      <label class="selectable-item-card pet-pick${p.id === state.petId ? ' selected' : ''}">
+      <label class="selectable-item-card${p.id === state.petId ? ' selected' : ''}">
         <input type="radio" name="pet" value="${esc(p.id)}"${p.id === state.petId ? ' checked' : ''}>
         <span class="pet-pick-head">
           <span class="pet-avatar pet-avatar-sm" data-pet-initial="${esc(p.name.charAt(0).toUpperCase())}" aria-hidden="true">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(p.name.charAt(0).toUpperCase())}</span>
@@ -83,7 +83,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </span>
         ${p.conditions ? '<span class="badge badge-warning pick-flag">Có lưu ý sức khỏe</span>' : ''}
       </label>`).join('')}
-      <a class="selectable-item-card pet-pick pet-pick-add" href="pet-profile.html?next=booking.html">+ Thêm thú cưng khác</a>
+      <a class="selectable-item-card pet-pick-add" href="pet-profile.html?next=booking.html">+ Thêm thú cưng khác</a>
     </div>`;
     if (!petPhotoFallbackBound) {
       petPhotoFallbackBound = true;
@@ -123,7 +123,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const badge = { medical: 'badge-lime', grooming: 'badge-mint', hotel: 'badge-cream', emergency: 'badge-warning' };
     wrap.innerHTML = list.map((x) => `
-      <label class="selectable-item-card service-pick${x.id === state.serviceId ? ' selected' : ''}">
+      <label class="selectable-item-card${x.id === state.serviceId ? ' selected' : ''}">
         <input type="radio" name="service" value="${esc(x.id)}"${x.id === state.serviceId ? ' checked' : ''}>
         <span class="badge ${badge[x.category] || 'badge-mint'} pick-badge">${esc(x.categoryLabel)}</span>
         <strong class="pick-title">${esc(x.name)}</strong>

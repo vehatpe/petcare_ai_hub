@@ -969,3 +969,18 @@
   flex: 1 0 100%;
   margin: 0;
 }
+
+/* Providers directory rows (moved out of inline styles) */
+
+.provs-contact {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+.provs-desc {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  line-height: 1.4;
+}

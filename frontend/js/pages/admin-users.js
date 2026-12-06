@@ -61,9 +61,9 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="pc-dialog-body">
           <h2 id="disableDlgTitle">Khóa tài khoản</h2>
           <p id="disableDlgText"></p>
-          <div style="margin: 16px 0;">
-            <label for="disableDlgReason" style="font-weight: 600; font-size: 0.875rem;">Lý do khóa (tùy chọn):</label>
-            <textarea id="disableDlgReason" class="form-control" rows="3" maxlength="200" placeholder="Nhập lý do khóa tài khoản…" style="width: 100%; resize: vertical; margin-top: 8px;"></textarea>
+          <div class="u-my-4">
+            <label class="u-label-strong" for="disableDlgReason">Lý do khóa (tùy chọn):</label>
+            <textarea id="disableDlgReason" class="form-control u-textarea-full" rows="3" maxlength="200" placeholder="Nhập lý do khóa tài khoản…"></textarea>
           </div>
           <div class="pc-dialog-actions pc-dialog-actions-row">
             <button type="button" class="btn btn-outline" data-act="cancel">Hủy</button>
@@ -188,16 +188,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     return `
       <li class="pet-row" data-id="${esc(u.id)}">
-        <div class="pet-avatar" aria-hidden="true" style="font-size: 1.25rem; font-weight: 700; background: var(--color-mint-light, #eaf5e9); color: var(--color-dark-forest);">
+        <div class="pet-avatar u-avatar-mint" aria-hidden="true">
           ${esc(Fmt.initials(u.fullName))}
         </div>
         <div class="pet-main">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
-            <h3 class="pet-name" style="margin: 0;">${esc(u.fullName)}</h3>
+          <div class="u-flex-title">
+            <h3 class="pet-name u-m-0">${esc(u.fullName)}</h3>
             <span class="badge badge-mint">${esc(roleText)}</span>
             <span class="badge ${badgeClass}">${esc(statusText)}</span>
           </div>
-          <p class="pet-summary" style="margin-bottom: 4px;">
+          <p class="pet-summary u-mb-1">
             <strong>Email:</strong> ${esc(u.email)} ·
             <strong>${phoneLabel}:</strong> ${esc(u.phone)} ·
             <strong>Tạo ngày:</strong> ${esc(createdAtText)}
@@ -206,7 +206,7 @@ document.addEventListener('DOMContentLoaded', () => {
           ${licenseInfo}
           ${facilityBlock}
         </div>
-        <div class="pet-actions" style="align-items: center;">
+        <div class="pet-actions u-items-center">
           ${actionButtons}
         </div>
       </li>`;
@@ -236,7 +236,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     listEl.innerHTML = `
-      <ul class="pet-list" style="list-style: none; padding: 0; margin: 0;">
+      <ul class="pet-list u-list-reset">
         ${users.map(renderUserCard).join('')}
       </ul>`;
     const pagerHtml = Pager.render(currentMeta);

@@ -193,12 +193,12 @@ document.addEventListener('DOMContentLoaded', () => {
           <a href="pages/provider-dashboard.html" class="btn btn-primary btn-lg">Tổng quan</a>
           <a href="pages/provider-services.html" class="btn btn-outline btn-lg">Dịch vụ của tôi</a>
           <a href="pages/provider-profile.html" class="btn btn-outline btn-lg">Hồ sơ cơ sở</a>
-          <a href="pages/provider-vets.html" class="btn btn-outline btn-lg">Quản lý bác sĩ</a>`;
+          <a href="pages/provider-vet-links.html" class="btn btn-outline btn-lg">Liên kết bác sĩ</a>`;
         pcardActionLink = `
           <a href="pages/provider-dashboard.html" class="btn btn-primary btn-sm">Tổng quan</a>
           <a href="pages/provider-services.html" class="btn btn-outline btn-sm">Dịch vụ của tôi</a>
           <a href="pages/provider-profile.html" class="btn btn-outline btn-sm">Hồ sơ cơ sở</a>
-          <a href="pages/provider-vets.html" class="btn btn-outline btn-sm">Quản lý bác sĩ</a>`;
+          <a href="pages/provider-vet-links.html" class="btn btn-outline btn-sm">Liên kết bác sĩ</a>`;
       } else if (user.role === 'vet' && !user.mustChangePassword) {
         roleSpecificLink = `
           <a href="pages/vet-dashboard.html" class="btn btn-primary btn-lg">Tổng quan</a>
@@ -213,11 +213,11 @@ document.addEventListener('DOMContentLoaded', () => {
         <a href="pages/services.html" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Xem dịch vụ</a>`;
 
       $('pcardContent').innerHTML = `
-        <div class="empty-state pcard-empty">
+        <div class="empty-state">
           <p class="pcard-tag">Bảng điều khiển</p>
           <h3>${esc(roleLabel)}</h3>
           <p>${esc(roleDesc)}</p>
-          <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 12px;">
+          <div class="land-pcard-actions">
             ${pcardActionLink}
             <a href="pages/services.html" class="btn btn-outline btn-sm">Xem dịch vụ</a>
           </div>
@@ -247,7 +247,7 @@ document.addEventListener('DOMContentLoaded', () => {
       <a href="pages/customer-dashboard.html" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở bảng điều khiển</a>`;
 
     $('pcardContent').innerHTML = `
-      <div class="empty-state pcard-empty">
+      <div class="empty-state">
         <p class="pcard-tag">Hồ sơ thú cưng</p>
         <p>Đang tải thông tin…</p>
       </div>`;
@@ -274,7 +274,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <a href="pages/customer-dashboard.html" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Mở bảng điều khiển</a>`;
 
       $('pcardContent').innerHTML = `
-        <div class="empty-state pcard-empty">
+        <div class="empty-state">
           <p class="pcard-tag">Hồ sơ thú cưng</p>
           <h3>Không tải được hồ sơ</h3>
           <p>Đã xảy ra lỗi khi lấy danh sách thú cưng của bạn.</p>
@@ -293,7 +293,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <a href="pages/services.html" class="btn btn-outline btn-lg" id="heroSecondaryBtn">Xem dịch vụ</a>`;
 
       $('pcardContent').innerHTML = `
-        <div class="empty-state pcard-empty">
+        <div class="empty-state">
           <p class="pcard-tag">Hồ sơ thú cưng</p>
           <h3>Bạn chưa có hồ sơ thú cưng</h3>
           <p>Tạo hồ sơ cho bé để theo dõi sức khỏe và đặt lịch khám dễ dàng.</p>

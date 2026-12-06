@@ -331,7 +331,7 @@ document.addEventListener('DOMContentLoaded', () => {
                ${activeVets.map((v) => `<option value="${esc(v.id)}"${v.id === currentVetId ? ' selected' : ''}>${esc(v.fullName)}</option>`).join('')}
              </select>
            </div>`
-        : `<p>Cơ sở chưa có bác sĩ đang hoạt động. <a href="provider-vets.html">Thêm bác sĩ ngay</a>.</p>`;
+        : `<p>Cơ sở chưa có bác sĩ đang hoạt động. <a href="provider-vet-links.html">Xem liên kết bác sĩ</a>.</p>`;
 
       backdrop.innerHTML = `
         <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="assignVetTitle">

@@ -101,7 +101,7 @@
         const numbered = /^\d+[.)]\s+(.*)$/.exec(line);
         if (bullet || numbered) {
           const type = bullet ? 'ul' : 'ol';
-          if (list !== type) { close(); out.push(`<${type} class="chat-list">`); list = type; }
+          if (list !== type) { close(); out.push(`<${type}>`); list = type; }
           out.push(`<li>${inline((bullet || numbered)[1])}</li>`);
         } else {
           close();

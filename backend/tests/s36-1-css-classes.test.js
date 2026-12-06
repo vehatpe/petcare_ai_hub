@@ -2,61 +2,44 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { findUndefinedClasses, findInlineStyles } = require('./helpers/css-scan');
 
-const ROOT = path.resolve(__dirname, '../..');
-const CSS_DIR = path.join(ROOT, 'frontend/css');
-const TARGET_JS = [
-  'frontend/js/pages/vet-bookings.js',
-  'frontend/js/pages/vet-booking.js',
-  'frontend/js/pages/provider-bookings.js',
-  'frontend/js/pages/provider-schedule.js',
-  'frontend/js/pages/vet-schedule.js',
-  'frontend/js/pages/vet-facilities.js',
-  'frontend/js/pages/provider-vet-links.js',
-  'frontend/js/pages/booking-flow.js',
-  'frontend/js/components/rating.js',
-  'frontend/js/pages/dashboard-customer.js',
-  'frontend/js/pages/booking-transfer-panel.js',
-  'frontend/js/pages/providers.js',
-  'frontend/js/pages/services.js',
-  'frontend/js/pages/provider-reviews.js'
-];
+/**
+ * Lớp dùng trong JS/HTML mà không có selector trong CSS — chỉ các hook JS/kiểm thử dưới đây được miễn.
+ * (C-CSS: quét TOÀN BỘ frontend/js/**\/*.js và frontend/**\/*.html; trước đây chỉ quét 14 tệp JS.)
+ */
+const CLASS_EXCEPTIONS = new Map([
+  ['is-invalid', 'trạng thái lỗi do JS gắn/gỡ và chọn bằng querySelectorAll; kiểu hiển thị lấy từ [aria-invalid="true"]'],
+  ['has-photo', 'cờ trạng thái avatar có ảnh (header.js gỡ khi ảnh lỗi); account-page.contract.test.js kiểm cờ này'],
+  ['btn-link', 'dấu hiệu nút Đăng xuất trong chân trang; kiểu do `.footer-links button` quyết định'],
+  ['ai-conv-item-wrap', 'hook JS: ai-assistant.js chọn bằng querySelector; s27-chat-history-contract.test.js kiểm'],
+  ['ai-conv-load-more', 'hook JS: ai-assistant.js chọn bằng querySelector; s27-chat-history-contract.test.js kiểm'],
+  ['ai-load-older-btn', 'hook JS: ai-assistant.js chọn bằng querySelector; s27-chat-history-contract.test.js kiểm'],
+  ['license-doc-box', 'khối giấy phép (provider-profile.js); license-doc/s25 tests dựa vào cấu trúc này'],
+  ['license-doc-head', 'như license-doc-box'],
+  ['license-doc-title', 'như license-doc-box'],
+  ['license-doc-status', 'như license-doc-box'],
+  ['license-doc-note', 'như license-doc-box'],
+  ['license-doc-actions', 'như license-doc-box'],
+  ['license-doc-present', 'như license-doc-box'],
+  ['license-doc-empty', 'như license-doc-box']
+]);
 
-function loadAllCss() {
-  const files = fs.readdirSync(CSS_DIR).filter((f) => f.endsWith('.css'));
-  return files.map((f) => fs.readFileSync(path.join(CSS_DIR, f), 'utf8')).join('\n');
-}
-
-function extractStaticClasses(jsSource) {
-  const classes = new Set();
-  const attrRe = /class="([^"]+)"/g;
-  let m;
-  while ((m = attrRe.exec(jsSource)) !== null) {
-    const cleaned = m[1].replace(/\$\{[^}]+\}/g, ' ');
-    for (const token of cleaned.split(/\s+/)) {
-      if (!token) continue;
-      if (token.startsWith('js-') || token.startsWith('data-')) continue;
-      if (token === 'pet-pick' || token === 'service-pick') continue;
-      classes.add(token);
-    }
-  }
-  return [...classes];
-}
-
-test('S36.1 static CSS check: all classes used in vet-bookings, vet-booking, provider-bookings exist in CSS', () => {
-  const css = loadAllCss();
-  const missing = [];
-  for (const rel of TARGET_JS) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    for (const cls of extractStaticClasses(src)) {
-      const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`\\.${escaped}(?![a-zA-Z0-9_-])`);
-      if (!re.test(css)) {
-        missing.push(`${rel}: .${cls}`);
-      }
-    }
-  }
+test('C-CSS: mọi lớp dùng trong frontend/js/**/*.js và frontend/**/*.html đều được định nghĩa trong CSS (trừ ngoại lệ có lý do)', () => {
+  const missing = findUndefinedClasses(new Set(CLASS_EXCEPTIONS.keys()));
   assert.deepEqual(missing, [], `Undefined CSS classes found:\n${missing.join('\n')}`);
+});
+
+test('C-CSS: ngoại lệ không bị lỗi thời (mỗi lớp miễn vẫn còn được dùng trong mã)', () => {
+  const stillUndefinedWithoutException = new Set(
+    findUndefinedClasses(new Set()).map((entry) => entry.split(': .')[1])
+  );
+  for (const cls of CLASS_EXCEPTIONS.keys()) {
+    assert.ok(stillUndefinedWithoutException.has(cls), `ngoại lệ thừa: .${cls} đã được định nghĩa hoặc không còn dùng, hãy xóa khỏi danh sách`);
+  }
+});
+
+test('C-CSS: không còn style="..." trong frontend/**/*.html và chuỗi template của frontend/js/** (không ngoại lệ)', () => {
+  const hits = findInlineStyles();
+  assert.deepEqual(hits, [], `Còn thuộc tính style: \n${hits.join('\n')}`);
 });

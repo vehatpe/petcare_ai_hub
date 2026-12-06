@@ -1,7 +1,8 @@
 /**
  * PetCare AI Hub - Header & Mobile Drawer
- * Fills <div data-auth-slot="header"> with guest or signed-in controls and builds
- * the mobile drawer from the desktop <nav class="main-nav"> so both always match.
+ * Fills <div data-auth-slot="header"> with guest or signed-in controls. The role-based business
+ * navigation (NAV_BY_ROLE) is the single source for the desktop main nav (dropdown groups), the
+ * mobile drawer and the footer account block; the avatar menu only holds account actions.
  */
 (function () {
   'use strict';
@@ -9,9 +10,70 @@
   const DASHBOARD_BY_ROLE = {
     customer: 'customer-dashboard.html',
     provider: 'provider-dashboard.html',
-    vet: 'vet-dashboard.html'
+    vet: 'vet-dashboard.html',
+    admin: 'admin-dashboard.html'
   };
   const ROLE_LABEL = { customer: 'Chủ nuôi', provider: 'Đối tác dịch vụ', vet: 'Bác sĩ thú y', admin: 'Quản trị viên' };
+
+  /**
+   * Business navigation per role (after "Trang chủ"). One entry = a plain link or a dropdown group.
+   * `file` may carry a #hash for the href; `match` lists the page files that mark the entry as current
+   * (defaults to [file without hash]; an empty list means "never current", e.g. an in-page anchor).
+   * Customers keep the public links already in the page markup; only the entries below are added.
+   */
+  const NAV_BY_ROLE = {
+    customer: [
+      { type: 'link', text: 'Tổng quan', file: 'customer-dashboard.html' },
+      {
+        type: 'group', id: 'mine', text: 'Của tôi', items: [
+          { text: 'Lịch hẹn của tôi', file: 'customer-dashboard.html#bookingList', match: [] },
+          { text: 'Sổ sức khỏe', file: 'health-records.html' },
+          { text: 'Hồ sơ thú cưng', file: 'pet-profile.html' }
+        ]
+      }
+    ],
+    provider: [
+      { type: 'link', text: 'Tổng quan', file: 'provider-dashboard.html' },
+      {
+        type: 'group', id: 'ops', text: 'Vận hành', items: [
+          { text: 'Lịch hẹn', file: 'provider-bookings.html' },
+          { text: 'Giờ làm việc', file: 'provider-schedule.html' }
+        ]
+      },
+      {
+        type: 'group', id: 'catalog', text: 'Dịch vụ', items: [
+          { text: 'Dịch vụ của tôi', file: 'provider-services.html' },
+          { text: 'Đánh giá', file: 'provider-reviews.html' }
+        ]
+      },
+      {
+        type: 'group', id: 'facility', text: 'Cơ sở', items: [
+          { text: 'Hồ sơ cơ sở', file: 'provider-profile.html' },
+          { text: 'Liên kết bác sĩ', file: 'provider-vet-links.html' }
+        ]
+      }
+    ],
+    vet: [
+      { type: 'link', text: 'Tổng quan', file: 'vet-dashboard.html' },
+      {
+        type: 'group', id: 'exam', text: 'Khám bệnh', items: [
+          { text: 'Lịch khám của tôi', file: 'vet-bookings.html', match: ['vet-bookings.html', 'vet-booking.html'] },
+          { text: 'Lịch làm việc', file: 'vet-schedule.html' }
+        ]
+      },
+      { type: 'link', text: 'Cơ sở liên kết', file: 'vet-facilities.html' }
+    ],
+    admin: [
+      { type: 'link', text: 'Tổng quan quản trị', file: 'admin-dashboard.html' },
+      {
+        type: 'group', id: 'partners', text: 'Đối tác', items: [
+          { text: 'Duyệt đối tác', file: 'admin-partners.html' },
+          { text: 'Chuỗi chi nhánh', file: 'admin-providers.html' }
+        ]
+      },
+      { type: 'link', text: 'Quản lý tài khoản', file: 'admin-users.html' }
+    ]
+  };
 
   const esc = Fmt.esc;
   const url = (file) => AuthService.pageUrl(file);
@@ -19,6 +81,9 @@
 
   // Shared with pages that need the same role names (e.g. account.html).
   window.HeaderLabels = { ROLE_LABEL };
+
+  // Entries currently shown in the main nav; the drawer is rendered from the same list.
+  let navModel = [];
 
   /**
    * Avatar circle: initials always render; when the user has a photo an <img> is layered on top.
@@ -37,28 +102,13 @@
       <a href="${url('register.html')}" class="btn btn-primary btn-sm">Đăng ký</a>`;
   }
 
+  /* Avatar menu: account actions only. Business links live in the main nav (NAV_BY_ROLE). */
   function userMarkup(user) {
-    if (user.mustChangePassword) {
-      return `
-        <div class="account-menu">
-          <button type="button" class="account-trigger" id="accountTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="accountPopover">
-            ${avatarMarkup(user)}
-            <span class="account-name">${esc(Fmt.firstName(user.fullName))}</span>
-          </button>
-          <div class="account-popover" id="accountPopover" role="menu" aria-labelledby="accountTrigger" hidden>
-            <div class="account-who">
-              <strong>${esc(user.fullName)}</strong>
-              <span>${esc(user.email)}</span>
-              <span class="account-role">${esc(ROLE_LABEL[user.role] || '')}</span>
-            </div>
-            <a role="menuitem" href="${url('change-password.html')}">Đổi mật khẩu</a>
-            <button type="button" role="menuitem" class="account-logout" data-action="logout">Đăng xuất</button>
-          </div>
-        </div>`;
-    }
-
-    const dash = DASHBOARD_BY_ROLE[user.role];
-    const cta = user.role === 'customer'
+    const accountLinks = user.mustChangePassword
+      ? `<a role="menuitem" href="${url('change-password.html')}">Đổi mật khẩu</a>`
+      : `<a role="menuitem" href="${url('account.html')}">Tài khoản của tôi</a>
+          <a role="menuitem" href="${url('change-password.html')}">Đổi mật khẩu</a>`;
+    const cta = user.role === 'customer' && !user.mustChangePassword
       ? `<a href="${url('booking.html')}" class="btn btn-primary btn-sm header-cta">Đặt lịch</a>`
       : '';
     return `
@@ -74,150 +124,106 @@
             <span>${esc(user.email)}</span>
             <span class="account-role">${esc(ROLE_LABEL[user.role] || '')}</span>
           </div>
-          ${dash ? `<a role="menuitem" href="${url(dash)}">Bảng điều khiển</a>` : ''}
-          ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-dashboard.html')}">Tổng quan quản trị</a>` : ''}
-          ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-partners.html')}">Duyệt đối tác</a>` : ''}
-          ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-users.html')}">Quản lý tài khoản</a>` : ''}
-          ${user.role === 'admin' ? `<a role="menuitem" href="${url('admin-providers.html')}">Chuỗi chi nhánh</a>` : ''}
-          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-bookings.html')}">Lịch hẹn</a>` : ''}
-          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-services.html')}">Dịch vụ của tôi</a>` : ''}
-          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-reviews.html')}">Đánh giá</a>` : ''}
-          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-schedule.html')}">Giờ làm việc</a>` : ''}
-          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-profile.html')}">Hồ sơ cơ sở</a>` : ''}
-          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-vets.html')}">Quản lý bác sĩ</a>` : ''}
-          ${user.role === 'provider' ? `<a role="menuitem" href="${url('provider-vet-links.html')}">Liên kết bác sĩ</a>` : ''}
-          ${user.role === 'vet' ? `<a role="menuitem" href="${url('vet-bookings.html')}">Lịch khám của tôi</a>` : ''}
-          ${user.role === 'vet' ? `<a role="menuitem" href="${url('vet-schedule.html')}">Lịch làm việc</a>` : ''}
-          ${user.role === 'vet' ? `<a role="menuitem" href="${url('vet-facilities.html')}">Cơ sở liên kết</a>` : ''}
-          ${user.role === 'customer' ? `<a role="menuitem" href="${url('customer-dashboard.html#bookingList')}">Lịch hẹn của tôi</a>` : ''}
-          ${user.role === 'customer' ? `<a role="menuitem" href="${url('health-records.html')}">Sổ sức khỏe</a>` : ''}
-          ${user.role === 'customer' ? `<a role="menuitem" href="${url('pet-profile.html')}">Thêm thú cưng</a>` : ''}
-          <a role="menuitem" href="${url('account.html')}">Tài khoản của tôi</a>
-          <a role="menuitem" href="${url('change-password.html')}">Đổi mật khẩu</a>
+          ${accountLinks}
           <button type="button" role="menuitem" class="account-logout" data-action="logout">Đăng xuất</button>
         </div>
       </div>`;
   }
 
-  /* ---------- Role-aware main nav ---------- */
+  /* ---------- Role-aware navigation model ---------- */
+  function currentFileName() {
+    return (window.location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  }
+
+  function fileOf(file) {
+    return String(file).split('#')[0].toLowerCase();
+  }
+
+  function isCurrent(item, currentFile) {
+    const match = item.match || [fileOf(item.file)];
+    return match.includes(currentFile);
+  }
+
+  function leaf(item, currentFile) {
+    return { href: url(item.file), text: item.text, active: isCurrent(item, currentFile) };
+  }
+
+  /** Resolves NAV_BY_ROLE entries into { type, text, href|items, active } for the current page. */
+  function buildRoleEntries(role, currentFile) {
+    return (NAV_BY_ROLE[role] || []).map((entry) => {
+      if (entry.type === 'group') {
+        const items = entry.items.map((item) => leaf(item, currentFile));
+        return { type: 'group', id: entry.id, text: entry.text, items, active: items.some((i) => i.active) };
+      }
+      return Object.assign({ type: 'link' }, leaf(entry, currentFile));
+    });
+  }
+
+  function linkMarkup(item) {
+    const cls = item.active ? 'nav-link active' : 'nav-link';
+    const current = item.active ? ' aria-current="page"' : '';
+    return `<a href="${esc(item.href)}" class="${cls}"${current}>${esc(item.text)}</a>`;
+  }
+
+  function groupMarkup(group) {
+    const btnId = `navGroupBtn-${group.id}`;
+    const listId = `navGroup-${group.id}`;
+    const items = group.items.map((item) => {
+      const current = item.active ? ' aria-current="page"' : '';
+      return `<li><a href="${esc(item.href)}" class="nav-group-item"${current}>${esc(item.text)}</a></li>`;
+    }).join('');
+    return `<div class="nav-group">
+          <button type="button" class="${group.active ? 'nav-group-btn active' : 'nav-group-btn'}" id="${btnId}" aria-haspopup="true" aria-expanded="false" aria-controls="${listId}">${esc(group.text)}<svg class="nav-group-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
+          <ul class="nav-group-list" id="${listId}" aria-labelledby="${btnId}" hidden>${items}</ul>
+        </div>`;
+  }
+
+  function entryMarkup(entry) {
+    return entry.type === 'group' ? groupMarkup(entry) : linkMarkup(entry);
+  }
+
   function renderMainNav(user) {
+    navModel = [];
     const nav = document.querySelector('.main-nav');
     if (!nav) return;
 
-    // Cache initial markup for guest / customer so we can restore on logout/role change
+    // Cache initial markup (and its links) for guest / customer so we can restore on logout/role change
     if (!nav._defaultNavHtml) {
       nav._defaultNavHtml = nav.innerHTML;
+      nav._defaultLinks = typeof nav.querySelectorAll === 'function'
+        ? Array.from(nav.querySelectorAll('a')).map((a) => ({
+          type: 'link',
+          href: a.getAttribute('href'),
+          text: a.textContent.trim(),
+          active: a.classList.contains('active')
+        }))
+        : [];
     }
+    const defaultLinks = nav._defaultLinks || [];
 
     if (!user || user.role === 'customer') {
-      nav.innerHTML = nav._defaultNavHtml;
+      const extra = user && !user.mustChangePassword ? buildRoleEntries('customer', currentFileName()) : [];
+      navModel = defaultLinks.concat(extra);
+      nav.innerHTML = extra.length
+        ? [nav._defaultNavHtml].concat(extra.map(entryMarkup)).join('\n        ')
+        : nav._defaultNavHtml;
       return;
     }
 
     if (user.mustChangePassword) {
+      navModel = defaultLinks;
       return;
     }
 
-    const currentFile = (window.location.pathname.split('/').pop() || 'index.html').toLowerCase();
-    const isHome = currentFile === '' || currentFile === 'index.html';
-
-    const items = [];
-    items.push({
+    const currentFile = currentFileName();
+    const home = {
+      type: 'link',
       href: AuthService.homeUrl(),
       text: 'Trang chủ',
-      isActive: isHome
-    });
-
-    if (user.role === 'admin') {
-      items.push({
-        href: url('admin-dashboard.html'),
-        text: 'Tổng quan quản trị',
-        isActive: currentFile === 'admin-dashboard.html'
-      });
-      items.push({
-        href: url('admin-partners.html'),
-        text: 'Duyệt đối tác',
-        isActive: currentFile === 'admin-partners.html'
-      });
-      items.push({
-        href: url('admin-users.html'),
-        text: 'Quản lý tài khoản',
-        isActive: currentFile === 'admin-users.html'
-      });
-      items.push({
-        href: url('admin-providers.html'),
-        text: 'Chuỗi chi nhánh',
-        isActive: currentFile === 'admin-providers.html'
-      });
-    } else if (user.role === 'provider') {
-      items.push({
-        href: url('provider-dashboard.html'),
-        text: 'Tổng quan',
-        isActive: currentFile === 'provider-dashboard.html'
-      });
-      items.push({
-        href: url('provider-bookings.html'),
-        text: 'Lịch hẹn',
-        isActive: currentFile === 'provider-bookings.html'
-      });
-      items.push({
-        href: url('provider-services.html'),
-        text: 'Dịch vụ của tôi',
-        isActive: currentFile === 'provider-services.html'
-      });
-      items.push({
-        href: url('provider-reviews.html'),
-        text: 'Đánh giá',
-        isActive: currentFile === 'provider-reviews.html'
-      });
-      items.push({
-        href: url('provider-schedule.html'),
-        text: 'Giờ làm việc',
-        isActive: currentFile === 'provider-schedule.html'
-      });
-      items.push({
-        href: url('provider-profile.html'),
-        text: 'Hồ sơ cơ sở',
-        isActive: currentFile === 'provider-profile.html'
-      });
-      items.push({
-        href: url('provider-vets.html'),
-        text: 'Quản lý bác sĩ',
-        isActive: currentFile === 'provider-vets.html'
-      });
-      items.push({
-        href: url('provider-vet-links.html'),
-        text: 'Liên kết bác sĩ',
-        isActive: currentFile === 'provider-vet-links.html'
-      });
-    } else if (user.role === 'vet') {
-      items.push({
-        href: url('vet-dashboard.html'),
-        text: 'Tổng quan',
-        isActive: currentFile === 'vet-dashboard.html'
-      });
-      items.push({
-        href: url('vet-bookings.html'),
-        text: 'Lịch khám của tôi',
-        isActive: currentFile === 'vet-bookings.html' || currentFile === 'vet-booking.html'
-      });
-      items.push({
-        href: url('vet-schedule.html'),
-        text: 'Lịch làm việc',
-        isActive: currentFile === 'vet-schedule.html'
-      });
-      items.push({
-        href: url('vet-facilities.html'),
-        text: 'Cơ sở liên kết',
-        isActive: currentFile === 'vet-facilities.html'
-      });
-    }
-
-    nav.innerHTML = items.map((item) => {
-      const cls = item.isActive ? 'nav-link active' : 'nav-link';
-      const current = item.isActive ? ' aria-current="page"' : '';
-      return `<a href="${esc(item.href)}" class="${cls}"${current}>${esc(item.text)}</a>`;
-    }).join('\n        ');
+      active: currentFile === '' || currentFile === 'index.html'
+    };
+    navModel = [home].concat(buildRoleEntries(user.role, currentFile));
+    nav.innerHTML = navModel.map(entryMarkup).join('\n        ');
   }
 
   function renderHeader() {
@@ -275,25 +281,9 @@
           <li><a href="${url('change-password.html')}">Đổi mật khẩu</a></li>
           <li><button type="button" class="btn-link" data-action="logout">Đăng xuất</button></li>`;
       } else {
-        const dash = DASHBOARD_BY_ROLE[user.role] || (user.role === 'customer' ? 'customer-dashboard.html' : '');
+        const dash = DASHBOARD_BY_ROLE[user.role];
         slot.innerHTML = `
           ${dash ? `<li><a href="${url(dash)}">Bảng điều khiển</a></li>` : ''}
-          ${user.role === 'admin' ? `<li><a href="${url('admin-dashboard.html')}">Tổng quan quản trị</a></li>` : ''}
-          ${user.role === 'admin' ? `<li><a href="${url('admin-partners.html')}">Duyệt đối tác</a></li>` : ''}
-          ${user.role === 'admin' ? `<li><a href="${url('admin-users.html')}">Quản lý tài khoản</a></li>` : ''}
-          ${user.role === 'admin' ? `<li><a href="${url('admin-providers.html')}">Chuỗi chi nhánh</a></li>` : ''}
-          ${user.role === 'provider' ? `<li><a href="${url('provider-bookings.html')}">Lịch hẹn</a></li>` : ''}
-          ${user.role === 'provider' ? `<li><a href="${url('provider-services.html')}">Dịch vụ của tôi</a></li>` : ''}
-          ${user.role === 'provider' ? `<li><a href="${url('provider-reviews.html')}">Đánh giá</a></li>` : ''}
-          ${user.role === 'provider' ? `<li><a href="${url('provider-schedule.html')}">Giờ làm việc</a></li>` : ''}
-          ${user.role === 'provider' ? `<li><a href="${url('provider-profile.html')}">Hồ sơ cơ sở</a></li>` : ''}
-          ${user.role === 'provider' ? `<li><a href="${url('provider-vets.html')}">Quản lý bác sĩ</a></li>` : ''}
-          ${user.role === 'provider' ? `<li><a href="${url('provider-vet-links.html')}">Liên kết bác sĩ</a></li>` : ''}
-          ${user.role === 'vet' ? `<li><a href="${url('vet-bookings.html')}">Lịch khám của tôi</a></li>` : ''}
-          ${user.role === 'vet' ? `<li><a href="${url('vet-schedule.html')}">Lịch làm việc</a></li>` : ''}
-          ${user.role === 'vet' ? `<li><a href="${url('vet-facilities.html')}">Cơ sở liên kết</a></li>` : ''}
-          ${user.role === 'customer' ? `<li><a href="${url('customer-dashboard.html#bookingList')}">Lịch hẹn của tôi</a></li>` : ''}
-          ${user.role === 'customer' ? `<li><a href="${url('health-records.html')}">Sổ sức khỏe</a></li>` : ''}
           <li><a href="${url('account.html')}">Tài khoản của tôi</a></li>
           <li><a href="${url('change-password.html')}">Đổi mật khẩu</a></li>
           <li><button type="button" class="btn-link" data-action="logout">Đăng xuất</button></li>`;
@@ -368,7 +358,108 @@
     }
   });
 
+  /* ---------- Main nav dropdown groups (click / keyboard; never hover-only) ---------- */
+  function groupList(btn) {
+    return document.getElementById(btn.getAttribute('aria-controls'));
+  }
+
+  function setGroupOpen(btn, open) {
+    btn.setAttribute('aria-expanded', String(open));
+    const list = groupList(btn);
+    if (list) list.hidden = !open;
+  }
+
+  /** Closes every open group except `keep` (only one group is open at a time). */
+  function closeGroups(keep) {
+    document.querySelectorAll('.nav-group-btn[aria-expanded="true"]').forEach((btn) => {
+      if (btn !== keep) setGroupOpen(btn, false);
+    });
+  }
+
+  function focusItem(btn, which) {
+    const list = groupList(btn);
+    if (!list) return;
+    const items = Array.from(list.querySelectorAll('a'));
+    if (!items.length) return;
+    items[which === 'last' ? items.length - 1 : 0].focus();
+  }
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('.nav-group-btn');
+    if (btn) {
+      const willOpen = btn.getAttribute('aria-expanded') !== 'true';
+      closeGroups(btn);
+      setGroupOpen(btn, willOpen);
+      return;
+    }
+    if (!e.target.closest('.nav-group')) closeGroups(null);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    const ownBtn = target.closest('.nav-group-btn');
+
+    // ArrowDown on a group button opens it and moves into the list.
+    if (ownBtn && e.key === 'ArrowDown') {
+      e.preventDefault();
+      closeGroups(ownBtn);
+      setGroupOpen(ownBtn, true);
+      focusItem(ownBtn, 'first');
+      return;
+    }
+
+    const openBtn = document.querySelector('.nav-group-btn[aria-expanded="true"]');
+    if (!openBtn) return;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setGroupOpen(openBtn, false);
+      openBtn.focus();
+      return;
+    }
+
+    const list = groupList(openBtn);
+    if (!list) return;
+    const items = Array.from(list.querySelectorAll('a'));
+    const i = items.indexOf(target);
+    if (i === -1 || !items.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      items[(i + 1) % items.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(i - 1 + items.length) % items.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    }
+  });
+
+  // Tab (or a click) that moves focus out of the open group closes it.
+  document.addEventListener('focusout', (e) => {
+    if (!e.relatedTarget || typeof e.relatedTarget.closest !== 'function') return;
+    if (e.relatedTarget.closest('.nav-group')) return;
+    closeGroups(null);
+  });
+
   /* ---------- Mobile drawer ---------- */
+  function drawerLink(item) {
+    const active = item.active ? ' class="active" aria-current="page"' : '';
+    return `<a href="${esc(item.href)}"${active}>${esc(item.text)}</a>`;
+  }
+
+  function drawerEntry(entry) {
+    if (entry.type !== 'group') return drawerLink(entry);
+    return `<details class="drawer-group"${entry.active ? ' open' : ''}>
+          <summary class="drawer-group-summary">${esc(entry.text)}</summary>
+          <div class="drawer-group-items">${entry.items.map(drawerLink).join('')}</div>
+        </details>`;
+  }
+
   function buildDrawer() {
     const nav = document.querySelector('.main-nav');
     const toggle = document.getElementById('mobileMenuToggle');
@@ -377,10 +468,7 @@
     const old = document.getElementById('mobileDrawer');
     if (old) old.remove();
 
-    const links = Array.from(nav.querySelectorAll('a')).map((a) => {
-      const active = a.classList.contains('active') ? ' class="active" aria-current="page"' : '';
-      return `<a href="${esc(a.getAttribute('href'))}"${active}>${esc(a.textContent.trim())}</a>`;
-    }).join('');
+    const links = navModel.map(drawerEntry).join('');
 
     const drawer = document.createElement('div');
     drawer.className = 'mobile-drawer';
@@ -418,6 +506,7 @@
     });
   }
 
+  /* Drawer footer: account actions only (business links are in the drawer nav above). */
   function renderDrawerAuth(user) {
     const slot = document.querySelector('[data-drawer-auth]');
     if (!slot) return;
@@ -427,32 +516,16 @@
         <a href="${url('register.html')}" class="btn btn-primary">Đăng ký</a>`;
       return;
     }
+    const who = `<div class="drawer-who"><strong>${esc(user.fullName)}</strong><span>${esc(user.email)}</span></div>`;
     if (user.mustChangePassword) {
       slot.innerHTML = `
-        <div class="drawer-who"><strong>${esc(user.fullName)}</strong><span>${esc(user.email)}</span></div>
+        ${who}
         <a href="${url('change-password.html')}" class="btn btn-secondary">Đổi mật khẩu</a>
         <button type="button" class="btn btn-outline" data-action="logout">Đăng xuất</button>`;
       return;
     }
-    const dash = DASHBOARD_BY_ROLE[user.role];
     slot.innerHTML = `
-      <div class="drawer-who"><strong>${esc(user.fullName)}</strong><span>${esc(user.email)}</span></div>
-      ${dash ? `<a href="${url(dash)}" class="btn btn-secondary">Bảng điều khiển</a>` : ''}
-      ${user.role === 'admin' ? `<a href="${url('admin-dashboard.html')}" class="btn btn-secondary">Tổng quan quản trị</a>` : ''}
-      ${user.role === 'admin' ? `<a href="${url('admin-partners.html')}" class="btn btn-secondary">Duyệt đối tác</a>` : ''}
-      ${user.role === 'admin' ? `<a href="${url('admin-users.html')}" class="btn btn-secondary">Quản lý tài khoản</a>` : ''}
-      ${user.role === 'admin' ? `<a href="${url('admin-providers.html')}" class="btn btn-secondary">Chuỗi chi nhánh</a>` : ''}
-      ${user.role === 'provider' ? `<a href="${url('provider-bookings.html')}" class="btn btn-secondary">Lịch hẹn</a>` : ''}
-      ${user.role === 'provider' ? `<a href="${url('provider-services.html')}" class="btn btn-secondary">Dịch vụ của tôi</a>` : ''}
-      ${user.role === 'provider' ? `<a href="${url('provider-reviews.html')}" class="btn btn-secondary">Đánh giá</a>` : ''}
-      ${user.role === 'provider' ? `<a href="${url('provider-schedule.html')}" class="btn btn-secondary">Giờ làm việc</a>` : ''}
-      ${user.role === 'provider' ? `<a href="${url('provider-profile.html')}" class="btn btn-secondary">Hồ sơ cơ sở</a>` : ''}
-      ${user.role === 'provider' ? `<a href="${url('provider-vets.html')}" class="btn btn-secondary">Quản lý bác sĩ</a>` : ''}
-      ${user.role === 'provider' ? `<a href="${url('provider-vet-links.html')}" class="btn btn-secondary">Liên kết bác sĩ</a>` : ''}
-      ${user.role === 'vet' ? `<a href="${url('vet-bookings.html')}" class="btn btn-secondary">Lịch khám của tôi</a>` : ''}
-      ${user.role === 'vet' ? `<a href="${url('vet-schedule.html')}" class="btn btn-secondary">Lịch làm việc</a>` : ''}
-      ${user.role === 'vet' ? `<a href="${url('vet-facilities.html')}" class="btn btn-secondary">Cơ sở liên kết</a>` : ''}
-      ${user.role === 'customer' ? `<a href="${url('customer-dashboard.html#bookingList')}" class="btn btn-secondary">Lịch hẹn của tôi</a>` : ''}
+      ${who}
       <a href="${url('account.html')}" class="btn btn-secondary">Tài khoản của tôi</a>
       <a href="${url('change-password.html')}" class="btn btn-outline">Đổi mật khẩu</a>
       <button type="button" class="btn btn-outline" data-action="logout">Đăng xuất</button>`;

@@ -41,8 +41,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <h2 class="provider-row-name">${esc(p.name)}</h2>
           <p class="provider-row-meta">${metaParts.map(esc).join(' · ')}</p>
           <p class="provider-row-rating">${Rating.summary(p.ratingAvg, p.ratingCount)}</p>
-          ${contactParts.length ? `<p class="provider-row-contact" style="font-size: 0.875rem; color: var(--text-secondary); margin-top: 4px;">${contactParts.join(' · ')}</p>` : ''}
-          ${p.description ? `<p class="provider-row-desc" style="font-size: 0.875rem; color: var(--text-secondary); margin-top: 6px; line-height: 1.4;">${esc(p.description)}</p>` : ''}
+          ${contactParts.length ? `<p class="provider-row-contact provs-contact">${contactParts.join(' · ')}</p>` : ''}
+          ${p.description ? `<p class="provider-row-desc provs-desc">${esc(p.description)}</p>` : ''}
         </div>
         ${mine.length
           ? `<ul class="provider-services">${mine.map((s) => `<li><span>${esc(s.name)}</span><span class="provider-services-price">${esc(Fmt.vnd(s.priceVnd))} / ${esc(s.unit)}</span></li>`).join('')}</ul>`

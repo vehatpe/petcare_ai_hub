@@ -47,17 +47,17 @@ document.addEventListener('DOMContentLoaded', () => {
       dlg.setAttribute('aria-labelledby', 'promptDlgTitle');
 
       const inputHtml = isTextarea
-        ? `<textarea id="promptDlgInput" class="form-control" rows="3" maxlength="${maxLength}" placeholder="${esc(placeholder)}" style="width: 100%; resize: vertical; margin-top: 8px;"></textarea>`
-        : `<input type="text" id="promptDlgInput" class="form-control" maxlength="${maxLength}" value="${esc(defaultValue)}" placeholder="${esc(placeholder)}" style="width: 100%; margin-top: 8px;">`;
+        ? `<textarea id="promptDlgInput" class="form-control u-textarea-full" rows="3" maxlength="${maxLength}" placeholder="${esc(placeholder)}"></textarea>`
+        : `<input type="text" id="promptDlgInput" class="form-control u-input-full" maxlength="${maxLength}" value="${esc(defaultValue)}" placeholder="${esc(placeholder)}">`;
 
       dlg.innerHTML = `
         <div class="pc-dialog-body">
           <h2 id="promptDlgTitle"></h2>
           <p id="promptDlgText"></p>
-          <div style="margin: 16px 0;">
-            <label for="promptDlgInput" style="font-weight: 600; font-size: 0.875rem;">${esc(inputLabel)}</label>
+          <div class="u-my-4">
+            <label class="u-label-strong" for="promptDlgInput">${esc(inputLabel)}</label>
             ${inputHtml}
-            <p id="promptDlgError" class="field-error" style="color: var(--color-danger-text); font-size: 0.8125rem; margin-top: 4px;" hidden></p>
+            <p id="promptDlgError" class="field-error apart-dlg-error" hidden></p>
           </div>
           <div class="pc-dialog-actions pc-dialog-actions-row">
             <button type="button" class="btn btn-outline" data-prompt-act="cancel">Hủy</button>
@@ -149,35 +149,35 @@ document.addEventListener('DOMContentLoaded', () => {
       const parts = [];
       if (p.licenseNo) parts.push(`<strong>Số GP:</strong> ${esc(p.licenseNo)}`);
       if (p.taxCode) parts.push(`<strong>MST:</strong> ${esc(p.taxCode)}`);
-      legalHtml = `<p class="pet-summary" style="font-size: 0.8125rem; color: var(--color-dark-forest); margin-bottom: 4px;">
-        <span class="badge" style="background: var(--color-mint-light, #ecf9f9); color: var(--color-dark-forest); margin-right: 6px;">Pháp lý</span> ${parts.join(' · ')}
+      legalHtml = `<p class="pet-summary apart-legal">
+        <span class="badge apart-badge-legal">Pháp lý</span> ${parts.join(' · ')}
       </p>`;
     } else {
-      legalHtml = `<p class="pet-summary" style="font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 4px;">
-        <span class="badge" style="background: var(--color-cream-soft, #f7f9f5); color: var(--text-secondary); margin-right: 6px;">Chưa cung cấp thông tin pháp lý</span>
+      legalHtml = `<p class="pet-summary apart-legal-none">
+        <span class="badge apart-badge-none">Chưa cung cấp thông tin pháp lý</span>
       </p>`;
     }
 
     return `
       <li class="pet-row" data-partner-id="${esc(p.id)}">
-        <div class="pet-avatar" aria-hidden="true" style="font-size: 1.25rem; font-weight: 700; background: var(--color-mint-light, #eaf5e9); color: var(--color-dark-forest);">
+        <div class="pet-avatar u-avatar-mint" aria-hidden="true">
           ${esc(Fmt.initials(p.orgName || p.fullName))}
         </div>
         <div class="pet-main">
-          <h3 class="pet-name" style="margin-bottom: 4px;">${esc(p.orgName || 'Chưa đặt tên cơ sở')}</h3>
-          <p class="pet-summary" style="margin-bottom: 6px;">
+          <h3 class="pet-name u-mb-1">${esc(p.orgName || 'Chưa đặt tên cơ sở')}</h3>
+          <p class="pet-summary apart-mb-6">
             <strong>Người đại diện:</strong> ${esc(p.fullName)} ·
             <strong>Loại:</strong> <span class="badge badge-mint">${esc(typeText)}</span> ·
             <strong>Khu vực:</strong> ${esc(areaText)}
           </p>
           ${legalHtml}
-          <p class="pet-summary" style="font-size: 0.8125rem; color: var(--text-secondary);">
+          <p class="pet-summary u-hint">
             <strong>Email:</strong> ${esc(p.email)} ·
             <strong>SĐT:</strong> ${esc(p.phone)} ·
             <strong>Ngày đăng ký:</strong> ${esc(regDate)}
           </p>
         </div>
-        <div class="pet-actions" style="align-items: center;">
+        <div class="pet-actions u-items-center">
           <button type="button" class="btn btn-primary btn-sm" data-action="approve" data-id="${esc(p.id)}" data-has-area="${p.orgArea ? '1' : '0'}" data-name="${esc(p.orgName || p.fullName)}">Duyệt</button>
           <button type="button" class="btn btn-danger btn-sm" data-action="reject" data-id="${esc(p.id)}" data-name="${esc(p.orgName || p.fullName)}">Từ chối</button>
         </div>
@@ -198,7 +198,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     listEl.innerHTML = `
-      <ul class="pet-list" style="list-style: none; padding: 0; margin: 0;">
+      <ul class="pet-list u-list-reset">
         ${partners.map(currentRole === 'vet' ? vetCard : partnerCard).join('')}
       </ul>`;
 

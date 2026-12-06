@@ -226,17 +226,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const dateLabel = session.updatedAt ? Fmt.dateOnly(session.updatedAt) : '';
     const subParts = [session.petName ? Fmt.esc(session.petName) : null, dateLabel ? Fmt.esc(dateLabel) : null].filter(Boolean);
-    const subLine = subParts.length ? `<div class="ai-conv-sub">${subParts.join(' · ')}</div>` : '';
+    const subLine = subParts.length ? `<div>${subParts.join(' · ')}</div>` : '';
 
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'ai-conv-item';
-    openBtn.innerHTML = `<div class="ai-conv-title">${Fmt.esc(session.title || 'Cuộc trò chuyện')}</div>${subLine}`;
+    openBtn.innerHTML = `<div>${Fmt.esc(session.title || 'Cuộc trò chuyện')}</div>${subLine}`;
     openBtn.addEventListener('click', () => openSession(session.id));
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'ai-conv-delete';
     // L8: setAttribute không cần Fmt.esc — dùng chuỗi thô
     delBtn.setAttribute('aria-label', `Xóa cuộc trò chuyện ${session.title || ''}`);
     delBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6M14 11v6"></path></svg>`;

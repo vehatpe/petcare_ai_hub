@@ -220,8 +220,8 @@ test('B3a provider-vet-links page contract (e,f,g)', async (t) => {
     assert.equal(count(html, '<li class="vfac-card"'), 3);
     const prow = rowOf(html, primary.id);
     assert.ok(prow.includes('Cơ sở chính của bác sĩ'));
-    assert.ok(prow.includes('Bác sĩ của cơ sở — quản lý ở trang Bác sĩ'));
-    assert.ok(prow.includes('href="provider-vets.html"'));
+    assert.ok(prow.includes('Bác sĩ của cơ sở (cơ sở chính của bác sĩ) — không gỡ liên kết ở đây.'));
+    assert.ok(!prow.includes('provider-vets.html'), 'H1: trang Quản lý bác sĩ đã bỏ, không còn liên kết chết');
     assert.ok(!prow.includes('<button'), 'cơ sở chính của bác sĩ không có nút gỡ');
     assert.equal(count(html, 'data-action="remove-link"'), 2);
 

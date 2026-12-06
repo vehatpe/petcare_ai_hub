@@ -351,7 +351,7 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
       <div class="admin-detail-meta">
         <code>${esc(doc.slug)}</code>
-        <span class="admin-detail-status">${reviewStatusHtml(doc.reviewStatus, docReviewerName(doc), doc.reviewedAt)}</span>
+        <span>${reviewStatusHtml(doc.reviewStatus, docReviewerName(doc), doc.reviewedAt)}</span>
       </div>
       <div class="admin-chunk-list" aria-label="Nội dung tài liệu">
         ${chunksHtml || '<p class="admin-empty-note">Tài liệu chưa có chunk nào.</p>'}
