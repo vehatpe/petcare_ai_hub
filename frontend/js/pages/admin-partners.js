@@ -113,10 +113,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const LICENSE_VIEW = {
+    valid: { label: 'Còn hạn', badge: 'badge-success' },
+    expiring: { label: 'Sắp hết hạn', badge: 'badge-warning' },
+    expired: { label: 'Đã hết hạn', badge: 'badge-danger' },
+    unknown: { label: 'Chưa khai báo', badge: 'badge-muted' }
+  };
+
   function vetCard(p) {
     const areaText = p.orgArea || 'Chưa cập nhật khu vực';
     const licenseText = p.licenseNo || 'Chưa cung cấp';
     const regDate = p.createdAt ? Fmt.dateShort(p.createdAt.slice(0, 10)) : 'Chưa rõ';
+    const licView = LICENSE_VIEW[p.licenseStatus] || LICENSE_VIEW.unknown;
+    const expiryText = p.licenseExpiresOn ? Fmt.dateOnly(p.licenseExpiresOn) : 'Chưa khai báo';
+    const isExpired = p.licenseStatus === 'expired';
     return `
       <li class="pet-row" data-partner-id="${esc(p.id)}">
         <div class="pet-avatar" aria-hidden="true">${esc(Fmt.initials(p.fullName))}</div>
@@ -127,13 +137,17 @@ document.addEventListener('DOMContentLoaded', () => {
             <strong>Số chứng chỉ:</strong> ${esc(licenseText)}
           </p>
           <p class="pet-summary">
+            <strong>Hạn CCHN:</strong> ${esc(expiryText)} <span class="badge ${licView.badge}">${esc(licView.label)}</span>
+          </p>
+          ${isExpired ? '<p class="form-hint vprof-expired-hint">CCHN đã hết hạn — hãy từ chối hồ sơ.</p>' : ''}
+          <p class="pet-summary">
             <strong>Email:</strong> ${esc(p.email)} ·
             <strong>SĐT:</strong> ${esc(p.phone)} ·
             <strong>Ngày đăng ký:</strong> ${esc(regDate)}
           </p>
         </div>
         <div class="pet-actions">
-          <button type="button" class="btn btn-primary btn-sm" data-action="approve" data-id="${esc(p.id)}" data-has-area="1" data-name="${esc(p.fullName)}">Duyệt</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="approve" data-id="${esc(p.id)}" data-has-area="1" data-name="${esc(p.fullName)}"${isExpired ? ' disabled' : ''}>Duyệt</button>
           <button type="button" class="btn btn-danger btn-sm" data-action="reject" data-id="${esc(p.id)}" data-name="${esc(p.fullName)}">Từ chối</button>
         </div>
       </li>`;
@@ -281,7 +295,10 @@ document.addEventListener('DOMContentLoaded', () => {
         Toast.show({ title: 'Thành công', message: `Đã phê duyệt ${noun} "${name}".`, type: 'success' });
         await loadInitial();
       } catch (err) {
-        if (err.status === 409) {
+        if (err.code === 'license_duplicate' || err.code === 'license_expired') {
+          Toast.show({ title: 'Không thể duyệt', message: err.message || 'Hồ sơ không hợp lệ.', type: 'danger' });
+          await loadInitial();
+        } else if (err.status === 409) {
           Toast.show({ title: 'Thông báo', message: 'Hồ sơ này đã được xử lý bởi quản trị viên khác.', type: 'warning' });
           await loadInitial();
         } else {
@@ -321,7 +338,10 @@ document.addEventListener('DOMContentLoaded', () => {
         Toast.show({ title: 'Đã từ chối', message: `Đã từ chối ${noun} "${name}".`, type: 'info' });
         await loadInitial();
       } catch (err) {
-        if (err.status === 409) {
+        if (err.code === 'license_duplicate' || err.code === 'license_expired') {
+          Toast.show({ title: 'Không thể duyệt', message: err.message || 'Hồ sơ không hợp lệ.', type: 'danger' });
+          await loadInitial();
+        } else if (err.status === 409) {
           Toast.show({ title: 'Thông báo', message: 'Hồ sơ này đã được xử lý bởi quản trị viên khác.', type: 'warning' });
           await loadInitial();
         } else {

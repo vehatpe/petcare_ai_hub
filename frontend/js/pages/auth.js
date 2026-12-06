@@ -128,13 +128,28 @@ document.addEventListener('DOMContentLoaded', () => {
     const checks = document.querySelectorAll('#password-checks [data-check]');
     const selectedRole = () => registerForm.querySelector('input[name="role"]:checked').value;
 
-    // Khối vet dùng id riêng (vetLicenseNo/vetOrgArea) để không trùng id với khối đối tác.
-    const VET_FIELD_IDS = { licenseNo: 'vetLicenseNo', orgArea: 'vetOrgArea' };
+    // Khối vet dùng id riêng (vetLicenseNo/vetLicenseExpires/vetOrgArea) để không trùng id với khối đối tác.
+    const VET_FIELD_IDS = {
+      licenseNo: 'vetLicenseNo',
+      licenseExpiresOn: 'vetLicenseExpires',
+      orgArea: 'vetOrgArea'
+    };
+
+    const vetExpiresInput = document.getElementById('vetLicenseExpires');
+    if (vetExpiresInput) {
+      const today = new Date();
+      const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+      const maxDate = new Date(today.getFullYear() + 15, today.getMonth(), today.getDate());
+      const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      vetExpiresInput.min = iso(tomorrow);
+      vetExpiresInput.max = iso(maxDate);
+    }
 
     function syncRoleBlocks() {
       const role = selectedRole();
       partnerFields.hidden = role !== 'provider';
       if (vetFields) vetFields.hidden = role !== 'vet';
+      if (vetExpiresInput) vetExpiresInput.required = role === 'vet';
     }
 
     const roleParam = params.get('role');
@@ -170,6 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
           phone: registerForm.phone.value,
           password: registerForm.password.value,
           licenseNo: registerForm.vetLicenseNo.value,
+          licenseExpiresOn: registerForm.vetLicenseExpires ? registerForm.vetLicenseExpires.value : '',
           orgArea: registerForm.vetOrgArea.value
         } : {
           role,

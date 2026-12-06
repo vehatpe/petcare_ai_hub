@@ -87,13 +87,22 @@
     return parts.join(' · ');
   }
 
+  const LICENSE_VIEW = {
+    valid: { label: 'Còn hạn', badge: 'badge-success' },
+    expiring: { label: 'Sắp hết hạn', badge: 'badge-warning' },
+    expired: { label: 'Đã hết hạn', badge: 'badge-danger' },
+    unknown: { label: 'Chưa khai báo', badge: 'badge-muted' }
+  };
+
   function actionsOf(link) {
     const id = esc(link.vetId);
+    const isExpired = link.licenseStatus === 'expired';
     const disabled = busy.has(link.vetId) ? ' disabled' : '';
     if (link.status === 'pending') {
       return `
-        <button type="button" class="btn btn-primary btn-sm" data-action="approve-link" data-vet-id="${id}"${disabled}>Duyệt</button>
-        <button type="button" class="btn btn-outline btn-sm" data-action="reject-link" data-vet-id="${id}"${disabled}>Từ chối</button>`;
+        <button type="button" class="btn btn-primary btn-sm" data-action="approve-link" data-vet-id="${id}"${(busy.has(link.vetId) || isExpired) ? ' disabled' : ''}>Duyệt</button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="reject-link" data-vet-id="${id}"${disabled}>Từ chối</button>
+        ${isExpired ? '<p class="form-hint vprof-expired-hint">CCHN đã hết hạn — không thể duyệt.</p>' : ''}`;
     }
     if (link.status === 'active') {
       const schedule = `<button type="button" class="btn btn-outline btn-sm" data-action="view-schedule" data-vet-id="${id}">Xem giờ làm</button>`;
@@ -119,8 +128,30 @@
     return parts.length ? `<p class="vlink-line vlink-contact">${parts.join('')}</p>` : '';
   }
 
+  function bioBlock(link) {
+    const raw = typeof link.bio === 'string' ? link.bio.trim() : '';
+    if (!raw) return `<p class="vlink-line"><strong>Giới thiệu:</strong> <span class="vlink-muted">${NOT_PROVIDED}</span></p>`;
+    if (raw.length <= 200) {
+      return `<p class="vlink-line vprof-preline"><strong>Giới thiệu:</strong> ${esc(raw)}</p>`;
+    }
+    const shortText = raw.slice(0, 200) + '…';
+    return `
+      <div class="vlink-line vprof-bio-wrap">
+        <strong>Giới thiệu:</strong>
+        <span class="vprof-bio-short vprof-preline">${esc(shortText)}</span>
+        <span class="vprof-bio-full vprof-preline" hidden>${esc(raw)}</span>
+        <button type="button" class="btn btn-link btn-sm vprof-toggle-bio" data-action="toggle-bio" aria-expanded="false">Xem thêm</button>
+      </div>`;
+  }
+
   function rowHtml(link) {
     const view = STATUS_VIEW[link.status] || { label: String(link.status || ''), badge: 'badge-mint' };
+    const licView = LICENSE_VIEW[link.licenseStatus] || LICENSE_VIEW.unknown;
+    const expiryText = link.licenseExpiresOn ? Fmt.dateOnly(link.licenseExpiresOn) : NOT_PROVIDED;
+    const expText = link.experienceYears != null ? `${esc(String(link.experienceYears))} năm` : `<span class="vlink-muted">${NOT_PROVIDED}</span>`;
+    const qualText = typeof link.qualifications === 'string' && link.qualifications.trim()
+      ? `<span class="vprof-preline">${esc(link.qualifications.trim())}</span>`
+      : `<span class="vlink-muted">${NOT_PROVIDED}</span>`;
     const actions = actionsOf(link);
     return `
       <li class="vfac-card" data-vet-id="${esc(link.vetId)}">
@@ -129,9 +160,15 @@
           <div class="vfac-tags">
             <span class="badge ${view.badge}">${esc(view.label)}</span>
             ${link.isPrimary ? '<span class="badge badge-lime">Cơ sở chính của bác sĩ</span>' : ''}
+            ${link.status === 'pending' && link.licenseStatus === 'expired' ? '<span class="badge badge-danger">CCHN hết hạn</span>' : ''}
           </div>
           <p class="vlink-line"><strong>Số CCHN:</strong> ${textOrNotProvided(link.licenseNo)}</p>
+          <p class="vlink-line"><strong>Hạn CCHN:</strong> ${esc(expiryText)} <span class="badge ${licView.badge}">${esc(licView.label)}</span></p>
           <p class="vlink-line"><strong>Khu vực:</strong> ${textOrNotProvided(link.area)}</p>
+          <p class="vlink-line"><strong>Chuyên khoa:</strong> ${textOrNotProvided(link.specialty)}</p>
+          <p class="vlink-line"><strong>Kinh nghiệm:</strong> ${expText}</p>
+          <p class="vlink-line"><strong>Bằng cấp:</strong> ${qualText}</p>
+          ${bioBlock(link)}
           ${contactLine(link)}
           <p class="pet-summary">${esc(dateLine(link))}</p>
         </div>
@@ -358,6 +395,18 @@
         page = 1;
         setNotice('');
         load();
+        return;
+      }
+      if (action === 'toggle-bio') {
+        const wrap = btn.closest('.vprof-bio-wrap');
+        if (!wrap) return;
+        const shortEl = wrap.querySelector('.vprof-bio-short');
+        const fullEl = wrap.querySelector('.vprof-bio-full');
+        const expanded = btn.getAttribute('aria-expanded') === 'true';
+        if (shortEl) shortEl.hidden = !expanded;
+        if (fullEl) fullEl.hidden = expanded;
+        btn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        btn.textContent = expanded ? 'Xem thêm' : 'Thu gọn';
         return;
       }
       if (action === 'view-schedule') {

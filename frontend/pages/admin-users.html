@@ -82,6 +82,9 @@
               <option value="rejected">Bị từ chối</option>
             </select>
           </div>
+          <div>
+            <button type="button" id="renewalPendingChip" class="btn btn-outline btn-sm lic-renewal-chip" aria-pressed="false">Chờ xác nhận gia hạn (<span id="renewalPendingCount">0</span>)</button>
+          </div>
         </div>
 
         <div id="userListContainer"></div>
@@ -90,6 +93,29 @@
           <button type="button" class="btn btn-outline" id="loadMoreBtn">Tải thêm</button>
         </div>
       </section>
+
+      <dialog id="editVetLicenseDialog" class="app-dialog" aria-labelledby="editVetLicTitle">
+        <form id="editVetLicenseForm" novalidate>
+          <h3 id="editVetLicTitle">Sửa số CCHN</h3>
+          <p class="form-hint" id="editVetLicSub"></p>
+          <p class="form-hint">Thay đổi được ghi nhật ký.</p>
+          <div class="form-group">
+            <label class="form-label" for="editVetLicNo">Số chứng chỉ hành nghề</label>
+            <input class="form-control" id="editVetLicNo" name="licenseNo" type="text" maxlength="50" aria-describedby="editVetLicNo-error">
+            <p class="field-error" id="editVetLicNo-error" role="alert" hidden></p>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editVetLicExpires">Ngày hết hạn CCHN (tùy chọn)</label>
+            <input class="form-control" id="editVetLicExpires" name="licenseExpiresOn" type="date" aria-describedby="editVetLicExpires-error">
+            <p class="field-error" id="editVetLicExpires-error" role="alert" hidden></p>
+          </div>
+          <p class="field-error" id="editVetLicForm-error" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="editVetLicCancelBtn">Hủy</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="editVetLicSaveBtn">Lưu thay đổi</button>
+          </div>
+        </form>
+      </dialog>
     </div>
   </main>
 
