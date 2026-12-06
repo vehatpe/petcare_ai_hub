@@ -240,6 +240,46 @@ module.exports = (db) => {
     return rows.length > 0;
   }
 
+  async function listAffectedBookingsForSchedule(vetId, providerId, removedSlotsByWeekday, todayYmd, nowTime, limit = 20, tx = db) {
+    if (!removedSlotsByWeekday || removedSlotsByWeekday.size === 0) {
+      return { total: 0, items: [] };
+    }
+    const rows = await tx.query(
+      `SELECT CONVERT(VARCHAR(10), BookingDate, 23) AS BookingDate, BookingTime, PetName
+       FROM dbo.Bookings
+       WHERE ${HELD_VET_SQL()} = @vetId
+         AND ProviderId = @providerId
+         AND Status IN ('pending', 'confirmed')
+         AND (
+           BookingDate > CAST(@todayYmd AS DATE)
+           OR (BookingDate = CAST(@todayYmd AS DATE) AND BookingTime > @nowTime)
+         )
+       ORDER BY BookingDate ASC, BookingTime ASC;`,
+      {
+        vetId: [T.guid, vetId],
+        providerId: [T.vstr(50), providerId],
+        todayYmd: [T.ymd, todayYmd],
+        nowTime: [T.vstr(5), nowTime]
+      }
+    );
+    const matched = [];
+    for (const r of rows) {
+      const wd = weekdayOf(r.BookingDate);
+      const removed = removedSlotsByWeekday.get(wd);
+      if (removed && removed.has(r.BookingTime)) {
+        matched.push({
+          date: r.BookingDate,
+          time: r.BookingTime,
+          petName: r.PetName || null
+        });
+      }
+    }
+    return {
+      total: matched.length,
+      items: matched.slice(0, limit)
+    };
+  }
+
   async function countAffectedBookingsForSchedule(vetId, providerId, removedSlotsByWeekday, fromYmd, tx = db) {
     if (!removedSlotsByWeekday || removedSlotsByWeekday.size === 0) return 0;
     const rows = await tx.query(
@@ -422,6 +462,7 @@ module.exports = (db) => {
     updateAbsence,
     removeAbsence,
     countAffectedBookingsForSchedule,
+    listAffectedBookingsForSchedule,
     countAffectedBookingsForAbsence,
     getVetAvailabilityData,
     listActiveVetsForProvider

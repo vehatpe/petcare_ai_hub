@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const { notFound, validation, conflict, AppError } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/validators');
-const { todayInTz, isValidYmd, addDays } = require('../utils/time');
+const { nowInTz, todayInTz, isValidYmd, addDays } = require('../utils/time');
 const {
   LIMITS: PROVIDER_LIMITS,
   formatWeeklyDto,
@@ -170,7 +170,11 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
       throw validation('Dữ liệu lịch làm việc không hợp lệ.', errors);
     }
 
-    const today = todayInTz(clock(), config.timezone);
+    const now = nowInTz(clock(), config.timezone);
+    const today = now.date;
+    const nowTime = now.time;
+    const noticeDays = Number.isInteger(config?.vetScheduleNoticeDays) ? config.vetScheduleNoticeDays : 7;
+    const noticeCutoffDate = addDays(today, noticeDays);
     const vetFac = await models.vetSchedule.getForVetFacility(actor.id, providerId);
     if (!vetFac) throw notFound('Không tìm thấy liên kết cơ sở đang hoạt động.');
 
@@ -206,23 +210,69 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
       if (removed.size > 0) removedByWeekday.set(wd, removed);
     }
 
-    const affectedBookings = await models.transaction(async (tx) => {
+    const affectedTotal = await models.transaction(async (tx) => {
+      if (removedByWeekday.size > 0) {
+        const initial = await models.vetSchedule.listAffectedBookingsForSchedule(
+          actor.id,
+          providerId,
+          removedByWeekday,
+          today,
+          nowTime,
+          500,
+          tx
+        );
+        const locked = initial.items.filter((b) => b.date <= noticeCutoffDate);
+        if (locked.length > 0) {
+          throw conflict(
+            `Không thể tắt khung giờ đã có lịch hẹn trong vòng ${noticeDays} ngày tới. Vui lòng liên hệ cơ sở để điều phối lại các ca này trước.`,
+            null,
+            'schedule_notice_7_days',
+            { lockedBookings: locked.slice(0, 20), lockedTotal: locked.length }
+          );
+        }
+        if (initial.total > 0 && !value.confirmAffected) {
+          throw conflict(
+            `Có ${initial.total} lịch hẹn bị ảnh hưởng sau ${noticeDays} ngày tới. Vui lòng xác nhận để tiếp tục.`,
+            null,
+            'schedule_affected_confirm',
+            { affectedBookings: initial.items.slice(0, 20), affectedTotal: initial.total }
+          );
+        }
+      }
+
       await models.vetSchedule.saveVetSchedule(actor.id, providerId, value.custom, value.weekly, tx);
-      const affected = await models.vetSchedule.countAffectedBookingsForSchedule(
-        actor.id,
-        providerId,
-        removedByWeekday,
-        today,
-        tx
-      );
+
+      let total = 0;
+      if (removedByWeekday.size > 0) {
+        const recheck = await models.vetSchedule.listAffectedBookingsForSchedule(
+          actor.id,
+          providerId,
+          removedByWeekday,
+          today,
+          nowTime,
+          500,
+          tx
+        );
+        const lockedAfter = recheck.items.filter((b) => b.date <= noticeCutoffDate);
+        if (lockedAfter.length > 0) {
+          throw conflict(
+            `Không thể tắt khung giờ đã có lịch hẹn trong vòng ${noticeDays} ngày tới. Vui lòng liên hệ cơ sở để điều phối lại các ca này trước.`,
+            null,
+            'schedule_notice_7_days',
+            { lockedBookings: lockedAfter.slice(0, 20), lockedTotal: lockedAfter.length }
+          );
+        }
+        total = recheck.total;
+      }
+
       await models.audit.log({
         actorUserId: actor.id,
         action: 'vet_schedule_update',
         targetType: 'vet_facility',
         targetId: actor.id,
-        detail: JSON.stringify({ providerId })
+        detail: JSON.stringify({ providerId, affectedCount: total })
       }, tx);
-      return affected;
+      return total;
     });
 
     return {
@@ -230,7 +280,8 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
       custom: value.custom,
       weekly: formatWeeklyDto(value.custom, newRows),
       conflictsWithFacility,
-      affectedBookings
+      affectedBookings: affectedTotal,
+      affectedTotal
     };
   }
 

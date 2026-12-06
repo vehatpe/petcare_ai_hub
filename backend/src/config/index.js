@@ -114,6 +114,7 @@ function loadConfig(env = process.env) {
     port: int(env.PORT, 3000),
     timezone: env.APP_TIMEZONE || 'Asia/Ho_Chi_Minh',
     vetLicenseExpiringDays: parseBoundedInt(env.VET_LICENSE_EXPIRING_DAYS, 30, 1, 365, 'VET_LICENSE_EXPIRING_DAYS'),
+    vetScheduleNoticeDays: parseBoundedInt(env.VET_SCHEDULE_NOTICE_DAYS, 7, 1, 60, 'VET_SCHEDULE_NOTICE_DAYS'),
     bookingCancelWindowHours,
     // Dev convenience: allow VS Code Live Server (5500/5501) when CORS_ORIGIN is not set. Never in production.
     corsOrigin: env.CORS_ORIGIN || (nodeEnv === 'production' ? '' : 'http://localhost:5500,http://127.0.0.1:5500,http://localhost:5501,http://127.0.0.1:5501'),
