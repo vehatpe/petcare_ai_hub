@@ -56,15 +56,9 @@ async function req(baseUrl, method, path, token, body) {
 
 async function main() {
   const config = loadConfig();
-  const pool = await sql.connect({
-    server: config.db.server,
-    database: config.db.database,
-    user: config.db.user,
-    password: config.db.password,
-    port: config.db.port,
-    options: { encrypt: config.db.encrypt, trustServerCertificate: config.db.trustServerCertificate }
-  });
-  const models = createSqlModels(pool);
+  console.log('=== PETCARE AI HUB N7 VET-SCHEDULE-NOTICE SMOKE (REAL SQL SERVER) ===');
+  // createSqlModels nhận config.db và trả { models, pool } (cùng cách server.js khởi tạo).
+  const { models, pool } = await createSqlModels(config.db);
   const app = createApp({ models, config });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));

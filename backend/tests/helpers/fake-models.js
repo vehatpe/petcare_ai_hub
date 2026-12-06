@@ -373,6 +373,9 @@ function createFakeModels() {
           chatSessions: clone(s.chatSessions),
           chatMessages: clone(s.chatMessages),
           auditLogs: clone(s.auditLogs),
+          vetFacilities: clone(s.vetFacilities),
+          vetSchedules: clone(s.vetSchedules),
+          vetAbsences: clone(s.vetAbsences),
           seq
         };
         try {
@@ -396,6 +399,10 @@ function createFakeModels() {
           s.chatSessions.length = 0; s.chatSessions.push(...snapshot.chatSessions);
           s.chatMessages.length = 0; s.chatMessages.push(...snapshot.chatMessages);
           s.auditLogs.length = 0; s.auditLogs.push(...snapshot.auditLogs);
+          // Các model giả có thể gán lại mảng (vd. saveVetSchedule) nên khôi phục bằng phép gán.
+          s.vetFacilities = snapshot.vetFacilities;
+          s.vetSchedules = snapshot.vetSchedules;
+          s.vetAbsences = snapshot.vetAbsences;
           seq = snapshot.seq;
           throw err;
         }
