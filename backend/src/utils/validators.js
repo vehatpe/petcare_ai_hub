@@ -1,5 +1,5 @@
 'use strict';
-const { isValidYmd } = require('./time');
+const { isValidYmd, addDays } = require('./time');
 const { SPECIES_IDS } = require('./species');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -294,7 +294,54 @@ function validateMedicalRecord(input, today) {
     if (!isUuid(input.bookingId)) errors.bookingId = 'Mã lịch hẹn không hợp lệ.';
     else value.bookingId = input.bookingId.toLowerCase();
   }
+  // Ngày tái khám (tùy chọn): kiểm ĐỊNH DẠNG ở đây; khoảng hợp lệ so với ngày khám của lịch do checkNextVisitRange.
+  value.nextVisitDate = null;
+  if (input.nextVisitDate !== undefined && input.nextVisitDate !== null && input.nextVisitDate !== '') {
+    if (typeof input.nextVisitDate !== 'string' || !isValidYmd(input.nextVisitDate)) {
+      errors.nextVisitDate = NEXT_VISIT_FORMAT_ERROR;
+    } else {
+      value.nextVisitDate = input.nextVisitDate;
+    }
+  }
   return { errors, value };
+}
+
+const NEXT_VISIT_MAX_DAYS = 366;
+const NEXT_VISIT_FORMAT_ERROR = 'Ngày tái khám không hợp lệ (YYYY-MM-DD).';
+const NEXT_VISIT_RANGE_ERROR = 'Ngày tái khám phải từ ngày khám và tối đa 366 ngày sau ngày khám.';
+
+/** Trả chuỗi lỗi nếu `nextVisitDate` (YYYY-MM-DD hợp lệ) nằm ngoài [visitDate, visitDate + 366 ngày]; ngược lại null. */
+function checkNextVisitRange(nextVisitDate, visitDate) {
+  if (!nextVisitDate) return null;
+  if (nextVisitDate < visitDate || nextVisitDate > addDays(visitDate, NEXT_VISIT_MAX_DAYS)) return NEXT_VISIT_RANGE_ERROR;
+  return null;
+}
+
+const HEALTH_CATEGORIES = ['grooming', 'hotel'];
+const HEALTH_DECL_ERROR = 'Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này.';
+const HEALTH_NOTES_MAX = 500;
+
+/**
+ * Khai báo sức khỏe khi đặt lịch. grooming/hotel: `healthDeclaration` bắt buộc đúng `true`; `healthNotes` tùy chọn (≤ 500).
+ * medical/emergency: bỏ qua cả hai trường (không báo lỗi dù có gửi). Không lọc nội dung ghi chú (giao diện tự escape).
+ */
+function validateHealthDeclaration(input, category) {
+  const empty = { healthDeclaration: false, healthNotes: null };
+  if (!HEALTH_CATEGORIES.includes(category)) return { errors: {}, value: empty };
+  const errors = {};
+  if (!input || input.healthDeclaration !== true) errors.healthDeclaration = HEALTH_DECL_ERROR;
+  let healthNotes = null;
+  const raw = input ? input.healthNotes : undefined;
+  if (raw !== undefined && raw !== null) {
+    if (typeof raw !== 'string') errors.healthNotes = 'Ghi chú sức khỏe không hợp lệ.';
+    else {
+      const trimmed = raw.trim();
+      if (trimmed.length > HEALTH_NOTES_MAX) errors.healthNotes = `Ghi chú sức khỏe tối đa ${HEALTH_NOTES_MAX} ký tự.`;
+      else if (trimmed) healthNotes = trimmed;
+    }
+  }
+  if (Object.keys(errors).length) return { errors, value: empty };
+  return { errors, value: { healthDeclaration: true, healthNotes } };
 }
 
 function validateBooking(input, now) {
@@ -440,6 +487,7 @@ function validateServiceInput(input = {}, isUpdate = false) {
 
 module.exports = {
   EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validatePet,
-  validateWeight, validateVaccination, validateMedicalRecord, validateBooking,
+  validateWeight, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
+  HEALTH_CATEGORIES, NEXT_VISIT_MAX_DAYS,
   SERVICE_CATEGORIES, SERVICE_LIMITS, getServiceOptions, validateServiceInput
 };

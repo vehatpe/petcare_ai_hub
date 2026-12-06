@@ -139,3 +139,11 @@ node scripts/create-admin.js --email <email-admin> --name "<Họ và tên>" --ph
 
 ## Migration 017: Chuyển lịch sang chi nhánh khác (`Booking_Transfers`)
 Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch trong cùng chuỗi cơ sở (cùng `COALESCE(ParentProviderId, ProviderId)`): cơ sở/dịch vụ/ngày/giờ/giá trước và sau, người thực hiện, thời điểm. `BookingId` có `ON DELETE CASCADE` (xóa lịch xóa luôn nhật ký chuyển của lịch đó); các khóa ngoại khác `NO ACTION`; `CK_BookingTransfers_Diff` chặn chuyển về cùng cơ sở. Số lần chuyển (`transferCount`) = số dòng theo `BookingId`, giới hạn 2 ở tầng service. Xem `database/migrations/README.md`.
+
+## Migration 019: Khai báo sức khỏe và ngày tái khám (F-6)
+
+`migrations/019_Health_Screening_And_NextVisit.sql` (chạy lại được):
+- `Bookings.HealthDeclaration` (BIT, mặc định 0), `Bookings.HealthNotes` (NVARCHAR(500) NULL), `Bookings.HealthDeclaredAt` (DATETIME2(3) NULL); `CK_Bookings_HealthNotes` chỉ cho phép ghi chú khi `HealthDeclaration = 1`.
+- `Medical_Records.NextVisitDate` (DATE NULL); `CK_MedicalRecords_NextVisit` yêu cầu `NextVisitDate >= VisitDate`. Giới hạn trên (≤ ngày khám + 366 ngày) do tầng service kiểm.
+- Không backfill. Lịch grooming/hotel tạo trước migration có `HealthDeclaration = 0`.
+- Nhóm dịch vụ: `grooming` (tắm/spa) và `hotel` (lưu trú) bắt buộc khai báo; `medical`/`emergency` bỏ qua. Dữ liệu cũ có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên (không sửa).

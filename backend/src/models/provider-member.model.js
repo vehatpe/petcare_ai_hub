@@ -1,6 +1,7 @@
 'use strict';
 const { T, lc, iso } = require('./db');
 const { AWAITING_CLOSE_SQL } = require('./booking.model');
+const { NEEDS_REASSIGN_SQL } = require('../utils/vet-availability');
 const { buildMeta } = require('../utils/pagination');
 
 const VET_COLS = `u.UserId, u.Role, u.Status, u.FullName, u.Email, u.Phone, u.CreatedAt,
@@ -148,6 +149,10 @@ module.exports = (db) => ({
          COALESCE(SUM(CASE WHEN IsActive = 1 THEN 1 ELSE 0 END), 0) AS Active,
          COALESCE(SUM(CASE WHEN IsActive = 0 THEN 1 ELSE 0 END), 0) AS Inactive
        FROM dbo.Services WHERE ProviderId = @id`, { id: p.id });
+    // F-6: số lịch cần điều phối lại (bác sĩ giữ chỗ đã báo vắng) — tính động, cùng điều kiện với danh sách lịch.
+    const [nr] = await runner.query(
+      `SELECT COUNT(*) AS n FROM dbo.Bookings b WHERE b.ProviderId = @id AND ${NEEDS_REASSIGN_SQL('b')}`,
+      { id: p.id, today: p.today });
     const n = (x) => Number(x || 0);
     return {
       bookings: {
@@ -159,7 +164,8 @@ module.exports = (db) => ({
       },
       vets: { active: n(v.Active), disabled: n(v.Disabled) },
       services: { active: n(sv.Active), inactive: n(sv.Inactive) },
-      awaitingClose: n(b.AwaitingClose)
+      awaitingClose: n(b.AwaitingClose),
+      needsReassignCount: n(nr && nr.n)
     };
   },
 

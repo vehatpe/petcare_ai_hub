@@ -60,12 +60,14 @@ module.exports = (db) => ({
   async listMedicalRecords(petId) {
     const rows = await db.query(
       `SELECT r.RecordId, CONVERT(CHAR(10), r.VisitDate, 23) AS VisitDate, u.FullName AS VetName,
-              r.Subjective, r.Objective, r.Assessment, r.PlanText
+              r.Subjective, r.Objective, r.Assessment, r.PlanText,
+              CONVERT(CHAR(10), r.NextVisitDate, 23) AS NextVisitDate
        FROM dbo.Medical_Records r LEFT JOIN dbo.Users u ON u.UserId = r.VetId
        WHERE r.PetId = @petId ORDER BY r.VisitDate DESC, r.CreatedAt DESC`, { petId: [T.guid, petId] });
     return rows.map((r) => ({
       id: lc(r.RecordId), visitDate: r.VisitDate, vetName: r.VetName || null,
-      subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText
+      subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText,
+      nextVisitDate: r.NextVisitDate || null
     }));
   },
   async listMedicalRecordsPaginated(petId, { offset = 0, limit = 10 } = {}) {
@@ -75,7 +77,8 @@ module.exports = (db) => ({
     );
     const rows = await db.query(
       `SELECT r.RecordId, CONVERT(CHAR(10), r.VisitDate, 23) AS VisitDate, u.FullName AS VetName,
-              r.Subjective, r.Objective, r.Assessment, r.PlanText
+              r.Subjective, r.Objective, r.Assessment, r.PlanText,
+              CONVERT(CHAR(10), r.NextVisitDate, 23) AS NextVisitDate
        FROM dbo.Medical_Records r LEFT JOIN dbo.Users u ON u.UserId = r.VetId
        WHERE r.PetId = @petId
        ORDER BY r.VisitDate DESC, r.CreatedAt DESC, r.RecordId DESC
@@ -85,7 +88,8 @@ module.exports = (db) => ({
     return {
       rows: rows.map((r) => ({
         id: lc(r.RecordId), visitDate: r.VisitDate, vetName: r.VetName || null,
-        subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText
+        subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText,
+        nextVisitDate: r.NextVisitDate || null
       })),
       total: Number(countRow?.total) || 0
     };
@@ -93,23 +97,26 @@ module.exports = (db) => ({
   async getMedicalRecordByBooking(bookingId, executor = db) {
     const r = (await executor.query(
       `SELECT r.RecordId, CONVERT(CHAR(10), r.VisitDate, 23) AS VisitDate, u.FullName AS VetName,
-              r.Subjective, r.Objective, r.Assessment, r.PlanText
+              r.Subjective, r.Objective, r.Assessment, r.PlanText,
+              CONVERT(CHAR(10), r.NextVisitDate, 23) AS NextVisitDate
        FROM dbo.Medical_Records r LEFT JOIN dbo.Users u ON u.UserId = r.VetId
        WHERE r.BookingId = @bookingId`, { bookingId: [T.guid, bookingId] }))[0];
     return r ? {
       id: lc(r.RecordId), visitDate: r.VisitDate, vetName: r.VetName || null,
-      subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText
+      subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText,
+      nextVisitDate: r.NextVisitDate || null
     } : null;
   },
   async addMedicalRecord(m, executor = db) {
     try {
       await executor.query(
-        `INSERT INTO dbo.Medical_Records (RecordId, PetId, BookingId, VetId, VisitDate, Subjective, Objective, Assessment, PlanText)
-         VALUES (@id, @petId, @bookingId, @vetId, CAST(@visit AS DATE), @s, @o, @a, @p)`,
+        `INSERT INTO dbo.Medical_Records (RecordId, PetId, BookingId, VetId, VisitDate, Subjective, Objective, Assessment, PlanText, NextVisitDate)
+         VALUES (@id, @petId, @bookingId, @vetId, CAST(@visit AS DATE), @s, @o, @a, @p, CAST(@next AS DATE))`,
         {
           id: [T.guid, m.id], petId: [T.guid, m.petId], bookingId: [T.guid, m.bookingId], vetId: [T.guid, m.vetId],
           visit: [T.ymd, m.visitDate], s: [T.str(2000), m.subjective], o: [T.str(2000), m.objective],
-          a: [T.str(2000), m.assessment], p: [T.str(2000), m.plan]
+          a: [T.str(2000), m.assessment], p: [T.str(2000), m.plan],
+          next: [T.ymd, m.nextVisitDate || null]
         });
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict('Lịch hẹn này đã có bệnh án.', {}, 'already_recorded');
@@ -118,7 +125,21 @@ module.exports = (db) => ({
     const vet = (await executor.query(`SELECT FullName FROM dbo.Users WHERE UserId = @id`, { id: [T.guid, m.vetId] }))[0];
     return {
       id: m.id, visitDate: m.visitDate, vetName: vet ? vet.FullName : null,
-      subjective: m.subjective, objective: m.objective, assessment: m.assessment, plan: m.plan
+      subjective: m.subjective, objective: m.objective, assessment: m.assessment, plan: m.plan,
+      nextVisitDate: m.nextVisitDate || null
     };
+  },
+
+  /** Tái khám sắp tới của các thú cưng thuộc `ownerId` (date >= today, tăng dần). Chỉ dữ liệu của chính chủ. */
+  async listNextVisitsByOwner(ownerId, { today, limit = 5 }) {
+    const rows = await db.query(
+      `SELECT TOP (@limit) r.RecordId, r.PetId, p.Name AS PetName, CONVERT(CHAR(10), r.NextVisitDate, 23) AS NextVisitDate
+       FROM dbo.Medical_Records r
+       JOIN dbo.Pets p ON p.PetId = r.PetId
+       WHERE p.OwnerId = @owner AND r.NextVisitDate IS NOT NULL AND r.NextVisitDate >= CAST(@today AS DATE)
+       ORDER BY r.NextVisitDate ASC, r.CreatedAt ASC, r.RecordId ASC`,
+      { owner: [T.guid, ownerId], today: [T.ymd, today], limit: [T.int, limit] }
+    );
+    return rows.map((r) => ({ petId: lc(r.PetId), petName: r.PetName, date: r.NextVisitDate, recordId: lc(r.RecordId) }));
   }
 });

@@ -94,7 +94,7 @@ async function run() {
     await pool.request().query(`
       INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive) VALUES
       ('${s1Id}', '${p1Id}', 'medical', N'Khám', N'Khám tổng quát B2', 200000, N'lần', 3, 1),
-      ('${s1bId}', '${p1Id}', 'grooming', N'Spa', N'Tắm gội B2', 150000, N'lần', 3, 1),
+      ('${s1bId}', '${p1Id}', 'medical', N'Khám', N'Khám bổ sung B2', 150000, N'lần', 3, 1),
       ('${s2Id}', '${p2Id}', 'medical', N'Khám', N'Khám P2 B2', 200000, N'lần', 3, 1);
     `);
     await pool.request().query(`

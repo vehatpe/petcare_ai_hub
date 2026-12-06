@@ -95,6 +95,7 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
 
   r.get('/provider/bookings', provider, c.booking.listForProvider);
+  r.get('/provider/bookings/:id/health-screening', provider, uuidParam('id'), c.booking.healthScreening);
   r.get('/provider/reviews', provider, c.review.listOwn);
 
   const vet = [authenticate, requireRole('vet')];

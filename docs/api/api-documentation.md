@@ -715,3 +715,40 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 ### Giao diện bác sĩ độc lập (B3d-FE)
 - Luồng: `register.html` (chọn "Bác sĩ thú y", `?role=vet` chọn sẵn; chỉ gửi `role, fullName, email, phone, password, licenseNo, orgArea`) → trạng thái `pending` (đăng nhập báo 403 theo thông điệp server) → Admin duyệt ở `admin-partners.html`, tab "Bác sĩ" (`GET /admin/users?status=pending&role=vet`, `/approve` body `{}`, `/reject` `{reason}` ≤ 200) → bác sĩ đăng nhập, gửi yêu cầu liên kết ở `vet-facilities.html` → cơ sở duyệt ở `provider-vet-links.html` → bác sĩ đặt lịch làm việc ở `vet-schedule.html` (PUT luôn kèm `providerId`).
 - Bác sĩ độc lập (`providerId: null`): `vet-schedule` hiển thị trạng thái rỗng khi chưa có liên kết active (kể cả `404 no_active_link`); `vet-facilities` hiện dòng giải thích khi không có cơ sở chính; `vet-dashboard` (V0) dùng `facilities`/`pendingLinkCount` — chỉ nhắc liên kết khi `facilities` rỗng, hiện "Làm việc tại …" và số yêu cầu đang chờ; `admin-users` (V0) hiện số CCHN + khu vực của bác sĩ ở mọi trạng thái; `admin-users` ghi "Bác sĩ độc lập" khi vet không có `providerId`.
+
+## Giai đoạn F-6 (S41-BE): sàng lọc sức khỏe, ngày tái khám, điều phối khi bác sĩ vắng
+
+Migration `019_Health_Screening_And_NextVisit.sql`. Nhóm dịch vụ: `grooming` = tắm/spa, `hotel` = lưu trú (cần khai báo, không có bác sĩ); `medical`, `emergency` có bác sĩ (`VET_CATEGORIES`).
+
+### Khai báo sức khỏe khi đặt lịch — `POST /bookings`
+- Hai trường tùy chọn: `healthDeclaration` (boolean), `healthNotes` (chuỗi).
+- `grooming`/`hotel`: `healthDeclaration` bắt buộc đúng `true` (thiếu/`false`/sai kiểu → `422`, `errors.healthDeclaration` = "Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này."). `healthNotes`: cắt khoảng trắng, ≤ 500 ký tự (dài hơn → `422 errors.healthNotes`), chuỗi rỗng → `null`. Backend **không lọc HTML** (lưu và trả nguyên văn, giao diện phải escape). `HealthDeclaredAt` = giờ server khi `true`.
+- `medical`/`emergency`: bỏ qua cả hai trường (không lỗi); lưu `HealthDeclaration = 0`, `HealthNotes = NULL`, `HealthDeclaredAt = NULL`.
+- DTO: khách (`GET /bookings`, kết quả đặt/hủy/chuyển chi nhánh) và cơ sở (`GET /provider/bookings`, các PATCH của cơ sở) có `healthDeclaration` (boolean) và `healthNotes` (string|null). Bác sĩ (`/vet/*`) và API công khai **không** có các trường này. `healthDeclaredAt` chỉ ở `health-screening`.
+- Chuyển chi nhánh (`transfer-branch`) giữ nguyên khai báo (không ghi lại các cột này). Dữ liệu cũ: `healthDeclaration = false`, không backfill.
+
+### Màn thẩm định — `GET /provider/bookings/:id/health-screening`
+Chỉ vai trò `provider` của cơ sở sở hữu lịch. Cơ sở khác / id lạ → `404`. Lịch không ở `pending|confirmed` hoặc không thuộc `grooming|hotel` → `409` mã `not_applicable`. Không ghi audit.
+```json
+{ "bookingId": "…", "healthDeclaration": true, "healthDeclaredAt": "ISO", "healthNotes": "…|null",
+  "pet": { "id": "…", "name": "…", "species": "dog" } /* null nếu thú cưng đã xóa */,
+  "vaccinations": [ { "vaccineName": "", "administeredOn": "YYYY-MM-DD", "nextDueOn": "YYYY-MM-DD|null", "status": "ok|due-soon|overdue|recorded", "source": "owner|clinic" } ],
+  "hasOverdueVaccine": false }
+```
+`vaccinations` tối đa 10 mũi gần nhất; `status` và `hasOverdueVaccine` dùng đúng luật `evaluateVaccinations` (liều mới nhất của từng vắc-xin; `hasOverdueVaccine` tính trên toàn bộ, không chỉ 10 mũi). Không trả cân nặng, bệnh án, SĐT/email chủ.
+
+### Ngày tái khám
+- `POST /vet/bookings/:id/medical-record` nhận `nextVisitDate` (tùy chọn, `YYYY-MM-DD`; ≥ ngày khám của lịch và ≤ ngày khám + 366 ngày; sai → `422 errors.nextVisitDate`). Bệnh án trả `nextVisitDate` (`GET /pets/:id/medical-records`, `GET /health-records`, chi tiết bác sĩ).
+- `GET /dashboard/customer` thêm `nextVisits: [{ petId, petName, date, recordId }]` (tối đa 5, `date ≥ hôm nay` theo múi giờ dự án, tăng dần).
+
+### Dịch vụ không phải y tế không có bác sĩ
+- `PATCH /bookings/:id/vet` với `vetId` khác `null` cho lịch `grooming`/`hotel` → `422`, mã `vet_not_applicable`, "Dịch vụ này không cần bác sĩ thú y." (`vetId: null` luôn được phép).
+- `POST /bookings` có `preferredVetId` cho dịch vụ không phải y tế → cùng lỗi (`errors.preferredVetId`).
+- `GET /services/:id/vets` cho dịch vụ không phải y tế → `200` với `vets: []`.
+- Xác nhận lịch không tự gán `PreferredVetId` cho lịch không thuộc nhóm y tế. Dữ liệu cũ đã có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên.
+
+### Cảnh báo điều phối khi bác sĩ báo vắng (tính động, không thêm cột)
+- Mỗi dòng của `GET /provider/bookings` (và kết quả PATCH của cơ sở) có `needsReassign` (boolean) và `reassignNote` ("Bác sĩ đã báo vắng vào thời gian này" hoặc `null`; **không** trả lý do vắng do bác sĩ tự gõ). Thêm `serviceCategory`.
+- `needsReassign = true` khi lịch `pending|confirmed`, ngày ≥ hôm nay, có bác sĩ giữ chỗ `COALESCE(VetId, PreferredVetId)` và bác sĩ đó vắng đúng ngày (`closed`) hoặc đúng khung giờ (`custom`). Gán lại/gỡ bác sĩ hoặc xóa lịch vắng → cờ tự hết.
+- `data.summary.needsReassign`: tổng trên toàn bộ lịch còn hiệu lực của cơ sở (không theo bộ lọc/trang). Bộ lọc `?needsReassign=1` (giá trị khác → `422 errors.needsReassign`; rỗng = bỏ lọc). `GET /provider/overview` thêm `needsReassignCount`.
+- `POST/PUT /vet/absences` trả `affectedBookings` (đã có từ trước S41): số lịch `pending|confirmed` của bác sĩ trong khoảng vắng. Không chặn tạo lịch vắng, không tự hủy/đổi lịch.

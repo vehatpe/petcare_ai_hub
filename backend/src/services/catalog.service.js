@@ -3,7 +3,7 @@ const { notFound, validation } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/validators');
 const { isValidYmd, nowInTz } = require('../utils/time');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
-const { isVetSlotOpen } = require('../utils/vet-availability');
+const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability');
 
 const CATEGORIES = ['medical', 'grooming', 'hotel', 'emergency'];
 
@@ -63,6 +63,8 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
       if (!isValidYmd(date)) throw validation('Vui lòng chọn ngày hợp lệ (YYYY-MM-DD).', { date: 'Ngày chưa hợp lệ.' });
       if (date < now.date) throw validation('Không thể xem lịch bác sĩ của ngày đã qua.', { date: 'Ngày đã qua.' });
       if (s.providerIsSample) return { vets: [] };
+      // F-6: tắm/spa và lưu trú không có bác sĩ để chọn (không lỗi, trả danh sách rỗng).
+      if (isNonVetCategory(s.category)) return { vets: [] };
 
       const [counts, rawSchedule, activeVets] = await Promise.all([
         models.bookings.countBySlot(s.id, date),

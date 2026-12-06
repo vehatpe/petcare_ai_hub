@@ -1,15 +1,19 @@
 'use strict';
 const crypto = require('node:crypto');
-const { validation, notFound, conflict } = require('../utils/errors');
-const { validateBooking, isUuid, TIME_SLOTS } = require('../utils/validators');
+const { validation, notFound, conflict, AppError } = require('../utils/errors');
+const { validateBooking, validateHealthDeclaration, isUuid, TIME_SLOTS } = require('../utils/validators');
+const { evaluateVaccinations } = require('../utils/health');
 const { nowInTz, isValidYmd } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
-const { isVetSlotOpen } = require('../utils/vet-availability');
+const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 
 const MAX_TRANSFERS = 2;
+const VET_NOT_APPLICABLE_MSG = 'Dịch vụ này không cần bác sĩ thú y.';
+const vetNotApplicable = (field) => new AppError(422, 'vet_not_applicable', VET_NOT_APPLICABLE_MSG, { [field]: VET_NOT_APPLICABLE_MSG });
+const VACCINATION_LIMIT = 10;
 const SERVICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,49}$/;
 
 const VALID_SCOPES = new Set(['all', 'upcoming', 'history']);
@@ -82,6 +86,12 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       const service = await models.catalog.getService(value.serviceId);
       if (!service) throw notFound('Dịch vụ đã chọn không còn khả dụng.');
 
+      // F-6: khai báo sức khỏe (bắt buộc cho grooming/hotel, bỏ qua cho medical/emergency).
+      const health = validateHealthDeclaration(input || {}, service.category);
+      if (Object.keys(health.errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', health.errors);
+      // F-6: dịch vụ không phải y tế không có bác sĩ để chọn.
+      if (preferredVetId && isNonVetCategory(service.category)) throw vetNotApplicable('preferredVetId');
+
       const rawSchedule = await models.schedule.getForProvider(service.providerId, value.date);
       const sched = toScheduleCheck(rawSchedule);
       if (!isSlotOpen(sched, value.date, value.time)) {
@@ -120,6 +130,9 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         date: value.date,
         time: value.time,
         notes: value.notes,
+        healthDeclaration: health.value.healthDeclaration,
+        healthNotes: health.value.healthNotes,
+        healthDeclaredAt: health.value.healthDeclaration ? clock().toISOString() : null,
         status: 'pending',
         createdAt: clock().toISOString()
       };
@@ -393,13 +406,27 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         }
       }
 
+      if (query.needsReassign !== undefined && query.needsReassign !== '') {
+        if (String(query.needsReassign) !== '1') {
+          errors.needsReassign = 'Giá trị lọc cần điều phối không hợp lệ (chỉ nhận 1).';
+        } else {
+          filters.needsReassign = true;
+        }
+      }
+
       if (Object.keys(errors).length > 0) {
         throw validation('Tham số lọc không hợp lệ.', errors);
       }
 
+      // `today` (giờ dự án) luôn được truyền để tính cờ needsReassign cho từng dòng và cho summary.
+      filters.today = nowInTz(clock(), config.timezone).date;
       const { page, limit, offset } = parsePagination(query);
       const { items, summary, total } = await models.bookings.listByProvider(providerId, filters, { offset, limit });
       return { items: items.map((item) => this._withAwaitingClose(item)), summary, meta: buildMeta({ page, limit, total }) };
+    },
+
+    _today() {
+      return nowInTz(clock(), config.timezone).date;
     },
 
     async _requireActiveFacility(providerId) {
@@ -412,7 +439,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
 
     async _transitionProvider({ providerId, actorUserId, id, to, checkTiming, buildFields, action }) {
       await this._requireActiveFacility(providerId);
-      const b = await models.bookings.getByIdForProvider(id, providerId);
+      const b = await models.bookings.getByIdForProvider(id, providerId, this._today());
       if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
 
       assertTransition(b.status, to);
@@ -434,7 +461,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         });
       }
 
-      return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId));
+      return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId, this._today()));
     },
 
     async confirmByProvider(providerId, actorUserId, id) {
@@ -452,7 +479,8 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         buildFields: async (b) => {
           const fields = { confirmedAt: clock().toISOString() };
           const prefId = b.preferredVet && b.preferredVet.id;
-          if (prefId && !b.vet) {
+          // F-6: dữ liệu cũ có thể gắn PreferredVetId vào lịch grooming/hotel => không tự gán bác sĩ cho lịch đó.
+          if (prefId && !b.vet && !isNonVetCategory(b.serviceCategory)) {
             try {
               const [rawSchedule, vetAvail, conflictSlot] = await Promise.all([
                 models.schedule.getForProvider(providerId, b.date),
@@ -568,9 +596,48 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       });
     },
 
+    /**
+     * F-6: màn thẩm định sức khỏe trước tắm/spa & lưu trú — CHỈ cơ sở sở hữu lịch (lịch của cơ sở khác => 404).
+     * Lịch không còn pending/confirmed hoặc không thuộc grooming/hotel => 409 `not_applicable`.
+     * Không ghi audit (thao tác đọc). Chỉ trả đúng các trường được phép (không cân nặng, bệnh án, SĐT/email chủ).
+     */
+    async healthScreening(providerId, id) {
+      if (!providerId) throw notFound('Không tìm thấy cơ sở.');
+      if (!isUuid(id)) throw notFound('Không tìm thấy lịch hẹn này.');
+      const ctx = await models.bookings.getHealthScreeningContext(id, providerId);
+      if (!ctx) throw notFound('Không tìm thấy lịch hẹn này.');
+      if (!['pending', 'confirmed'].includes(ctx.status) || !['grooming', 'hotel'].includes(ctx.category)) {
+        throw conflict('Lịch hẹn này không cần thẩm định sức khỏe.', undefined, 'not_applicable');
+      }
+      let vaccinations = [];
+      let hasOverdueVaccine = false;
+      if (ctx.petId) {
+        const rows = await models.health.listVaccinations(ctx.petId);
+        // TÁI DÙNG luật hiện có (liều mới nhất của mỗi vaccine mới được đánh giá hạn).
+        const ev = evaluateVaccinations(rows, this._today());
+        hasOverdueVaccine = ev.summary.overdue > 0;
+        vaccinations = ev.list.slice(0, VACCINATION_LIMIT).map((v) => ({
+          vaccineName: v.vaccineName,
+          administeredOn: v.administeredOn,
+          nextDueOn: v.nextDueOn,
+          status: v.status,
+          source: v.source
+        }));
+      }
+      return {
+        bookingId: ctx.bookingId,
+        healthDeclaration: ctx.healthDeclaration,
+        healthDeclaredAt: ctx.healthDeclaredAt,
+        healthNotes: ctx.healthNotes,
+        pet: ctx.petId ? { id: ctx.petId, name: ctx.petName, species: ctx.petSpecies } : null,
+        vaccinations,
+        hasOverdueVaccine
+      };
+    },
+
     async assignVet(providerId, actorUserId, id, input = {}) {
       await this._requireActiveFacility(providerId);
-      const b = await models.bookings.getByIdForProvider(id, providerId);
+      const b = await models.bookings.getByIdForProvider(id, providerId, this._today());
       if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
 
       if (!['pending', 'confirmed'].includes(b.status)) {
@@ -581,6 +648,9 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       if (vetId !== null && (typeof vetId !== 'string' || !isUuid(vetId))) {
         throw validation('Bác sĩ không hợp lệ.', { vetId: 'Bác sĩ không hợp lệ.' });
       }
+
+      // F-6: chỉ chặn việc GÁN bác sĩ; gỡ bác sĩ (vetId: null) luôn được phép.
+      if (vetId !== null && isNonVetCategory(b.serviceCategory)) throw vetNotApplicable('vetId');
 
       if (vetId !== null) {
         const vetAvail = await models.vetSchedule.getVetAvailabilityData(vetId, providerId, b.date);
@@ -624,7 +694,7 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         });
       }
 
-      return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId));
+      return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId, this._today()));
     }
   };
 }
