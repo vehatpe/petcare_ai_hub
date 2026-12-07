@@ -223,6 +223,11 @@ async function run() {
       assert.equal((await api('DELETE', '/vet/profile/documents/license_renewal', { token: tok.vet1 })).status, 409);
       const oldLic = await refOf(users.vet1.id, 'practice_license');
       const renewal = await refOf(users.vet1.id, 'license_renewal');
+      // v2.1: đang có yêu cầu chờ → không thay được tệp gia hạn; nội dung tệp đã nộp không đổi
+      const swap = await upload(tok.vet1, 'license_renewal', PDF, 'thay-the.pdf');
+      assert.equal(swap.status, 409); assert.equal(swap.body.code, 'renewal_pending');
+      assert.equal((await refOf(users.vet1.id, 'license_renewal')).FileKey, renewal.FileKey);
+      assert.deepEqual(fs.readFileSync(path.join(privateDir, renewal.FileKey)), PNG, 'nội dung tệp gia hạn đã nộp không đổi');
       assert.equal((await api('POST', `/admin/users/${users.vet1.id}/license-renewal/approve`, { token: tok.admin, body: { expiresOn: day(800) } })).status, 200);
       const newLic = await refOf(users.vet1.id, 'practice_license');
       assert.equal(newLic.FileKey, renewal.FileKey);
