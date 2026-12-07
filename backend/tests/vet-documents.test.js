@@ -9,9 +9,9 @@ const NOW = '2026-06-10T03:00:00.000Z';
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n', 'ascii');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 
-async function setup() {
+async function setup(env) {
   const storage = createFakeStorageService();
-  const h = await startTestApp({ now: NOW, storageService: storage });
+  const h = await startTestApp({ now: NOW, storageService: storage, env });
   const { state } = h.testHelpers;
   state.providers.push({ id: 'f-a', name: 'Cơ sở A', area: 'Q1', type: 'clinic', isActive: true, isSample: false });
   state.providers.push({ id: 'f-b', name: 'Cơ sở B', area: 'Q2', type: 'clinic', isActive: true, isSample: false });
@@ -214,4 +214,62 @@ test('GET /provider/vet-links không N+1 theo số bác sĩ', async (t) => {
   assert.equal(r.data.length, 4);
   assert.equal(h.testHelpers.callCounts['vetDocuments.listTypesByVets'], 1);
   assert.ok(!h.testHelpers.callCounts['vetDocuments.listTypesByVet']);
+});
+
+test('v2.1: đang có yêu cầu gia hạn chờ → thay license_renewal bị 409 renewal_pending, không đổi dữ liệu; loại khác vẫn thay được', async (t) => {
+  const { h, state, storage, admin, vet, upload, getRaw } = await setup();
+  t.after(() => h.close());
+  state.users.find((u) => u.id === vet.user.id).orgLicenseExpiresOn = '2026-12-31';
+  await upload(vet.token, 'practice_license', PDF);
+  await upload(vet.token, 'degree', PDF);
+  await upload(vet.token, 'other', PDF);
+  assert.equal((await upload(vet.token, 'license_renewal', PDF)).status, 200);
+  assert.equal((await upload(vet.token, 'license_renewal', PNG)).status, 200, 'chưa gửi yêu cầu: thay bình thường');
+  assert.equal((await h.call('PUT', '/auth/me', { token: vet.token, body: { licenseExpiresOn: '2028-01-01' } })).status, 200);
+
+  const before = state.vetDocuments.find((d) => d.vetId === vet.user.id && d.type === 'license_renewal');
+  const keyBefore = before.key;
+  const filesBefore = [...storage.privateFiles.keys()].sort();
+  const blocked = await upload(vet.token, 'license_renewal', PDF);
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.code, 'renewal_pending');
+  assert.equal(state.vetDocuments.find((d) => d.vetId === vet.user.id && d.type === 'license_renewal').key, keyBefore);
+  assert.deepEqual([...storage.privateFiles.keys()].sort(), filesBefore, 'tệp mới không còn trên kho, tệp cũ nguyên vẹn');
+  assert.deepEqual((await getRaw('/vet/profile/documents/license_renewal', vet.token)).buf, PNG);
+
+  for (const ty of ['practice_license', 'degree', 'other']) assert.equal((await upload(vet.token, ty, PNG)).status, 200, ty);
+
+  assert.equal((await h.call('POST', `/admin/users/${vet.user.id}/license-renewal/reject`, { token: admin.token })).status, 200);
+  assert.equal((await upload(vet.token, 'license_renewal', PDF)).status, 200, 'hết yêu cầu chờ: tải lại được');
+  assert.equal((await h.call('PUT', '/auth/me', { token: vet.token, body: { licenseExpiresOn: '2029-01-01' } })).status, 200);
+  assert.equal((await upload(vet.token, 'license_renewal', PNG)).status, 409);
+  assert.equal((await h.call('POST', `/admin/users/${vet.user.id}/license-renewal/approve`, { token: admin.token, body: { expiresOn: '2029-01-01' } })).status, 200);
+  assert.equal((await upload(vet.token, 'license_renewal', PNG)).status, 200, 'sau khi duyệt: tải lại được');
+});
+
+test('v2.1: documentViewLimiter — 429 rate_limited ở cả ba route xem, theo người dùng, PUT/DELETE không đếm chung', async (t) => {
+  const { h, state, provA, admin, vet, vet2, upload } = await setup({ ME_RATE_LIMIT_MAX: '3' });
+  t.after(() => h.close());
+  await upload(vet.token, 'degree');
+  state.vetFacilities.push({ vetId: vet.user.id, providerId: 'f-a', status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+  const get = async (path, token) => {
+    const res = await fetch(h.baseUrl + path, { headers: { Authorization: `Bearer ${token}` } });
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  };
+  const cases = [
+    ['/vet/profile/documents/degree', vet.token],
+    [`/admin/users/${vet.user.id}/vet-documents/degree`, admin.token],
+    [`/provider/vet-links/${vet.user.id}/documents/degree`, provA.token]
+  ];
+  for (const [path, token] of cases) {
+    for (let i = 0; i < 3; i += 1) assert.equal((await get(path, token)).status, 200, `${path} lần ${i + 1}`);
+    const limited = await get(path, token);
+    assert.equal(limited.status, 429, path);
+    assert.equal(limited.body.code, 'rate_limited');
+  }
+  // người dùng khác không bị ảnh hưởng
+  assert.equal((await get('/vet/profile/documents/other', vet2.token)).status, 404);
+  // PUT/DELETE của chính người đang bị giới hạn xem vẫn chạy (không đếm chung)
+  assert.equal((await upload(vet.token, 'other')).status, 200);
+  assert.equal((await h.call('DELETE', '/vet/profile/documents/other', { token: vet.token })).status, 200);
 });
