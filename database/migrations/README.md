@@ -64,3 +64,7 @@ WHERE NOT (
   GROUP BY OrgLicenseNo
   HAVING COUNT(*) > 1;
   ```
+
+### Migration `021_Vet_Documents.sql` (DOC-BE)
+- Tạo `dbo.Vet_Documents` (PK `VetId, DocType`), `CK_VetDocuments_Type` (4 loại), `FK_VetDocuments_Users` không cascade. Không đổi `dbo.Users`.
+- Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–020.

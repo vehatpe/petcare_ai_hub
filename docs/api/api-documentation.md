@@ -771,3 +771,28 @@ Chỉ vai trò `provider` của cơ sở sở hữu lịch. Cơ sở khác / id 
   - `POST /admin/users/:id/license-renewal/approve` (`{ expiresOn }`): xác nhận gia hạn (409 `renewal_changed` / `no_pending_renewal`).
   - `POST /admin/users/:id/license-renewal/reject`: từ chối gia hạn (409 `no_pending_renewal`).
   - `PATCH /admin/users/:id/vet-license` (`{ licenseNo?, licenseExpiresOn? }`): sửa CCHN/hạn CCHN bác sĩ (409 `license_duplicate`).
+
+## DOC-BE (Giai đoạn F-9): Hồ sơ giấy tờ bác sĩ & cổng xin liên kết
+
+Tệp giấy tờ lưu **riêng tư** (bảng `Vet_Documents`, kho `PRIVATE_UPLOAD_DIR`, thư mục `vet-docs/`), một tệp cho mỗi `(bác sĩ, type)`. `type` ∈ `practice_license` (CCHN, bắt buộc), `degree` (bằng chuyên môn, bắt buộc), `other` (tùy chọn), `license_renewal` (tệp CCHN mới kèm yêu cầu gia hạn). **Không lưu CCCD/giấy tờ tùy thân.** `:type` ngoài danh sách → `404`. Tệp: PDF/PNG/JPEG, kiểm magic bytes, ≤ 5 MB (`UPLOAD_MAX_BYTES`). Không DTO nào trả `FileKey`/đường dẫn/mime nội bộ.
+
+| Route | Vai trò | Mô tả |
+| --- | --- | --- |
+| `PUT /vet/profile/documents/:type` | `vet` (active) | multipart, trường `document`. `200 { type, updatedAt }`; thay tệp thì tệp cũ bị xóa. `413 file_too_large`, `422` sai định dạng. Audit `vet_doc_upload`. |
+| `GET /vet/profile/documents/:type` | `vet` | tải tệp của CHÍNH MÌNH; chưa có / tệp thất lạc → `404`. |
+| `DELETE /vet/profile/documents/:type` | `vet` | chỉ `other`, `license_renewal`. Loại bắt buộc → `422 document_required`; `license_renewal` khi đang có yêu cầu gia hạn chờ → `409 renewal_pending`. Audit `vet_doc_clear`. |
+| `GET /admin/users/:id/vet-documents/:type` | `admin` | mọi loại (kể cả `license_renewal`); người dùng không phải `vet` hoặc chưa có tệp → `404`. Audit `vet_doc_viewed`. |
+| `GET /provider/vet-links/:vetId/documents/:type` | `provider` | chỉ khi cơ sở có liên kết `pending\|active` với bác sĩ và `type` ∈ `practice_license, degree, other`; mọi trường hợp khác `404` (không phân biệt nguyên nhân). Audit `vet_doc_viewed` (actor = tài khoản cơ sở). |
+
+Audit: `targetType='user'`, `targetId` = UUID bác sĩ, `detail = {"type":"..."}` (không có tên tệp gốc, số CCHN).
+
+### Cổng hồ sơ — `POST /vet/facilities/requests`
+Sau kiểm CCHN hết hạn và trước khi ghi, hồ sơ phải đủ: `specialty`, `qualifications`, `experienceYears` (0 hợp lệ) và hai tệp `practice_license`, `degree` (`bio` không bắt buộc). Thiếu → `422 profile_incomplete`, `errors` theo từng khóa, `data.missing` theo thứ tự `specialty, qualifications, experienceYears, doc_practice_license, doc_degree`. Chỉ chặn yêu cầu MỚI; liên kết `active` hiện có và bác sĩ do cơ sở tạo (`POST /provider/vets`) không bị ảnh hưởng.
+
+### Gia hạn CCHN phải kèm tệp
+`PUT /auth/me` với `licenseExpiresOn` yêu cầu đã có tệp `license_renewal` (tải bằng `PUT /vet/profile/documents/license_renewal` trước), thiếu → `422 renewal_document_required`. Admin **duyệt** (`/license-renewal/approve`): tệp `license_renewal` thay `practice_license` trong cùng transaction, tệp CCHN cũ bị xóa. Admin **từ chối**: tệp gia hạn bị xóa. (Yêu cầu tạo trước migration 021 không có tệp: duyệt/từ chối vẫn chạy, không có gì để chuyển.)
+
+### Thay đổi DTO
+- `GET /auth/me`, `PUT /auth/me` (vet): `vetProfile.documents: [{ type, updatedAt }]`, `profileComplete: boolean`, `missing: string[]`.
+- `GET /admin/users` (hàng vet): `documents: [{ type, updatedAt }]` (mọi loại).
+- `GET /provider/vet-links`: `documents` chỉ gồm loại cơ sở được xem và chỉ cho hàng `pending|active` (`rejected|removed` → `[]`); lấy bằng một truy vấn theo lô.
