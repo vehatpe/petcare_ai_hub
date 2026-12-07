@@ -101,6 +101,20 @@
     background-color var(--transition-fast),
     border-color var(--transition-fast),
     color var(--transition-fast);
+
+  /* Màu theo cơ sở (lịch làm việc của bác sĩ, F-8). Chỉ bản sáng.
+     Chữ/nền 8,4–10,2:1; viền/nền trắng 4,0–5,8:1 (có test tương phản đọc lại các giá trị này).
+     Lớp .fac-theme-N (dashboard.css) gán --fac-bg/--fac-border/--fac-text từ bộ --fac-N-*. */
+  --fac-0-bg: #E3F6D8; --fac-0-border: #3F8F1F; --fac-0-text: #1F4D0C; /* Xanh lá */
+  --fac-1-bg: #DCEEFB; --fac-1-border: #1F6FB5; --fac-1-text: #0F3F73; /* Xanh dương */
+  --fac-2-bg: #FDEBC8; --fac-2-border: #B26A00; --fac-2-text: #5C3500; /* Cam hổ phách */
+  --fac-3-bg: #EDE4F8; --fac-3-border: #7A4FB8; --fac-3-text: #432070; /* Tím nhạt */
+  --fac-4-bg: #D5F3EF; --fac-4-border: #13807A; --fac-4-text: #0B4A46; /* Xanh ngọc */
+  --fac-5-bg: #FDE2DC; --fac-5-border: #C9503A; --fac-5-text: #7A2010; /* Hồng san hô */
+  /* Biến trung gian: mặc định là bộ 0; .fac-theme-N ghi đè */
+  --fac-bg: var(--fac-0-bg);
+  --fac-border: var(--fac-0-border);
+  --fac-text: var(--fac-0-text);
 }
 
 /* ==========================================================================

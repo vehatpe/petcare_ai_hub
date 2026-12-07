@@ -1378,7 +1378,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   min-width: 64px;
   padding: 6px 10px;
   border-radius: var(--radius-pill);
@@ -1699,7 +1699,7 @@
 .vsched-open-tag {
   display: block;
   margin-top: 2px;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   line-height: 1.2;
   text-align: center;
   color: var(--text-muted);
@@ -1728,7 +1728,7 @@
 .vnote-cell-tag {
   display: block;
   margin-top: 2px;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   line-height: 1.2;
   text-align: center;
   font-weight: 700;
@@ -2417,4 +2417,139 @@
   padding: 1.25rem;
   max-width: 440px;
   width: 100%;
+}
+
+/* ---- Màu theo cơ sở trên lịch làm việc của bác sĩ (F-8) ---- */
+.fac-theme-0 { --fac-bg: var(--fac-0-bg); --fac-border: var(--fac-0-border); --fac-text: var(--fac-0-text); }
+.fac-theme-1 { --fac-bg: var(--fac-1-bg); --fac-border: var(--fac-1-border); --fac-text: var(--fac-1-text); }
+.fac-theme-2 { --fac-bg: var(--fac-2-bg); --fac-border: var(--fac-2-border); --fac-text: var(--fac-2-text); }
+.fac-theme-3 { --fac-bg: var(--fac-3-bg); --fac-border: var(--fac-3-border); --fac-text: var(--fac-3-text); }
+.fac-theme-4 { --fac-bg: var(--fac-4-bg); --fac-border: var(--fac-4-border); --fac-text: var(--fac-4-text); }
+.fac-theme-5 { --fac-bg: var(--fac-5-bg); --fac-border: var(--fac-5-border); --fac-text: var(--fac-5-text); }
+
+.fac-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--fac-border);
+  border: 2px solid var(--fac-bg);
+  box-shadow: 0 0 0 1px var(--fac-border);
+}
+
+/* Hàng chọn nhanh cơ sở (phụ của <select id="vsFacility">) */
+.fac-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.fac-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 16px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--fac-border);
+  background: var(--fac-bg);
+  color: var(--fac-text);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-interactive);
+}
+.fac-pill[aria-pressed="true"] {
+  font-weight: 800;
+  box-shadow: inset 0 0 0 2px var(--fac-border);
+}
+.fac-pill:focus-visible {
+  outline: 2px solid var(--color-dark-forest);
+  outline-offset: 2px;
+}
+.fac-pill-note {
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.fac-pill-check {
+  font-weight: 800;
+}
+
+/* Ô khung giờ: của cơ sở đang chọn (đặc) / của cơ sở khác (nhạt, viền nét đứt) */
+.sched-chip.fac-cell-self {
+  background: var(--fac-bg);
+  border: 2px solid var(--fac-border);
+  color: var(--fac-text);
+  font-weight: 700;
+  text-decoration: none;
+}
+.sched-chip.fac-cell-other {
+  background: var(--fac-bg);
+  border: 2px dashed var(--fac-border);
+  color: var(--fac-text);
+  text-decoration: none;
+}
+.fac-cell-tag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  font-weight: 600;
+  text-align: center;
+  color: var(--fac-text);
+  overflow-wrap: anywhere;
+}
+.fac-cell-tag-neutral {
+  color: var(--text-muted);
+}
+.fac-cell-overlap {
+  display: block;
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 2px dashed var(--fac-border);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  font-weight: 600;
+  text-align: center;
+  color: var(--fac-text);
+  overflow-wrap: anywhere;
+}
+
+/* Dòng nhắc trùng giờ + banner gợi ý chuyển sang lịch riêng (không chặn thao tác) */
+.fac-overlap-note,
+.fac-hint-banner {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border: var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--color-info-bg);
+  color: var(--color-dark-forest);
+  font-size: 0.875rem;
+}
+.fac-hint-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.fac-hint-banner p {
+  margin: 0;
+}
+.fac-overview-warn {
+  margin: 0 0 12px;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fac-pill {
+    transition: none;
+  }
 }
