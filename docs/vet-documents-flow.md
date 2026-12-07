@@ -11,3 +11,5 @@
 **Bác sĩ do cơ sở tạo** (`POST /provider/vets`) được liên kết `active` sẵn nên không bị cổng chặn; nếu sau này họ xin liên kết cơ sở khác thì cổng áp dụng.
 
 **Hướng phát triển:** luồng "bác sĩ rời hệ thống" (xóa tài khoản) phải gọi `vetDocumentService.purgeVetDocuments(vetId)` trước khi xóa `Users` (FK không cascade). DOC-FE cần cập nhật giao diện gia hạn (hiện sẽ báo `renewal_document_required` cho đến khi có bước tải tệp).
+
+**Khi đang chờ duyệt gia hạn:** không thay/xóa được tệp `license_renewal` (`409 renewal_pending`) để admin duyệt đúng tệp đã xem; ba đường xem giấy tờ có giới hạn tốc độ riêng (`documentViewLimiter`).
