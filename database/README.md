@@ -147,3 +147,11 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 - `Medical_Records.NextVisitDate` (DATE NULL); `CK_MedicalRecords_NextVisit` yêu cầu `NextVisitDate >= VisitDate`. Giới hạn trên (≤ ngày khám + 366 ngày) do tầng service kiểm.
 - Không backfill. Lịch grooming/hotel tạo trước migration có `HealthDeclaration = 0`.
 - Nhóm dịch vụ: `grooming` (tắm/spa) và `hotel` (lưu trú) bắt buộc khai báo; `medical`/`emergency` bỏ qua. Dữ liệu cũ có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên (không sửa).
+
+## Migration 021: Hồ sơ giấy tờ bác sĩ (`Vet_Documents`)
+
+`migrations/021_Vet_Documents.sql` (chạy lại được, mỗi lệnh một batch `GO`):
+- Bảng `dbo.Vet_Documents(VetId, DocType, FileKey, Mime, UploadedAt)`, khóa chính `(VetId, DocType)` — một tệp cho mỗi loại, tối đa 4 tệp/bác sĩ.
+- `CK_VetDocuments_Type`: `DocType IN ('practice_license','degree','other','license_renewal')`. Không có loại nào cho giấy tờ tùy thân.
+- `FK_VetDocuments_Users` → `Users(UserId)` **không** `ON DELETE CASCADE`: phải xóa dòng `Vet_Documents` trước khi xóa `Users` (các smoke và `cleanup-smoke-leftovers.js` đã xử lý). Không thêm cột nào vào `Users`; ràng buộc "chỉ role vet" kiểm ở tầng service.
+- Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` và `smoke-vet-document.js`).
