@@ -71,7 +71,11 @@ async function run() {
   const cust2Id = crypto.randomUUID();
   const pet1Id = crypto.randomUUID();
   const pet2Id = crypto.randomUUID();
-  const createdUserIds = [prov1Id, prov2Id, vetId, cust1Id, cust2Id];
+  // F-8: bác sĩ độc lập riêng + 2 cơ sở riêng cho bước kiểm tra /vet/schedule/overview (không đụng dữ liệu các bước B2).
+  const vetOvId = crypto.randomUUID();
+  const pOv1Id = `smk-f8-a-${tag}`;
+  const pOv2Id = `smk-f8-b-${tag}`;
+  const createdUserIds = [prov1Id, prov2Id, vetId, cust1Id, cust2Id, vetOvId];
   const createdBookingIds = [];
 
   try {
@@ -262,6 +266,78 @@ async function run() {
     assert.ok(opts.json.data.vets.some((v) => v.id === vetId.toLowerCase()));
     console.log('[j] /provider/vets/options verified');
 
+    // (l) F-8: GET /vet/schedule/overview (SQL thật): 2 cơ sở, thứ tự ổn định, lịch hiệu lực ∩ giờ mở cửa,
+    //     không lộ lý do vắng, cơ sở IsActive = 0 bị loại rồi khôi phục.
+    await pool.request().query(`
+      INSERT INTO dbo.Providers (ProviderId, Name, Type, Area, IsActive, IsSample) VALUES
+      ('${pOv1Id}', N'Smoke F8 Cơ sở A', 'clinic', N'Q1', 1, 0),
+      ('${pOv2Id}', N'Smoke F8 Cơ sở B', 'clinic', N'Q2', 1, 0);
+    `);
+    // Cơ sở A có lịch riêng: chỉ mở 08:30 và 09:30 vào thứ wd1. Cơ sở B mở đủ.
+    await pool.request().query(`UPDATE dbo.Providers SET ScheduleCustom = 1 WHERE ProviderId = '${pOv1Id}';`);
+    await pool.request().query(`
+      INSERT INTO dbo.ProviderSchedules (ProviderId, Weekday, SlotTime) VALUES
+      ('${pOv1Id}', ${wd1}, '08:30'), ('${pOv1Id}', ${wd1}, '09:30');
+    `);
+    await pool.request().query(`
+      INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, Role, Status, FullName, ProviderId)
+      VALUES ('${vetOvId}', 'smk-b2-ov-${tag}@test.local', '09${String(Date.now()).slice(-7)}5', '${pwHash}', 'vet', 'active', N'BS Smoke F8', NULL);
+    `);
+    // DecidedAt khác nhau: A trước B (thứ tự gán màu phải là A rồi B, không phụ thuộc tên/ID).
+    await pool.request().query(`
+      INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedAt) VALUES
+      ('${vetOvId}', '${pOv2Id}', 'active', DATEADD(MINUTE, -10, SYSUTCDATETIME())),
+      ('${vetOvId}', '${pOv1Id}', 'active', DATEADD(MINUTE, -20, SYSUTCDATETIME()));
+    `);
+    const tVetOv = await login(`smk-b2-ov-${tag}@test.local`);
+
+    // Tại A bác sĩ chọn lịch riêng: 08:30 (trong giờ mở) và 14:00 (NGOÀI giờ mở). Tại B theo lịch cơ sở.
+    const putOv = await req(baseUrl, 'PUT', '/vet/schedule', tVetOv, {
+      providerId: pOv1Id, custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '14:00'] }]
+    });
+    assert.equal(putOv.status, 200, JSON.stringify(putOv.json));
+
+    const ov1 = await req(baseUrl, 'GET', '/vet/schedule/overview', tVetOv);
+    assert.equal(ov1.status, 200, JSON.stringify(ov1.json));
+    const ovFacs = ov1.json.data.facilities;
+    assert.deepEqual(ovFacs.map((f) => f.providerId), [pOv1Id, pOv2Id], 'thứ tự theo DecidedAt');
+    const ovA = ovFacs[0];
+    const ovB = ovFacs[1];
+    const wdSlots = (f, key) => f[key].find((d) => d.weekday === wd1).slots;
+    assert.equal(ovA.custom, true);
+    assert.deepEqual(wdSlots(ovA, 'openWeekly'), ['08:30', '09:30']);
+    assert.deepEqual(wdSlots(ovA, 'weekly'), ['08:30'], 'ô 14:00 ngoài giờ mở cửa phải bị loại khỏi weekly');
+    assert.equal(ovB.custom, false);
+    assert.equal(wdSlots(ovB, 'weekly').length, 8);
+    assert.equal(wdSlots(ovB, 'openWeekly').length, 8);
+    assert.equal(ovA.weekly.length, 7);
+    assert.equal(ovA.isPrimary, false, 'bác sĩ độc lập không có cơ sở chính');
+
+    const ov2 = await req(baseUrl, 'GET', '/vet/schedule/overview', tVetOv);
+    assert.deepEqual(ov2.json.data, ov1.json.data, 'hai lần gọi liên tiếp cho cùng kết quả (thứ tự ổn định)');
+
+    // Lịch vắng: chỉ khoảng ngày + chế độ, không lộ lý do.
+    const ovAbsDate = addDays(now.date, 6);
+    const ovAbs = await req(baseUrl, 'POST', '/vet/absences', tVetOv, { from: ovAbsDate, to: ovAbsDate, mode: 'closed', reason: 'Rieng tu overview' });
+    assert.equal(ovAbs.status, 201, JSON.stringify(ovAbs.json));
+    const ov3 = await req(baseUrl, 'GET', '/vet/schedule/overview', tVetOv);
+    assert.deepEqual(ov3.json.data.absences, [{ fromDate: ovAbsDate, toDate: ovAbsDate, mode: 'closed' }]);
+    assert.ok(!JSON.stringify(ov3.json).includes('Rieng tu overview'), 'overview không được lộ lý do vắng');
+
+    // GET /vet/facilities có isActive; khóa tạm cơ sở thứ hai → overview chỉ còn 1, rồi khôi phục.
+    const facList = await req(baseUrl, 'GET', '/vet/facilities', tVetOv);
+    assert.equal(facList.status, 200);
+    assert.ok(facList.json.data.length === 2 && facList.json.data.every((r) => r.isActive === true), 'isActive là boolean true khi cơ sở đang mở');
+    await pool.request().query(`UPDATE dbo.Providers SET IsActive = 0 WHERE ProviderId = '${pOv2Id}';`);
+    const ovLocked = await req(baseUrl, 'GET', '/vet/schedule/overview', tVetOv);
+    assert.deepEqual(ovLocked.json.data.facilities.map((f) => f.providerId), [pOv1Id], 'cơ sở IsActive = 0 bị loại');
+    const facLocked = await req(baseUrl, 'GET', '/vet/facilities', tVetOv);
+    assert.equal(facLocked.json.data.find((r) => r.providerId === pOv2Id).isActive, false);
+    await pool.request().query(`UPDATE dbo.Providers SET IsActive = 1 WHERE ProviderId = '${pOv2Id}';`);
+    const ovRestored = await req(baseUrl, 'GET', '/vet/schedule/overview', tVetOv);
+    assert.equal(ovRestored.json.data.facilities.length, 2, 'khôi phục IsActive = 1 → đủ 2 cơ sở');
+    console.log('[l] /vet/schedule/overview verified');
+
     // (k) AuditLog lengths and no user-entered reason
     const auditRows = await pool.request().query(`
       SELECT Action, TargetType, TargetId, Detail
@@ -284,13 +360,17 @@ async function run() {
     await pool.request().query(`DELETE FROM dbo.Vet_Absences WHERE VetId = '${vetId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Schedules WHERE VetId = '${vetId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId = '${vetId}';`);
+    await pool.request().query(`DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId IN (SELECT AbsenceId FROM dbo.Vet_Absences WHERE VetId = '${vetOvId}');`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Absences WHERE VetId = '${vetOvId}';`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Schedules WHERE VetId = '${vetOvId}';`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId = '${vetOvId}';`);
     if (createdBookingIds.length) {
       await pool.request().query(`DELETE FROM dbo.Bookings WHERE BookingId IN (${createdBookingIds.map((id) => `'${id}'`).join(',')});`);
     }
     await pool.request().query(`DELETE FROM dbo.Pets WHERE PetId IN ('${pet1Id}', '${pet2Id}');`);
     await pool.request().query(`DELETE FROM dbo.Services WHERE ServiceId IN ('${s1Id}', '${s1bId}', '${s2Id}');`);
     await pool.request().query(`DELETE FROM dbo.Users WHERE UserId IN (${userList});`);
-    await pool.request().query(`DELETE FROM dbo.Providers WHERE ProviderId IN ('${p1Id}', '${p2Id}');`);
+    await pool.request().query(`DELETE FROM dbo.Providers WHERE ProviderId IN ('${p1Id}', '${p2Id}', '${pOv1Id}', '${pOv2Id}');`);
 
     const after = await getCounts(pool);
     assert.deepEqual(after, baseline, `Baseline mismatch after cleanup: ${JSON.stringify({ baseline, after })}`);

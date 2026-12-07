@@ -31,6 +31,9 @@ function createFakeModels() {
   let seq = 0;
   let nextDayOffId = 1;
   let profileWrites = 0;
+  // Bộ đếm lời gọi model đọc lịch: test khẳng định số lời gọi KHÔNG tăng theo số cơ sở (overview).
+  const callCounts = {};
+  const countCall = (name) => { callCounts[name] = (callCounts[name] || 0) + 1; };
   const tick = () => new Date(Date.UTC(2026, 0, 1, 0, 0, ++seq)).toISOString();
 
   const latestWeight = (petId) => {
@@ -1472,7 +1475,25 @@ function createFakeModels() {
       }
     },
     schedule: {
+      async getForProviders(providerIds, _todayYmd = null) {
+        countCall('schedule.getForProviders');
+        const out = new Map();
+        for (const providerId of new Set(providerIds || [])) {
+          const prov = s.providers.find((p) => p.id === providerId);
+          if (!prov) continue;
+          const custom = Boolean(prov.scheduleCustom);
+          const weeklyRows = custom
+            ? s.providerSchedules
+                .filter((r) => r.providerId === providerId)
+                .sort((a, b) => a.weekday - b.weekday || a.slotTime.localeCompare(b.slotTime))
+                .map((r) => ({ Weekday: r.weekday, SlotTime: r.slotTime }))
+            : [];
+          out.set(providerId, { custom, weeklyRows });
+        }
+        return out;
+      },
       async getForProvider(providerId, fromYmd = null) {
+        countCall('schedule.getForProvider');
         const prov = s.providers.find((p) => p.id === providerId);
         const custom = Boolean(prov && prov.scheduleCustom);
         const weeklyRows = custom
@@ -1863,6 +1884,8 @@ function createFakeModels() {
   const testHelpers = {
     state: s,
     profileWriteCount: () => profileWrites,
+    callCounts,
+    resetCallCounts() { Object.keys(callCounts).forEach((k) => delete callCounts[k]); },
     seedCatalog() {
       s.providers.push(
         { id: 'clinic-a', name: 'Phòng khám A', area: 'Quận 1', type: 'clinic', isSample: true },
@@ -1900,12 +1923,14 @@ function createFakeModels() {
             providerName: p ? p.name : '',
             status: vf.status,
             isPrimary: Boolean(u && u.providerId === vf.providerId),
+            isActive: p ? (p.isActive !== false && p.active !== false) : true, // SQL thật dùng INNER JOIN nên luôn có cơ sở
             requestedAt: vf.requestedAt,
             decidedAt: vf.decidedAt || null
           };
         });
     },
     async listActiveByVet(vetId) {
+      countCall('vetFacilities.listActiveByVet');
       const ts = (x) => (x.decidedAt ? new Date(x.decidedAt).getTime() : 0);
       return s.vetFacilities
         .filter((vf) => vf.vetId === vetId && vf.status === 'active')
@@ -1995,7 +2020,24 @@ function createFakeModels() {
     }
   };
   models.vetSchedule = {
+    async getForVetFacilities(vetId, providerIds) {
+      countCall('vetSchedule.getForVetFacilities');
+      const out = new Map();
+      for (const providerId of new Set(providerIds || [])) {
+        const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === 'active');
+        if (!vf) continue;
+        const custom = Boolean(vf.scheduleCustom);
+        const weeklyRows = custom
+          ? s.vetSchedules
+            .filter((x) => x.vetId === vetId && x.providerId === providerId)
+            .map((x) => ({ Weekday: x.weekday, SlotTime: x.slotTime }))
+          : [];
+        out.set(providerId, { custom, weeklyRows });
+      }
+      return out;
+    },
     async getForVetFacility(vetId, providerId) {
+      countCall('vetSchedule.getForVetFacility');
       const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === 'active');
       if (!vf) return null;
       const p = s.providers.find((x) => x.id === providerId);
@@ -2025,6 +2067,7 @@ function createFakeModels() {
         .map((a) => ({ id: a.id, from: a.from, to: a.to, mode: a.mode, slots: [...(a.slots || [])], reason: a.reason || null }));
     },
     async listAbsenceRanges(vetId, fromYmd) {
+      countCall('vetSchedule.listAbsenceRanges');
       return s.vetAbsences
         .filter((a) => a.vetId === vetId && a.to >= fromYmd)
         .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))

@@ -107,6 +107,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/vet/facilities/requests', vet, c.vetLink.requestLink);
   r.post('/vet/facilities/:id/leave', vet, providerIdParam, c.vetLink.leaveFacility);
   r.get('/vet/schedule', vet, c.vetSchedule.getSchedule);
+  r.get('/vet/schedule/overview', vet, c.vetSchedule.getOverview);
   r.put('/vet/schedule', vet, c.vetSchedule.updateSchedule);
   r.post('/vet/absences', vet, c.vetSchedule.addAbsence);
   r.put('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.updateAbsence);

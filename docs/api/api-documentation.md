@@ -670,7 +670,7 @@ Request body:
   - Lỗi: `422` (`errors.chain` giá trị không hợp lệ; `errors.q` dài quá 100 ký tự; `errors.page`/`errors.limit`), `401` không token, `403` không phải `admin`.
   - Trang dùng endpoint này: `admin-providers.html` (cùng `PATCH …/parent` và `GET …/branches` để gán / đổi / gỡ chuỗi và xem chi nhánh).
 - **Liên kết bác sĩ (`vet`)**:
-  - `GET /api/v1/vet/facilities`: danh sách cơ sở liên kết (`providerId, providerName, status, isPrimary, requestedAt, decidedAt`).
+  - `GET /api/v1/vet/facilities`: danh sách cơ sở liên kết (`providerId, providerName, status, isPrimary, isActive, requestedAt, decidedAt`; `isActive` = cơ sở đang hoạt động, `false` khi cơ sở bị khóa — trang lịch ẩn cơ sở này).
   - `POST /api/v1/vet/facilities/requests` body `{ providerId }` → `201`. Lỗi: `404`, `409 link_pending`, `409 link_exists`, `409 too_many_requests` (tối đa 10 pending).
   - `POST /api/v1/vet/facilities/:id/leave` → `200`. Lỗi: `404`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`.
 - **Duyệt liên kết (`provider`)**:
@@ -688,6 +688,7 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 
 ### Lịch làm việc & lịch vắng của bác sĩ (`vet`)
 - `GET /api/v1/vet/schedule?providerId=` (mặc định cơ sở chính; bác sĩ độc lập không có cơ sở chính → liên kết `active` đầu tiên theo `DecidedAt` tăng dần rồi `ProviderId`, không có liên kết `active` → `404` code `no_active_link`; `providerId` chưa liên kết `active` → `404`): trả `{ providerId, providerName, custom, weekly, facilityWeekly, absences, limits }`.
+- `GET /api/v1/vet/schedule/overview` (F-8, chỉ `vet` đang `active`, chỉ đọc, không audit): lịch của bác sĩ ở MỌI cơ sở đang hoạt động để giao diện phân màu và hiện giờ trực chéo. Trả `{ facilities: [{ providerId, name, isPrimary, custom, weekly: [{ weekday, slots }], openWeekly: [{ weekday, slots }] }], absences: [{ fromDate, toDate, mode }] }`. `weekly` = lịch hiệu lực = (`custom` ? khung bác sĩ đã bật : giờ mở cửa) GIAO giờ mở cửa cơ sở; `openWeekly` = giờ mở cửa; 7 phần tử thứ 1..7, `slots` theo thứ tự khung giờ hệ thống. Thứ tự cơ sở = `DecidedAt` tăng dần rồi `ProviderId` (ổn định; giao diện gán màu theo thứ tự này). Cơ sở `IsActive = 0` bị loại; không có liên kết `active` còn hoạt động → `200` `{ facilities: [], absences: [] }`. `absences` chỉ có khoảng ngày + chế độ từ hôm nay, KHÔNG có lý do và KHÔNG có danh sách khung giờ. Số truy vấn không tăng theo số cơ sở.
 - `PUT /api/v1/vet/schedule`: body `{ providerId?, custom: boolean, weekly?: [{ weekday: 1..7, slots: ['HH:MM'] }] }`. Khi `custom: false`, xóa lịch riêng và theo lịch cơ sở. Không có `providerId` và không có cơ sở chính (bác sĩ độc lập) → `422` `errors.providerId`. Trả thêm `conflictsWithFacility` và `affectedBookings`.
 - `POST /api/v1/vet/absences`, `PUT /api/v1/vet/absences/:id`, `DELETE /api/v1/vet/absences/:id`: body `{ from, to, mode: 'closed'|'custom', slots?: ['HH:MM'], reason? }`. Giới hạn: `from..to` ≤ 60 ngày, trong 365 ngày, tối đa 200 bản ghi/bác sĩ, `reason` ≤ 200 ký tự. Lịch vắng áp dụng cho mọi cơ sở của bác sĩ.
 
@@ -701,7 +702,7 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 - `GET /api/v1/provider/vets/options`: trả bác sĩ `Vet_Facilities.Status='active'` ∧ `Users.Status='active'` (gồm bác sĩ liên kết từ cơ sở khác), kèm `isPrimary`.
 
 ### Giao diện dùng các endpoint trên (B2-FE, không đổi API)
-- `vet-schedule.html` (vai trò `vet`): `GET /vet/facilities`, `GET|PUT /vet/schedule`, `POST|PUT|DELETE /vet/absences`.
+- `vet-schedule.html` (vai trò `vet`): `GET /vet/facilities`, `GET|PUT /vet/schedule`, `GET /vet/schedule/overview` (chỉ khi có ≥ 2 cơ sở đang hoạt động; lỗi không làm hỏng trang), `POST|PUT|DELETE /vet/absences`.
   - `PUT /vet/schedule`: nhận thêm `confirmAffected` (boolean tùy chọn; sai kiểu trả `422`). Khi cắt bớt khung giờ so với lịch đang áp dụng:
     - Nếu có lịch `pending`/`confirmed` chưa qua giờ hẹn (theo `APP_TIMEZONE`) trong vòng `VET_SCHEDULE_NOTICE_DAYS` ngày tới (mặc định `7`): trả `409` mã `schedule_notice_7_days` kèm `data: { lockedBookings (<= 20 dòng { date, time, petName }), lockedTotal }`, không lưu.
     - Nếu mọi lịch bị ảnh hưởng đều sau `VET_SCHEDULE_NOTICE_DAYS` ngày và thiếu `confirmAffected: true`: trả `409` mã `schedule_affected_confirm` kèm `data: { affectedBookings (<= 20 dòng { date, time, petName }), affectedTotal }`, không lưu.

@@ -43,6 +43,42 @@ module.exports = (db) => {
     };
   }
 
+  /**
+   * Đọc theo lô lịch của bác sĩ tại nhiều cơ sở (liên kết `active`): đúng 2 truy vấn dù có bao nhiêu cơ sở.
+   * Trả Map providerId -> { custom, weeklyRows }; cơ sở không có liên kết active thì không có mặt trong Map.
+   * Hàng lịch chỉ được trả cho cơ sở `custom` (giống getForVetFacility).
+   */
+  async function getForVetFacilities(vetId, providerIds, tx = db) {
+    const result = new Map();
+    const ids = [...new Set((providerIds || []).filter((p) => typeof p === 'string' && p))];
+    if (!ids.length) return result;
+    const params = { vetId: [T.guid, vetId] };
+    ids.forEach((id, i) => { params[`p${i}`] = [T.vstr(50), id]; });
+    const inList = ids.map((_, i) => `@p${i}`).join(', ');
+    const facRows = await tx.query(
+      `SELECT ProviderId, ScheduleCustom
+       FROM dbo.Vet_Facilities
+       WHERE VetId = @vetId AND Status = 'active' AND ProviderId IN (${inList});`,
+      params
+    );
+    for (const r of facRows) {
+      result.set(r.ProviderId, { custom: Boolean(r.ScheduleCustom), weeklyRows: [] });
+    }
+    if (![...result.values()].some((v) => v.custom)) return result;
+    const slotRows = await tx.query(
+      `SELECT ProviderId, Weekday, SlotTime
+       FROM dbo.Vet_Schedules
+       WHERE VetId = @vetId AND ProviderId IN (${inList})
+       ORDER BY ProviderId, Weekday, SlotTime;`,
+      params
+    );
+    for (const r of slotRows) {
+      const entry = result.get(r.ProviderId);
+      if (entry && entry.custom) entry.weeklyRows.push({ Weekday: r.Weekday, SlotTime: r.SlotTime });
+    }
+    return result;
+  }
+
   async function saveVetSchedule(vetId, providerId, custom, weekly, tx = db) {
     await tx.exec(
       `UPDATE dbo.Vet_Facilities
@@ -453,6 +489,7 @@ module.exports = (db) => {
 
   return {
     getForVetFacility,
+    getForVetFacilities,
     saveVetSchedule,
     listAbsences,
     listAbsenceRanges,

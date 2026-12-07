@@ -9,6 +9,12 @@ module.exports = (service) => ({
       return ok(res, data);
     } catch (e) { return next(e); }
   },
+  getOverview: async (req, res, next) => {
+    try {
+      const data = await service.getOverview(req.user);
+      return ok(res, data);
+    } catch (e) { return next(e); }
+  },
   updateSchedule: async (req, res, next) => {
     try {
       const data = await service.updateSchedule(req.user, req.body);
