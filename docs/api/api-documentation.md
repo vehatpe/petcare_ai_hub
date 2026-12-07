@@ -778,7 +778,7 @@ Tệp giấy tờ lưu **riêng tư** (bảng `Vet_Documents`, kho `PRIVATE_UPLO
 
 | Route | Vai trò | Mô tả |
 | --- | --- | --- |
-| `PUT /vet/profile/documents/:type` | `vet` (active) | multipart, trường `document`. `200 { type, updatedAt }`; thay tệp thì tệp cũ bị xóa. `413 file_too_large`, `422` sai định dạng. Audit `vet_doc_upload`. |
+| `PUT /vet/profile/documents/:type` | `vet` (active) | multipart, trường `document`. `200 { type, updatedAt }`; thay tệp thì tệp cũ bị xóa. `413 file_too_large`, `422` sai định dạng. Với `license_renewal` khi đang có yêu cầu gia hạn chờ duyệt: `409 renewal_pending` (không đổi dữ liệu/tệp; các loại khác vẫn thay được). Audit `vet_doc_upload`. |
 | `GET /vet/profile/documents/:type` | `vet` | tải tệp của CHÍNH MÌNH; chưa có / tệp thất lạc → `404`. |
 | `DELETE /vet/profile/documents/:type` | `vet` | chỉ `other`, `license_renewal`. Loại bắt buộc → `422 document_required`; `license_renewal` khi đang có yêu cầu gia hạn chờ → `409 renewal_pending`. Audit `vet_doc_clear`. |
 | `GET /admin/users/:id/vet-documents/:type` | `admin` | mọi loại (kể cả `license_renewal`); người dùng không phải `vet` hoặc chưa có tệp → `404`. Audit `vet_doc_viewed`. |
@@ -796,3 +796,5 @@ Sau kiểm CCHN hết hạn và trước khi ghi, hồ sơ phải đủ: `specia
 - `GET /auth/me`, `PUT /auth/me` (vet): `vetProfile.documents: [{ type, updatedAt }]`, `profileComplete: boolean`, `missing: string[]`.
 - `GET /admin/users` (hàng vet): `documents: [{ type, updatedAt }]` (mọi loại).
 - `GET /provider/vet-links`: `documents` chỉ gồm loại cơ sở được xem và chỉ cho hàng `pending|active` (`rejected|removed` → `[]`); lấy bằng một truy vấn theo lô.
+
+**Giới hạn tốc độ (v2.1):** ba route XEM giấy tờ (`GET /vet/profile/documents/:type`, `GET /admin/users/:id/vet-documents/:type`, `GET /provider/vet-links/:vetId/documents/:type`) dùng chung `documentViewLimiter` (khóa theo người dùng, hạn mức = `ME_RATE_LIMIT_MAX` trong `RATE_LIMIT_WINDOW`); vượt → `429 rate_limited`. PUT/DELETE dùng `uploadLimiter`/không bị đếm chung.
