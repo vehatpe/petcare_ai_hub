@@ -14,7 +14,9 @@ const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { nowInTz, addDays, weekdayOf } = require('../src/utils/time');
 
-const ALL_SLOTS = ['08:30', '09:30', '10:30', '14:00', '15:00', '16:00'];
+const { TIME_SLOTS } = require('../src/utils/validators');
+
+const ALL_SLOTS = [...TIME_SLOTS];
 
 function fullWeeklyExcluding(excludeWd, excludeSlot) {
   const weekly = [];
@@ -71,8 +73,9 @@ async function main() {
   const provB = `prv_smk_n7b_${tag}`;
   const vetId = crypto.randomUUID();
   const custId = crypto.randomUUID();
-  const svcA = crypto.randomUUID();
-  const svcB = crypto.randomUUID();
+  const svcA = `smk-n7-sa-${tag}`;
+  const svcB = `smk-n7-sb-${tag}`;
+  const phoneTail = String(Date.now()).slice(-7);
   const petId = crypto.randomUUID();
   const createdBookings = [];
 
@@ -86,8 +89,8 @@ async function main() {
       .input('pa', sql.VarChar(50), provA)
       .input('pb', sql.VarChar(50), provB)
       .query(`
-        INSERT INTO dbo.Providers (ProviderId, Name, Status, IsSample) VALUES (@pa, N'Smoke N7 A', 'active', 0);
-        INSERT INTO dbo.Providers (ProviderId, Name, Status, IsSample) VALUES (@pb, N'Smoke N7 B', 'active', 0);
+        INSERT INTO dbo.Providers (ProviderId, Name, Type, Area, IsActive, IsSample) VALUES (@pa, N'Smoke N7 A', 'clinic', N'Q1', 1, 0);
+        INSERT INTO dbo.Providers (ProviderId, Name, Type, Area, IsActive, IsSample) VALUES (@pb, N'Smoke N7 B', 'clinic', N'Q2', 1, 0);
       `);
 
     const vetEmail = `vet_n7_${tag}@smoke.local`;
@@ -101,9 +104,9 @@ async function main() {
       .input('h', sql.NVarChar(255), hash)
       .query(`
         INSERT INTO dbo.Users (UserId, Email, PasswordHash, Role, FullName, Phone, ProviderId, Status)
-        VALUES (@vid, @ve, @h, 'vet', N'BS Smoke N7', '0900000071', @pa, 'active');
+        VALUES (@vid, @ve, @h, 'vet', N'BS Smoke N7', '09${phoneTail}1', @pa, 'active');
         INSERT INTO dbo.Users (UserId, Email, PasswordHash, Role, FullName, Phone, Status)
-        VALUES (@cid, @ce, @h, 'customer', N'Khách Smoke N7', '0900000072', 'active');
+        VALUES (@cid, @ce, @h, 'customer', N'Khách Smoke N7', '09${phoneTail}2', 'active');
       `);
 
     await pool.request()
@@ -116,26 +119,26 @@ async function main() {
       `);
 
     await pool.request()
-      .input('sa', sql.UniqueIdentifier, svcA)
-      .input('sb', sql.UniqueIdentifier, svcB)
+      .input('sa', sql.VarChar(50), svcA)
+      .input('sb', sql.VarChar(50), svcB)
       .input('pa', sql.VarChar(50), provA)
       .input('pb', sql.VarChar(50), provB)
       .query(`
-        INSERT INTO dbo.Services (ServiceId, ProviderId, Name, Category, Price, DurationMinutes, IsActive)
-        VALUES (@sa, @pa, N'Khám tổng quát', 'medical', 150000, 30, 1);
-        INSERT INTO dbo.Services (ServiceId, ProviderId, Name, Category, Price, DurationMinutes, IsActive)
-        VALUES (@sb, @pb, N'Khám tổng quát B', 'medical', 150000, 30, 1);
+        INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
+        VALUES (@sa, @pa, 'medical', N'Khám', N'Khám tổng quát', 150000, N'lần', 5, 1);
+        INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
+        VALUES (@sb, @pb, 'medical', N'Khám', N'Khám tổng quát B', 150000, N'lần', 5, 1);
       `);
 
     await pool.request()
       .input('pid', sql.UniqueIdentifier, petId)
       .input('cid', sql.UniqueIdentifier, custId)
       .query(`
-        INSERT INTO dbo.Pets (PetId, UserId, Name, Species, WeightKg)
-        VALUES (@pid, @cid, N'MiloN7', 'dog', 5.5);
+        INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Sex, BirthDate)
+        VALUES (@pid, @cid, N'MiloN7', 'dog', 'male', '2024-01-15');
       `);
 
-    const login = await req(baseUrl, 'POST', '/auth/login', null, { email: vetEmail, password: 'SmokePass123!' });
+    const login = await req(baseUrl, 'POST', '/auth/login', null, { identifier: vetEmail, password: 'SmokePass123!' });
     assert.equal(login.status, 200, `Login thất bại: ${login.raw}`);
     const vetToken = login.body.data.token;
 
@@ -153,15 +156,16 @@ async function main() {
         .input('cid', sql.UniqueIdentifier, custId)
         .input('pid', sql.UniqueIdentifier, petId)
         .input('prov', sql.VarChar(50), prov)
-        .input('svc', sql.UniqueIdentifier, svc)
+        .input('svc', sql.VarChar(50), svc)
+        .input('code', sql.Char(11), `BK-N7${crypto.randomBytes(3).toString('hex').toUpperCase()}`)
         .input('vid', sql.UniqueIdentifier, vet)
         .input('pvid', sql.UniqueIdentifier, prefVet)
         .input('dt', sql.Date, date)
         .input('tm', sql.VarChar(5), time)
         .input('st', sql.VarChar(20), status)
         .query(`
-          INSERT INTO dbo.Bookings (BookingId, CustomerId, PetId, ProviderId, ServiceId, VetId, PreferredVetId, PetName, ServiceName, PriceAtBooking, BookingDate, BookingTime, Status)
-          VALUES (@id, @cid, @pid, @prov, @svc, @vid, @pvid, N'MiloN7', N'Khám tổng quát', 150000, @dt, @tm, @st);
+          INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PreferredVetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status)
+          VALUES (@id, @code, @cid, @pid, @svc, @prov, @vid, @pvid, N'MiloN7', N'Khám tổng quát', N'Smoke N7', 150000, @dt, @tm, @st);
         `);
     };
 

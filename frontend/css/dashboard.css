@@ -1718,6 +1718,23 @@
   color: var(--color-dark-forest);
 }
 
+/* Ô khung giờ chưa thể tắt vì có lịch hẹn trong vòng báo trước (N7-FE) */
+.vnote-cell-warn {
+  outline: 2px solid var(--color-dark-forest);
+  outline-offset: -3px;
+  border-radius: 16px;
+  background: var(--color-surface-muted);
+}
+.vnote-cell-tag {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  text-align: center;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+}
+
 /* ---- Liên kết bác sĩ–cơ sở (B3a) ---- */
 .vfac-section {
   margin-bottom: 40px;

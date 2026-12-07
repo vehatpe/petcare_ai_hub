@@ -1370,6 +1370,37 @@ fieldset.field-set > legend {
   grid-template-columns: 1fr 1fr;
 }
 
+/* Danh sách lịch hẹn trong hộp thoại (N7-FE) */
+.vnote-list {
+  margin: 14px 0 0;
+  padding: 10px 14px 10px 32px;
+  max-height: 40vh;
+  overflow-y: auto;
+  border: var(--border-hairline);
+  border-radius: 16px;
+  background: var(--color-surface-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.vnote-list li + li {
+  margin-top: 6px;
+}
+
+.vnote-more {
+  margin: 8px 0 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-dark-forest);
+}
+
+.vnote-hint {
+  margin: 14px 0 0;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
 .pc-dialog-close-form {
   position: absolute;
   top: 14px;
