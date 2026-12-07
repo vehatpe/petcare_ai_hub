@@ -140,6 +140,27 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Giấy tờ bác sĩ (DOC-FE): nút xem theo loại đang có; thiếu loại bắt buộc → nhãn "Chưa có …".
+  function vetDocsHtml(u) {
+    const svc = window.VetDocumentService;
+    if (!svc) return '';
+    const docs = Array.isArray(u.documents) ? u.documents : [];
+    const parts = [];
+    ['practice_license', 'degree', 'other'].forEach((type) => {
+      if (svc.hasDoc(docs, type)) {
+        const d = svc.docOf(docs, type);
+        const when = Fmt.dateTime(d.updatedAt);
+        const title = when ? ` title="Cập nhật ${esc(when)}"` : '';
+        parts.push(`<button type="button" class="btn btn-outline btn-sm" data-action="view-vet-doc" data-user-id="${esc(u.id)}" data-doc-type="${esc(type)}"${title}>Xem ${esc(svc.shortLabelOf(type))}</button>`);
+      } else if (type === 'practice_license') {
+        parts.push('<span class="badge badge-muted">Chưa có CCHN</span>');
+      } else if (type === 'degree') {
+        parts.push('<span class="badge badge-muted">Chưa có bằng</span>');
+      }
+    });
+    return `<div class="vdoc-admin"><p class="pet-summary"><strong>Giấy tờ:</strong></p><div class="vdoc-btn-row">${parts.join('')}</div></div>`;
+  }
+
   function renderUserCard(u) {
     const isSelf = String(u.id).toLowerCase() === String(user.id).toLowerCase();
     const roleText = ROLE_LABEL[u.role] || u.role;
@@ -171,17 +192,25 @@ document.addEventListener('DOMContentLoaded', () => {
         + `<p class="pet-summary"><strong>Chuyên khoa:</strong> ${u.specialty ? esc(u.specialty) : unset}</p>`
         + `<p class="pet-summary"><strong>Kinh nghiệm:</strong> ${expYears}</p>`
         + `<p class="pet-summary"><strong>Bằng cấp:</strong> ${qual}</p>`
-        + `<p class="pet-summary"><strong>Giới thiệu:</strong> ${bio}</p>`;
+        + `<p class="pet-summary"><strong>Giới thiệu:</strong> ${bio}</p>`
+        + vetDocsHtml(u);
       if (u.pendingLicenseExpiresOn) {
         const newDate = esc(Fmt.dateOnly(u.pendingLicenseExpiresOn));
         const curDate = u.licenseExpiresOn ? esc(Fmt.dateOnly(u.licenseExpiresOn)) : 'Chưa khai báo';
+        const hasRenewalFile = window.VetDocumentService && window.VetDocumentService.hasDoc(u.documents, 'license_renewal');
+        // Yêu cầu tạo trước quy định "kèm tệp" không có tệp gia hạn: ghi chú rõ để admin quyết định.
+        const renewalFileUi = hasRenewalFile
+          ? `<button type="button" class="btn btn-outline btn-sm" data-action="view-vet-doc" data-user-id="${esc(u.id)}" data-doc-type="license_renewal">Xem tệp CCHN gia hạn</button>`
+          : '<p class="form-hint vdoc-legacy-note">Yêu cầu tạo trước khi bắt buộc kèm tệp</p>';
         vetProfile += `
           <div class="lic-renewal-box">
             <p class="pet-summary"><strong>Gia hạn chờ xác nhận:</strong> ${newDate} (hiện hành: ${curDate})</p>
             <div class="lic-renewal-actions">
               <button type="button" class="btn btn-primary btn-sm" data-action="approve-renewal" data-user-id="${esc(u.id)}">Xác nhận</button>
               <button type="button" class="btn btn-outline btn-sm" data-action="reject-renewal" data-user-id="${esc(u.id)}">Từ chối</button>
+              ${hasRenewalFile ? renewalFileUi : ''}
             </div>
+            ${hasRenewalFile ? '' : renewalFileUi}
           </div>`;
       }
     }
@@ -347,6 +376,22 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (err) {
         if (tab && !tab.closed) tab.close();
         Toast.error(err.message || 'Không tải được tệp giấy phép.');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (action === 'view-vet-doc') {
+      const docUserId = btn.getAttribute('data-user-id');
+      const docType = btn.getAttribute('data-doc-type');
+      if (!docUserId || !docType) return;
+      btn.disabled = true;
+      try {
+        await VetDocumentService.openDocument(() => VetDocumentService.adminView(docUserId, docType));
+      } catch (err) {
+        Toast.error(err && err.status === 404
+          ? 'Bác sĩ chưa tải tệp hoặc tệp không còn.'
+          : VetDocumentService.describeError(err, 'Không tải được tệp giấy tờ.'));
       } finally {
         btn.disabled = false;
       }

@@ -60,6 +60,8 @@
     }
   };
 
+  const VET_PROFILE_KEYS = ['licenseExpiresOn', 'orgArea', 'specialty', 'experienceYears', 'qualifications', 'bio'];
+
   /** Turns an ApiError into an AuthError the forms already know how to display. */
   function toAuthError(err) {
     if (err instanceof ApiError) {
@@ -209,6 +211,10 @@
         if (!phone) errors.phone = 'Số điện thoại Việt Nam gồm 10 số, ví dụ: 0912 345 678.';
         else body.phone = phone;
       }
+      // Hồ sơ chuyên môn của bác sĩ (và ngày gia hạn CCHN): chuyển nguyên giá trị, máy chủ là nơi kiểm cuối cùng.
+      VET_PROFILE_KEYS.forEach((key) => {
+        if (src[key] !== undefined) body[key] = src[key];
+      });
 
       if (Object.keys(errors).length) {
         throw new AuthError('validation', 'Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
