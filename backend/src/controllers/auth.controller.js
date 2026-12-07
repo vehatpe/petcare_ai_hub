@@ -7,7 +7,7 @@ module.exports = ({ authService }) => ({
     ok(res, data, data.token ? 'Đăng ký thành công.' : 'Đăng ký thành công. Tài khoản đối tác đang chờ quản trị viên phê duyệt.', 201);
   }),
   login: wrap(async (req, res) => ok(res, await authService.login(req.body), 'Đăng nhập thành công.')),
-  me: wrap(async (req, res) => ok(res, { user: authService.toSelfUser(req.user) })),
+  me: wrap(async (req, res) => ok(res, { user: await authService.getSelfUser(req.user) })),
   updateMe: wrap(async (req, res) => ok(res, await authService.updateProfile(req.user.id, req.body), 'Đã cập nhật thông tin tài khoản.')),
   changePassword: wrap(async (req, res) => {
     const data = await authService.changePassword(req.user.id, req.body);

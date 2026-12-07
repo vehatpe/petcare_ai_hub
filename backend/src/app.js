@@ -21,6 +21,7 @@ const { createProviderScheduleService } = require('./services/provider-schedule.
 const { createVetScheduleService } = require('./services/vet-schedule.service');
 const { createVetLinkService } = require('./services/vet-link.service');
 const { createStorageService } = require('./services/storage.service');
+const { createVetDocumentService } = require('./services/vet-document.service');
 const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
 
 /**
@@ -52,6 +53,8 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
 
   const resolvedStorage = storageService || createStorageService({ config });
   const deps = { models, config, clock, storageService: resolvedStorage, logger };
+  const vetDocumentService = createVetDocumentService(deps);
+  deps.vetDocumentService = vetDocumentService;
   const chatService = createChatService(deps);
   const aiRagService = createAiRagService({ ...deps, ai, chatService });
   const services = {
@@ -69,6 +72,7 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
     providerScheduleService: createProviderScheduleService(deps),
     vetScheduleService: createVetScheduleService(deps),
     vetLinkService: createVetLinkService(deps),
+    vetDocumentService,
     storageService: resolvedStorage,
     knowledgeReviewService: createKnowledgeReviewService({ ...deps, aiRagService })
   };

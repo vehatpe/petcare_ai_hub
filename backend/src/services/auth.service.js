@@ -7,6 +7,7 @@ const { validateRegister, validateProfileUpdate, validateChangePassword, normali
 const { assertImage } = require('../utils/file-sniff');
 const { nowInTz } = require('../utils/time');
 const { licenseStatus } = require('../utils/vet-license');
+const { missingForLinkRequest } = require('../utils/vet-documents');
 
 async function removeQuietly(storageService, logger, publicId, context) {
   if (!publicId || !storageService?.remove) return;
@@ -41,9 +42,12 @@ function toPublicUser(u) {
   return out;
 }
 
-function toSelfUser(u, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date, expiringDays } = {}) {
+function toSelfUser(u, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date, expiringDays, documents = [] } = {}) {
   const out = toPublicUser(u);
   if (u.role === 'vet') {
+    // Chỉ { type, updatedAt }: tuyệt đối không lộ khóa tệp / đường dẫn / mime nội bộ.
+    const docs = (documents || []).map((d) => ({ type: d.type, updatedAt: d.updatedAt }));
+    const missing = missingForLinkRequest(u, docs.map((d) => d.type));
     out.vetProfile = {
       licenseNo: u.orgLicenseNo || null,
       licenseExpiresOn: u.orgLicenseExpiresOn || null,
@@ -53,7 +57,10 @@ function toSelfUser(u, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date
       specialty: u.specialty || null,
       qualifications: u.qualifications || null,
       experienceYears: u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null,
-      bio: u.bio || null
+      bio: u.bio || null,
+      documents: docs,
+      profileComplete: missing.length === 0,
+      missing
     };
   }
   return out;
@@ -72,12 +79,17 @@ function createAuthService({ models, config, storageService, logger = console, c
 
   const dupError = (field) => conflict(DUP_MSG[field][0], { [field]: DUP_MSG[field][1] }, 'duplicate');
 
+  /** DTO của chính người dùng; với bác sĩ có thêm danh sách giấy tờ (một truy vấn). */
+  async function getSelfUser(u) {
+    const base = { todayYmd: nowInTz(clock(), config.timezone).date, expiringDays: config.vetLicenseExpiringDays };
+    if (!u || u.role !== 'vet') return toSelfUser(u, base);
+    const documents = await models.vetDocuments.listTypesByVet(u.id);
+    return toSelfUser(u, { ...base, documents });
+  }
+
   return {
     toPublicUser,
-    toSelfUser: (u) => toSelfUser(u, {
-      todayYmd: nowInTz(clock(), config.timezone).date,
-      expiringDays: config.vetLicenseExpiringDays
-    }),
+    getSelfUser,
 
     async register(input) {
       const todayYmd = nowInTz(clock(), config.timezone).date;
@@ -187,6 +199,16 @@ function createAuthService({ models, config, storageService, logger = console, c
       }
       try {
         await models.transaction(async (tx) => {
+          if (updatePayload.pendingLicenseExpiresOn !== undefined) {
+            // Gia hạn CCHN BẮT BUỘC kèm tệp mới (loại license_renewal). Khóa dòng bác sĩ rồi mới kiểm để không
+            // chạy đua với thao tác xóa tệp gia hạn.
+            const vet = await models.vetDocuments.lockVet(tx, userId);
+            const renewal = vet ? await models.vetDocuments.getRef(userId, 'license_renewal', tx) : null;
+            if (!renewal) {
+              const msg = 'Vui lòng tải tệp CCHN mới trước khi xin gia hạn.';
+              throw new AppError(422, 'renewal_document_required', msg, { licenseExpiresOn: msg });
+            }
+          }
           const res = await models.users.updateProfile(tx, userId, updatePayload);
           if (!res) throw notFound('Không tìm thấy tài khoản.');
           if (!res.changed) return;
@@ -216,9 +238,7 @@ function createAuthService({ models, config, storageService, logger = console, c
         throw err;
       }
       const updatedUser = await models.users.findById(userId);
-      return {
-        user: toSelfUser(updatedUser, { todayYmd, expiringDays: config.vetLicenseExpiringDays })
-      };
+      return { user: await getSelfUser(updatedUser) };
     },
 
     async setAvatar(userId, buffer) {

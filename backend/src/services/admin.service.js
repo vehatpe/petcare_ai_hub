@@ -4,6 +4,7 @@ const { parsePagination } = require('../utils/pagination');
 const { nowInTz, isValidYmd } = require('../utils/time');
 const { parseLegalField } = require('../utils/validators');
 const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
+const { createVetDocumentService } = require('./vet-document.service');
 
 /**
  * Tạo slug từ orgName:
@@ -48,8 +49,9 @@ const MIME_TO_EXT = {
   'image/jpeg': 'jpg'
 };
 
-function createAdminService({ models, config, storageService, clock = () => new Date() }) {
+function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null }) {
   const adminModel = models.admin;
+  const vetDocs = vetDocumentService || createVetDocumentService({ models, storageService, clock, logger });
 
   return {
     async getProviderLicenseDocument(adminUser, providerId) {
@@ -93,9 +95,15 @@ function createAdminService({ models, config, storageService, clock = () => new 
         limit
       });
       const todayYmd = nowInTz(clock(), config.timezone).date;
+      // Giấy tờ của bác sĩ: MỘT truy vấn theo lô, chỉ { type, updatedAt } (không lộ khóa tệp).
+      const docMap = await models.vetDocuments.listTypesByVets(res.users.filter((u) => u.role === 'vet').map((u) => u.id));
       res.users = res.users.map((u) => (
         u.role === 'vet'
-          ? { ...u, licenseStatus: licenseStatus(u.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays) }
+          ? {
+            ...u,
+            licenseStatus: licenseStatus(u.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays),
+            documents: docMap.get(u.id) || []
+          }
           : u
       ));
       return res;
@@ -229,7 +237,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
         throw validation('Lý do từ chối tối đa 200 ký tự.', { reason: 'Lý do từ chối tối đa 200 ký tự.' });
       }
 
-      return adminModel.transaction(async (tx) => {
+      let rejectedVet = false;
+      const result = await adminModel.transaction(async (tx) => {
+        rejectedVet = false;
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần từ chối.');
 
@@ -254,12 +264,22 @@ function createAdminService({ models, config, storageService, clock = () => new 
           detail: JSON.stringify({ reason: rejectReason })
         });
 
+        rejectedVet = user.role === 'vet';
         return {
           id: userId,
           status: 'rejected',
           rejectReason
         };
       });
+      if (rejectedVet) {
+        // Phòng hờ: hồ sơ bị từ chối không giữ giấy tờ. Việc tệp lỗi không làm hỏng quyết định đã commit.
+        try {
+          await vetDocs.purgeVetDocuments(userId);
+        } catch (_) {
+          logger?.warn?.('vet_docs_purge_failed');
+        }
+      }
+      return result;
     },
 
     async disable(adminId, userId) {
@@ -440,7 +460,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
       if (!expiresOn || !isValidYmd(expiresOn)) {
         throw validation('Ngày hết hạn xác nhận không hợp lệ (YYYY-MM-DD).', { expiresOn: 'Ngày hết hạn không hợp lệ.' });
       }
-      return adminModel.transaction(async (tx) => {
+      let replacedKey = null;
+      const result = await adminModel.transaction(async (tx) => {
+        replacedKey = null;
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng.');
         if (user.role !== 'vet') {
@@ -456,6 +478,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
         if (!ok) {
           throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'renewal_changed');
         }
+        // Tệp CCHN mới thay tệp CCHN cũ trong CÙNG transaction (yêu cầu cũ tạo trước migration 021 không có tệp).
+        const promoted = await vetDocs.promoteRenewalTx(tx, userId, clock().toISOString());
+        replacedKey = promoted.replacedKey;
         await adminModel.logAudit(tx, {
           actorUserId: adminId,
           action: 'vet_license_renew_ok',
@@ -465,10 +490,14 @@ function createAdminService({ models, config, storageService, clock = () => new 
         });
         return { id: userId, licenseExpiresOn: expiresOn, pendingLicenseExpiresOn: null };
       });
+      await vetDocs.removeFilesQuietly([replacedKey]);
+      return result;
     },
 
     async rejectLicenseRenewal(adminId, userId) {
-      return adminModel.transaction(async (tx) => {
+      let removedKey = null;
+      const result = await adminModel.transaction(async (tx) => {
+        removedKey = null;
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng.');
         if (user.role !== 'vet') {
@@ -481,6 +510,8 @@ function createAdminService({ models, config, storageService, clock = () => new 
         if (!ok) {
           throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'no_pending_renewal');
         }
+        const dropped = await vetDocs.dropRenewalTx(tx, userId);
+        removedKey = dropped.removedKey;
         await adminModel.logAudit(tx, {
           actorUserId: adminId,
           action: 'vet_license_renew_no',
@@ -490,6 +521,8 @@ function createAdminService({ models, config, storageService, clock = () => new 
         });
         return { id: userId, pendingLicenseExpiresOn: null };
       });
+      await vetDocs.removeFilesQuietly([removedKey]);
+      return result;
     },
 
     async updateVetLicense(adminId, userId, input = {}) {

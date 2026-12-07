@@ -4,6 +4,7 @@ const { nowInTz, todayInTz } = require('../utils/time');
 const { isExpiredAt, licenseStatus } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { formatWeeklyDto } = require('./provider-schedule.service');
+const { PUBLIC_TO_FACILITY, missingForLinkRequest, missingErrors } = require('../utils/vet-documents');
 
 const VALID_LINK_STATUSES = new Set(['pending', 'active', 'rejected', 'removed']);
 const MAX_PENDING_REQUESTS = 10;
@@ -34,6 +35,19 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           'license_expired',
           'Chứng chỉ hành nghề của bạn đã hết hạn. Vui lòng gia hạn trước khi gửi yêu cầu liên kết.',
           { licenseExpiresOn: 'Chứng chỉ hành nghề đã hết hạn.' }
+        );
+      }
+      // Cổng hồ sơ: phải điền đủ trường chuyên môn + hai giấy tờ bắt buộc mới được xin liên kết MỚI.
+      // Không ảnh hưởng liên kết `active` hiện có và bác sĩ do cơ sở tạo (createVet liên kết thẳng, không qua đây).
+      const docs = await models.vetDocuments.listTypesByVet(vetUser.id);
+      const missing = missingForLinkRequest(vetUser, docs.map((d) => d.type));
+      if (missing.length) {
+        throw new AppError(
+          422,
+          'profile_incomplete',
+          'Hồ sơ chưa đầy đủ. Vui lòng bổ sung trước khi gửi yêu cầu liên kết.',
+          missingErrors(missing),
+          { missing }
         );
       }
       const providerId = input && typeof input.providerId === 'string' ? input.providerId.trim() : '';
@@ -118,9 +132,16 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
       const { page, limit, offset } = parsePagination(query);
       const { rows, total } = await models.vetFacilities.listByProvider(providerUser.providerId, { ...filters, offset, limit });
       const todayYmd = nowInTz(clock(), config.timezone).date;
+      // Giấy tờ chỉ mở cho liên kết pending|active và chỉ loại cơ sở được xem; MỘT truy vấn theo lô (không N+1).
+      const visible = (r) => r.status === 'pending' || r.status === 'active';
+      const docMap = await models.vetDocuments.listTypesByVets(
+        rows.filter(visible).map((r) => r.vetId),
+        PUBLIC_TO_FACILITY
+      );
       const items = rows.map((r) => ({
         ...r,
-        licenseStatus: licenseStatus(r.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays)
+        licenseStatus: licenseStatus(r.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays),
+        documents: visible(r) ? (docMap.get(r.vetId) || []) : []
       }));
       return { items, meta: buildMeta({ page, limit, total }) };
     },
