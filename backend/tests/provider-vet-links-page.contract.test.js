@@ -145,6 +145,7 @@ test('B3a provider-vet-links page contract (e,f,g)', async (t) => {
   await t.test('(e) duyệt → ĐÚNG MỘT POST …/approve (yêu cầu dựng bằng luồng B1); dòng chuyển sang "Đang làm việc"', async () => {
     const fac = mkFac('Cơ sở Duyệt');
     const vet = mkVet('BS Xin Liên Kết');
+    app.testHelpers.completeVetProfile(vet.id); // cổng hồ sơ DOC-BE
     const req = await app.call('POST', '/vet/facilities/requests', { token: tok(vet), body: { providerId: fac.id } });
     assert.equal(req.status, 201);
     const page = await open(fac.user);

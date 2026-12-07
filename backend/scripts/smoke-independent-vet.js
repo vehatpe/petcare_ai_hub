@@ -14,6 +14,7 @@ const { loadConfig } = require('../src/config');
 const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { todayInTz, addDays } = require('../src/utils/time');
+const { completeVetProfile, addRenewalRow, deleteVetDocs } = require('./lib/vet-doc-fixture');
 
 const T = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
 
@@ -207,6 +208,7 @@ async function run() {
 
     // (f) Liên kết + lịch
     await step('f. Xin liên kết A,B → duyệt → isPrimary=false; schedule mặc định = liên kết active sớm nhất; leave bất kỳ', async () => {
+      await completeVetProfile(q, indep.id); // cổng hồ sơ DOC-BE
       assert.equal((await api('POST', '/vet/facilities/requests', { token: indep.token, body: { providerId: pB } })).status, 201);
       assert.equal((await api('POST', `/provider/vet-links/${indep.id}/approve`, { token: tok.provB, body: {} })).status, 200);
       assert.equal((await api('POST', '/vet/facilities/requests', { token: indep.token, body: { providerId: pA } })).status, 201);
@@ -369,6 +371,7 @@ async function run() {
         await q('DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId IN (SELECT AbsenceId FROM dbo.Vet_Absences WHERE VetId = @u)', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Absences WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Schedules WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
+        await deleteVetDocs(q, uid);
         await q('DELETE FROM dbo.Vet_Facilities WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
       }
       for (const pid of providerIds) {

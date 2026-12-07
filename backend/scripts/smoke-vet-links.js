@@ -13,6 +13,7 @@ const { loadConfig } = require('../src/config');
 const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { nowInTz } = require('../src/utils/time');
+const { completeVetProfile, addRenewalRow, deleteVetDocs } = require('./lib/vet-doc-fixture');
 
 function addDaysYmd(ymd, days) {
   const d = new Date(`${ymd}T00:00:00.000Z`);
@@ -171,6 +172,7 @@ async function run() {
 
     // (d) Yêu cầu liên kết -> cô lập -> duyệt -> yêu cầu lại 409
     await step('d. Vet link request -> isolation -> approve -> re-request 409', async () => {
+      await completeVetProfile((text, inputs) => { const r = pool.request(); for (const [k, [t, v]] of Object.entries(inputs || {})) r.input(k, t, v); return r.query(text); }, users.vet.id); // cổng hồ sơ DOC-BE
       assert.equal((await api('POST', '/vet/facilities/requests', { token: tok.vet, body: { providerId: pChild } })).status, 201);
       const other = await api('GET', '/provider/vet-links?status=pending', { token: tok.prov1 });
       assert.equal(other.status, 200);
@@ -372,6 +374,7 @@ async function run() {
         await q('UPDATE dbo.Providers SET ParentProviderId = NULL WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });
       }
       for (const uid of userIds) {
+        await deleteVetDocs(q, uid);
         await q('DELETE FROM dbo.Vet_Facilities WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
       }
       for (const pid of providerIds) {

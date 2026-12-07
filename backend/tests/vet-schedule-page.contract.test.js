@@ -71,6 +71,7 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
   link(vetSolo.id, 'p-vp-1'); link(vetMulti.id, 'p-vp-1'); link(vetFac3.id, 'p-vp-3'); link(vetAbs.id, 'p-vp-1');
 
   // Liên kết cơ sở thứ hai bằng luồng B1: bác sĩ gửi yêu cầu, cơ sở duyệt.
+  app.testHelpers.completeVetProfile(vetMulti.id); // cổng hồ sơ DOC-BE
   const reqRes = await app.call('POST', '/vet/facilities/requests', { token: tok(vetMulti), body: { providerId: 'p-vp-2' } });
   assert.ok([200, 201].includes(reqRes.status), `request link: ${reqRes.status}`);
   const apv = await app.call('POST', `/provider/vet-links/${vetMulti.id}/approve`, { token: tok(prov2), body: {} });

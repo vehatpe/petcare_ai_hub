@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startTestApp } = require('./helpers/harness');
+const { createFakeStorageService } = require('./helpers/fake-storage');
 const { addDaysYmd, nowInTz } = require('../src/utils/time');
 
 const NOW = new Date('2026-06-10T03:00:00.000Z');
@@ -11,8 +12,22 @@ function today() {
   return nowInTz(NOW, 'Asia/Ho_Chi_Minh').date;
 }
 
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n', 'ascii');
+
+/** DOC-BE: gia hạn CCHN phải kèm tệp mới — tải tệp loại license_renewal TRƯỚC khi gửi yêu cầu. */
+async function uploadRenewalFile(h, token) {
+  const fd = new FormData();
+  fd.append('document', new Blob([PDF], { type: 'application/pdf' }), 'cchn-moi.pdf');
+  const res = await fetch(`${h.baseUrl}/vet/profile/documents/license_renewal`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}` },
+    body: fd
+  });
+  assert.equal(res.status, 200);
+}
+
 test('V1-BE: vet registration requires valid licenseExpiresOn; PUT /auth/me & admin renewal & expiry blocking', async () => {
-  const h = await startTestApp({ now: NOW.toISOString() });
+  const h = await startTestApp({ now: NOW.toISOString(), storageService: createFakeStorageService() });
   try {
     const t = today();
     const nextYear = addDaysYmd(t, 365);
@@ -93,6 +108,7 @@ test('V1-BE: vet registration requires valid licenseExpiresOn; PUT /auth/me & ad
     assert.equal(lockRes.status, 422);
     assert.ok(lockRes.body.errors.orgLicenseNo);
 
+    await uploadRenewalFile(h, vetToken);
     const rawBio = '<img src=x onerror=alert(1)> Bác sĩ chuyên khoa';
     const updRes = await h.call('PUT', '/auth/me', {
       token: vetToken,

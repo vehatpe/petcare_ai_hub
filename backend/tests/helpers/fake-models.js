@@ -10,11 +10,12 @@ const { buildMeta } = require('../../src/utils/pagination');
 const { isBookingHoldingVet, isVetAbsentAt, REASSIGN_NOTE, REASSIGN_NOTES } = require('../../src/utils/vet-availability');
 const { weekdayOf } = require('../../src/utils/time');
 const { isExpiredAt } = require('../../src/utils/vet-license');
+const { DOC_TYPES } = require('../../src/utils/vet-documents');
 
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -379,6 +380,7 @@ function createFakeModels() {
           vetFacilities: clone(s.vetFacilities),
           vetSchedules: clone(s.vetSchedules),
           vetAbsences: clone(s.vetAbsences),
+          vetDocuments: clone(s.vetDocuments),
           seq
         };
         try {
@@ -406,6 +408,7 @@ function createFakeModels() {
           s.vetFacilities = snapshot.vetFacilities;
           s.vetSchedules = snapshot.vetSchedules;
           s.vetAbsences = snapshot.vetAbsences;
+          s.vetDocuments = snapshot.vetDocuments;
           seq = snapshot.seq;
           throw err;
         }
@@ -1898,6 +1901,22 @@ function createFakeModels() {
     async addStaff(role, { id, email, phone, passwordHash, fullName = 'Bác sĩ Test' }) {
       await models.users.create({ id, role, status: 'active', fullName, email, phone, passwordHash, orgName: null, orgType: null, createdAt: tick() });
     },
+    /**
+     * Fixture "làm đủ hồ sơ" để vượt cổng `profile_incomplete`: điền trường chuyên môn (nếu còn thiếu) và chèn
+     * dòng Vet_Documents với khóa GIẢ (không có tệp thật). Không dùng cho test kiểm đọc tệp.
+     */
+    completeVetProfile(vetId, { types = ['practice_license', 'degree'] } = {}) {
+      const u = s.users.find((x) => x.id === vetId);
+      if (!u) throw new Error(`completeVetProfile: không có bác sĩ ${vetId}`);
+      if (!u.specialty) u.specialty = 'Nội khoa thú y';
+      if (!u.qualifications) u.qualifications = 'Bác sĩ thú y';
+      if (u.experienceYears === undefined || u.experienceYears === null) u.experienceYears = 3;
+      for (const type of types) {
+        if (!s.vetDocuments.some((d) => d.vetId === vetId && d.type === type)) {
+          s.vetDocuments.push({ vetId, type, key: `vet-docs/fixture-${vetId}-${type}.pdf`, mime: 'application/pdf', updatedAt: tick() });
+        }
+      }
+    },
     async queryAuditLogs(filter = {}) {
       let logs = s.auditLogs.slice();
       if (filter.action) logs = logs.filter((l) => l.action === filter.action);
@@ -1906,6 +1925,61 @@ function createFakeModels() {
     }
   };
   models._state = s;
+  const docOrder = (a, b) => DOC_TYPES.indexOf(a.type) - DOC_TYPES.indexOf(b.type);
+  models.vetDocuments = {
+    async listTypesByVet(vetId) {
+      countCall('vetDocuments.listTypesByVet');
+      return s.vetDocuments.filter((d) => d.vetId === vetId).map((d) => ({ type: d.type, updatedAt: d.updatedAt })).sort(docOrder);
+    },
+    async listTypesByVets(vetIds, types = DOC_TYPES) {
+      countCall('vetDocuments.listTypesByVets');
+      const out = new Map();
+      const ids = new Set((vetIds || []).filter(Boolean));
+      for (const d of s.vetDocuments) {
+        if (!ids.has(d.vetId) || !types.includes(d.type)) continue;
+        if (!out.has(d.vetId)) out.set(d.vetId, []);
+        out.get(d.vetId).push({ type: d.type, updatedAt: d.updatedAt });
+      }
+      for (const list of out.values()) list.sort(docOrder);
+      return out;
+    },
+    async getRef(vetId, type) {
+      const d = s.vetDocuments.find((x) => x.vetId === vetId && x.type === type);
+      return d ? { key: d.key, mime: d.mime, updatedAt: d.updatedAt } : null;
+    },
+    async lockVet(tx, vetId) { // eslint-disable-line no-unused-vars
+      const u = s.users.find((x) => x.id === vetId);
+      return u ? { role: u.role, status: u.status, pendingLicenseExpiresOn: u.pendingLicenseExpiresOn || null } : null;
+    },
+    async upsert(tx, vetId, type, { key, mime, at }) { // eslint-disable-line no-unused-vars
+      if (!DOC_TYPES.includes(type)) {
+        const err = new Error('The UPDATE/INSERT statement conflicted with the CHECK constraint \"CK_VetDocuments_Type\".');
+        err.number = 547;
+        throw err;
+      }
+      const existing = s.vetDocuments.find((x) => x.vetId === vetId && x.type === type);
+      if (existing) {
+        const prev = { key: existing.key };
+        existing.key = key;
+        existing.mime = mime;
+        existing.updatedAt = at;
+        return prev;
+      }
+      s.vetDocuments.push({ vetId, type, key, mime, updatedAt: at });
+      return null;
+    },
+    async remove(tx, vetId, type) { // eslint-disable-line no-unused-vars
+      const i = s.vetDocuments.findIndex((x) => x.vetId === vetId && x.type === type);
+      if (i === -1) return null;
+      const [d] = s.vetDocuments.splice(i, 1);
+      return { key: d.key };
+    },
+    async removeAll(vetId) {
+      const keys = s.vetDocuments.filter((x) => x.vetId === vetId).map((x) => x.key);
+      s.vetDocuments = s.vetDocuments.filter((x) => x.vetId !== vetId);
+      return keys;
+    }
+  };
   models.vetFacilities = {
     async getFacilitySummary(providerId) {
       const p = s.providers.find((x) => x.id === providerId);
