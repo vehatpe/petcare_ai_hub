@@ -20,7 +20,7 @@ module.exports = (db) => ({
 
   async listByVet(vetId, runner = db) {
     const rows = await runner.query(
-      `SELECT vf.ProviderId, p.Name AS ProviderName, vf.Status, vf.RequestedAt, vf.DecidedAt,
+      `SELECT vf.ProviderId, p.Name AS ProviderName, p.IsActive, vf.Status, vf.RequestedAt, vf.DecidedAt,
               CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
        FROM dbo.Vet_Facilities vf
        INNER JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
@@ -34,6 +34,7 @@ module.exports = (db) => ({
       providerName: r.ProviderName,
       status: r.Status,
       isPrimary: Boolean(r.IsPrimary),
+      isActive: Boolean(r.IsActive),
       requestedAt: iso(r.RequestedAt),
       decidedAt: iso(r.DecidedAt)
     }));
