@@ -1,13 +1,22 @@
 /**
  * PetCare AI Hub - Confirm Dialog (native <dialog>, focus handled by the browser)
- * Dialog.confirm({ title, text, confirmLabel, danger }) -> Promise<boolean>
+ * Dialog.confirm({ title, text, confirmLabel, cancelLabel, danger, items, moreText, note, hideCancel }) -> Promise<boolean>
+ *   items:      mảng chuỗi hiển thị thành danh sách (được escape, an toàn với dữ liệu người dùng)
+ *   moreText:   dòng phụ dưới danh sách (vd. "và còn 3 lịch khác")
+ *   note:       đoạn gợi ý cuối hộp thoại
+ *   hideCancel: hộp thoại thông báo chỉ có một nút (kết quả luôn là false khi đóng bằng Esc/nền)
  */
 (function () {
   'use strict';
 
+  const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  // Tự chứa (không phụ thuộc Fmt) vì Dialog được nạp ở nhiều trang.
+  const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
+
   const Dialog = {
-    confirm({ title, text, confirmLabel = 'Xác nhận', cancelLabel = 'Giữ lại', danger = false }) {
+    confirm({ title, text, confirmLabel = 'Xác nhận', cancelLabel = 'Giữ lại', danger = false, items, moreText, note, hideCancel = false }) {
       return new Promise((resolve) => {
+        const hasItems = Array.isArray(items) && items.length > 0;
         const dlg = document.createElement('dialog');
         dlg.className = 'pc-dialog';
         dlg.setAttribute('aria-labelledby', 'confirmTitle');
@@ -16,14 +25,20 @@
           <div class="pc-dialog-body">
             <h2 id="confirmTitle"></h2>
             <p id="confirmText"></p>
-            <div class="pc-dialog-actions pc-dialog-actions-row">
-              <button type="button" class="btn btn-outline" data-act="cancel"></button>
+            ${hasItems ? '<ul class="vnote-list" id="confirmList"></ul>' : ''}
+            ${hasItems && moreText ? '<p class="vnote-more" id="confirmMore"></p>' : ''}
+            ${note ? '<p class="vnote-hint" id="confirmNote"></p>' : ''}
+            <div class="pc-dialog-actions${hideCancel ? '' : ' pc-dialog-actions-row'}">
+              ${hideCancel ? '' : '<button type="button" class="btn btn-outline" data-act="cancel"></button>'}
               <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-act="ok"></button>
             </div>
           </div>`;
         dlg.querySelector('#confirmTitle').textContent = title;
         dlg.querySelector('#confirmText').textContent = text;
-        dlg.querySelector('[data-act="cancel"]').textContent = cancelLabel;
+        if (hasItems) dlg.querySelector('#confirmList').innerHTML = items.map((it) => `<li>${escHtml(it)}</li>`).join('');
+        if (hasItems && moreText) dlg.querySelector('#confirmMore').textContent = moreText;
+        if (note) dlg.querySelector('#confirmNote').textContent = note;
+        if (!hideCancel) dlg.querySelector('[data-act="cancel"]').textContent = cancelLabel;
         dlg.querySelector('[data-act="ok"]').textContent = confirmLabel;
 
         let result = false;
@@ -50,7 +65,8 @@
 
         document.body.appendChild(dlg);
         dlg.showModal();
-        dlg.querySelector('[data-act="cancel"]').focus(); // safe default for destructive actions
+        // Mặc định focus nút an toàn (Hủy); hộp thoại chỉ có một nút thì focus nút đó.
+        dlg.querySelector(hideCancel ? '[data-act="ok"]' : '[data-act="cancel"]').focus();
       });
     }
   };

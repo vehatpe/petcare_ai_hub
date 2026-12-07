@@ -28,6 +28,9 @@
   let weeklyErrors = {};
   let weeklyNotice = null;
   let conflicts = [];
+  // N7: ô (thứ|giờ) có lịch hẹn bị khóa bởi quy tắc báo trước; token chống kết quả muộn khi đổi cơ sở/tải lại.
+  let lockedCells = new Set();
+  let viewToken = 0;
 
   let addFormOpen = false;
   let addForm = createEmptyAddForm();
@@ -118,6 +121,40 @@
     return SLOT_TIMES.filter((s) => (slots || []).includes(s));
   }
 
+  /** Thứ của ngày YYYY-MM-DD theo quy ước máy chủ: 1 = Thứ Hai … 7 = Chủ Nhật; null nếu ngày không hợp lệ. */
+  function weekdayOfIso(isoDate) {
+    const d = Fmt.parseDate(isoDate);
+    if (!d) return null;
+    const day = d.getDay();
+    return day === 0 ? 7 : day;
+  }
+
+  function cellKey(weekday, time) {
+    return `${weekday}|${time}`;
+  }
+
+  function bookingLines(list) {
+    return (list || []).map((b) => `${Fmt.dateShort(b.date) || b.date} · ${b.time} · ${b.petName || 'Thú cưng'}`);
+  }
+
+  function moreLine(total, shown) {
+    const rest = Number(total || 0) - shown;
+    return rest > 0 ? `và còn ${rest} lịch khác` : '';
+  }
+
+  function markLockedCells(list) {
+    lockedCells = new Set();
+    (list || []).forEach((b) => {
+      const wd = weekdayOfIso(b.date);
+      if (wd && SLOT_TIMES.includes(b.time)) lockedCells.add(cellKey(wd, b.time));
+    });
+  }
+
+  function focusSaveButton() {
+    const btn = rootEl.querySelector('[data-action="save-weekly"]');
+    if (btn && !btn.disabled && typeof btn.focus === 'function') btn.focus();
+  }
+
   // ---------- Render ----------
 
   function renderFacilityPicker() {
@@ -184,7 +221,9 @@
                   ${SLOT_TIMES.map((slot) => {
                     const on = (w.slots || []).includes(slot);
                     const closed = !open.has(slot);
+                    const warn = editable && lockedCells.has(cellKey(w.weekday, slot));
                     const tag = closed ? '<span class="vsched-closed-tag">Cơ sở đóng</span>' : '';
+                    const warnTag = warn ? '<span class="vnote-cell-tag">Có lịch hẹn</span>' : '';
                     if (!editable) {
                       return `
                         <td class="sched-slot-cell">
@@ -193,12 +232,12 @@
                         </td>`;
                     }
                     return `
-                      <td class="sched-slot-cell">
+                      <td class="sched-slot-cell${warn ? ' vnote-cell-warn' : ''}">
                         <label class="sched-chip${on ? ' is-on' : ''}">
-                          <input type="checkbox" class="visually-hidden" data-action="toggle-slot" data-weekday="${esc(w.weekday)}" data-slot="${esc(slot)}" aria-label="${esc(`${w.label} ${slot}${closed ? ' (cơ sở đóng)' : ''}`)}"${on ? ' checked' : ''}>
+                          <input type="checkbox" class="visually-hidden" data-action="toggle-slot" data-weekday="${esc(w.weekday)}" data-slot="${esc(slot)}" aria-label="${esc(`${w.label} ${slot}${closed ? ' (cơ sở đóng)' : ''}${warn ? ' (có lịch hẹn trong vòng báo trước, chưa thể tắt)' : ''}`)}"${on ? ' checked' : ''}>
                           <span>${esc(slot)}</span>
                         </label>
-                        ${tag}
+                        ${tag}${warnTag}
                       </td>`;
                   }).join('')}
                   ${editable ? `
@@ -532,7 +571,9 @@
   }
 
   function resetTransientState() {
+    savingWeekly = false; // một yêu cầu lưu đang bay của màn hình cũ bị bỏ (token), không được khóa nút ở màn hình mới
     conflicts = [];
+    lockedCells = new Set();
     weeklyNotice = null;
     affectedNotice = null;
     addFormOpen = false;
@@ -544,6 +585,7 @@
   }
 
   async function loadAll() {
+    viewToken += 1; // mọi yêu cầu lưu đang bay trước đó trở thành "cũ"
     await Panel.load(rootEl, async () => {
       let list = activeFacilities(await VetScheduleService.getFacilities());
       facilities = list;
@@ -588,38 +630,99 @@
     await loadAll();
   }
 
+  function describeLocked(err) {
+    const d = (err && err.data) || {};
+    const list = Array.isArray(d.lockedBookings) ? d.lockedBookings : [];
+    return { list, total: Number(d.lockedTotal) || list.length };
+  }
+
+  function describeAffected(err) {
+    const d = (err && err.data) || {};
+    const list = Array.isArray(d.affectedBookings) ? d.affectedBookings : [];
+    return { list, total: Number(d.affectedTotal) || list.length };
+  }
+
   async function handleSaveWeekly() {
     if (savingWeekly || !isWeeklyDirty() || !selectedProviderId) return;
+    const view = viewToken;
     weeklyErrors = {};
     conflicts = [];
     weeklyNotice = null;
+    lockedCells = new Set();
     savingWeekly = true;
+    let usedDialog = false;
     render();
     try {
       const body = draftCustom
         ? { providerId: selectedProviderId, custom: true, weekly: draftWeekly.map((w) => ({ weekday: w.weekday, slots: [...(w.slots || [])] })) }
         : { providerId: selectedProviderId, custom: false };
-      const res = await VetScheduleService.update(body);
+      let res;
+      try {
+        res = await VetScheduleService.update(body);
+      } catch (err) {
+        if (view !== viewToken) return;
+        if (!(err && err.status === 409 && err.code === 'schedule_affected_confirm')) throw err;
+        // Lịch ở xa (> số ngày báo trước) bị ảnh hưởng: hỏi xác nhận rồi gửi lại CÙNG dữ liệu.
+        usedDialog = true;
+        const { list, total } = describeAffected(err);
+        const ok = await Dialog.confirm({
+          title: 'Các lịch hẹn sẽ bị ảnh hưởng',
+          text: 'Các lịch này vẫn thuộc về bạn. Bạn xác nhận đã (hoặc sẽ) báo cơ sở điều phối lại?',
+          items: bookingLines(list),
+          moreText: moreLine(total, list.length),
+          confirmLabel: 'Vẫn lưu lịch',
+          cancelLabel: 'Quay lại chỉnh',
+          danger: true
+        });
+        if (view !== viewToken || !ok) return;
+        res = await VetScheduleService.update({ ...body, confirmAffected: true });
+      }
+      if (view !== viewToken) return;
       savedData.custom = Boolean(res.custom);
       savedData.weekly = res.weekly || savedData.weekly;
       seedDraft(savedData);
       conflicts = res.conflictsWithFacility || [];
-      weeklyNotice = res.affectedBookings > 0 ? { affectedBookings: res.affectedBookings } : null;
-      Toast.show({ title: 'Đã lưu lịch làm việc', message: 'Lịch làm việc hằng tuần đã được cập nhật.', type: 'success' });
+      const affected = typeof res.affectedTotal === 'number' ? res.affectedTotal : (Number(res.affectedBookings) || 0);
+      weeklyNotice = affected > 0 ? { affectedBookings: affected } : null;
+      Toast.show({
+        title: 'Đã lưu lịch làm việc',
+        message: 'Lịch làm việc hằng tuần đã được cập nhật.' + (affected > 0 ? ` Có ${affected} lịch hẹn bị ảnh hưởng — cơ sở sẽ được nhắc điều phối lại.` : ''),
+        type: 'success'
+      });
     } catch (err) {
+      if (view !== viewToken) return;
       if (err && err.status === 404) {
         savingWeekly = false;
         await handleLinkGone(err);
         return;
       }
-      if (err && err.status === 422 && err.errors) {
+      if (err && err.status === 409 && err.code === 'schedule_notice_7_days') {
+        // Không lưu. Giữ nguyên lưới của bác sĩ để họ khôi phục các khung bị khóa.
+        usedDialog = true;
+        const { list, total } = describeLocked(err);
+        markLockedCells(list);
+        weeklyErrors = { _global: err.message };
+        render();
+        await Dialog.confirm({
+          title: 'Chưa thể tắt các khung giờ này',
+          text: err.message || 'Có lịch hẹn sắp tới nằm trong các khung giờ bạn định tắt.',
+          items: bookingLines(list),
+          moreText: moreLine(total, list.length),
+          note: 'Hãy liên hệ cơ sở để điều phối lại các ca này trước.',
+          confirmLabel: 'Đã hiểu',
+          hideCancel: true
+        });
+      } else if (err && err.status === 422 && err.errors) {
         weeklyErrors = { ...err.errors, _global: err.message };
       } else {
         weeklyErrors = { _global: (err && err.message) || 'Không thể lưu lịch làm việc.' };
       }
     } finally {
       savingWeekly = false;
-      if (savedData) render();
+      if (view === viewToken && savedData) {
+        render();
+        if (usedDialog) focusSaveButton();
+      }
     }
   }
 
@@ -762,6 +865,7 @@
       row.slots = t.checked
         ? sortSlots([...row.slots, slot])
         : row.slots.filter((s) => s !== slot);
+      if (t.checked) lockedCells.delete(cellKey(row.weekday, slot));
       render();
       return;
     }
@@ -824,7 +928,7 @@
       if (row) { row.slots = []; render(); }
       return;
     }
-    if (action === 'reset-weekly') { seedDraft(savedData); render(); return; }
+    if (action === 'reset-weekly') { seedDraft(savedData); lockedCells = new Set(); render(); return; }
     if (action === 'save-weekly') { handleSaveWeekly(); return; }
     if (action === 'dismiss-weekly-notice') { weeklyNotice = null; render(); return; }
 
