@@ -8,6 +8,7 @@
   const Pager = window.Pager;
   const AuthService = window.AuthService;
   const ProviderVetLinkService = window.ProviderVetLinkService;
+  const VetDocumentService = window.VetDocumentService;
   const esc = (v) => Fmt.esc(v);
 
   const PAGE_SIZE = 20;
@@ -144,6 +145,38 @@
       </div>`;
   }
 
+  // Giấy tờ bác sĩ (DOC-FE): chỉ liên kết pending|active; nhãn đủ/thiếu TÍNH TỪ `documents` (không bịa số liệu).
+  function docsBlock(link) {
+    if (!VetDocumentService || (link.status !== 'pending' && link.status !== 'active')) return '';
+    const docs = Array.isArray(link.documents) ? link.documents : [];
+    const missing = VetDocumentService.REQUIRED_TYPES.filter((t) => !VetDocumentService.hasDoc(docs, t));
+    const summary = missing.length
+      ? `<span class="badge badge-warning">Thiếu: ${esc(missing.map((t) => VetDocumentService.labelOf(t)).join(', '))}</span>`
+      : '<span class="badge badge-success">Đủ giấy tờ bắt buộc</span>';
+    const decided = link.decidedAt ? Date.parse(link.decidedAt) : NaN;
+    const items = VetDocumentService.FACILITY_TYPES
+      .filter((t) => VetDocumentService.hasDoc(docs, t))
+      .map((t) => {
+        const d = VetDocumentService.docOf(docs, t);
+        const updated = Fmt.dateOnly(d.updatedAt);
+        const late = !Number.isNaN(decided) && Date.parse(d.updatedAt) > decided
+          ? '<span class="badge badge-info">Cập nhật sau khi duyệt liên kết</span>'
+          : '';
+        return `
+          <div class="vdoc-fac-item" role="listitem">
+            <strong>${esc(VetDocumentService.labelOf(t))}</strong>
+            ${updated ? `<span class="vdoc-fac-date">Cập nhật ${esc(updated)}</span>` : ''}
+            ${late}
+            <button type="button" class="btn btn-outline btn-sm" data-action="view-vet-doc" data-vet-id="${esc(link.vetId)}" data-doc-type="${esc(t)}">Xem ${esc(VetDocumentService.shortLabelOf(t))}</button>
+          </div>`;
+      }).join('');
+    return `
+      <div class="vdoc-fac">
+        <p class="vlink-line"><strong>Giấy tờ:</strong> ${summary}</p>
+        ${items ? `<div class="vdoc-fac-list" role="list" aria-label="Giấy tờ đã tải">${items}</div>` : ''}
+      </div>`;
+  }
+
   function rowHtml(link) {
     const view = STATUS_VIEW[link.status] || { label: String(link.status || ''), badge: 'badge-mint' };
     const licView = LICENSE_VIEW[link.licenseStatus] || LICENSE_VIEW.unknown;
@@ -169,6 +202,7 @@
           <p class="vlink-line"><strong>Kinh nghiệm:</strong> ${expText}</p>
           <p class="vlink-line"><strong>Bằng cấp:</strong> ${qualText}</p>
           ${bioBlock(link)}
+          ${docsBlock(link)}
           ${contactLine(link)}
           <p class="pet-summary">${esc(dateLine(link))}</p>
         </div>
@@ -383,6 +417,22 @@
     fetchSchedule();
   }
 
+  async function viewVetDoc(btn) {
+    const vetId = btn.dataset.vetId;
+    const type = btn.dataset.docType;
+    if (!vetId || !type || !VetDocumentService) return;
+    btn.disabled = true;
+    try {
+      await VetDocumentService.openDocument(() => VetDocumentService.facilityView(vetId, type));
+    } catch (err) {
+      setNotice(err && err.status === 404
+        ? 'Không còn quyền hoặc tệp không còn.'
+        : VetDocumentService.describeError(err, 'Không tải được tệp giấy tờ.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   if (rootEl) {
     rootEl.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
@@ -411,6 +461,10 @@
       }
       if (action === 'view-schedule') {
         openScheduleDialog(btn.dataset.vetId, btn);
+        return;
+      }
+      if (action === 'view-vet-doc') {
+        viewVetDoc(btn);
         return;
       }
       if (action === 'approve-link' || action === 'reject-link' || action === 'remove-link') {

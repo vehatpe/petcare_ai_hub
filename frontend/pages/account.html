@@ -134,10 +134,20 @@
                 </div>
                 <p class="form-alert form-alert-info vprof-pending-note" id="vetProfPendingNote" hidden></p>
 
+                <div class="form-group vdoc-renewal" id="vetRenewalBox">
+                  <label class="form-label" for="vetProfRenewalFile">Gia hạn: tệp CCHN mới</label>
+                  <input class="form-control" id="vetProfRenewalFile" type="file" accept="application/pdf,image/png,image/jpeg" aria-describedby="vetRenewalState vetProfRenewalFile-error">
+                  <p class="form-hint" id="vetRenewalState" aria-live="polite"></p>
+                  <p class="field-error" id="vetProfRenewalFile-error" role="alert" hidden></p>
+                  <div class="vdoc-renewal-actions">
+                    <button type="button" class="btn btn-outline btn-sm" id="vetRenewalClearBtn" hidden>Xóa tệp gia hạn</button>
+                  </div>
+                </div>
+
                 <div class="form-group">
                   <label class="form-label" for="vetProfLicenseExpires">Gia hạn: ngày hết hạn mới</label>
                   <input class="form-control" id="vetProfLicenseExpires" name="licenseExpiresOn" type="date" aria-describedby="vetProfLicenseExpires-desc vetProfLicenseExpires-error">
-                  <p class="form-hint" id="vetProfLicenseExpires-desc">Ngày mới chỉ có hiệu lực sau khi quản trị viên xác nhận.</p>
+                  <p class="form-hint" id="vetProfLicenseExpires-desc">Cần tệp CCHN mới kèm theo. Ngày mới chỉ có hiệu lực sau khi quản trị viên xác nhận.</p>
                   <p class="field-error" id="vetProfLicenseExpires-error" role="alert" hidden></p>
                 </div>
 
@@ -178,6 +188,14 @@
                   <button class="btn btn-outline" id="vetProfRevertBtn" type="button" disabled>Hoàn tác</button>
                 </div>
               </form>
+            </section>
+
+            <section class="acct-card vdoc-card" id="vetDocsCard" aria-labelledby="vetDocsTitle" hidden>
+              <h2 id="vetDocsTitle">Hồ sơ giấy tờ</h2>
+              <div id="vetDocsStatus" class="vdoc-status" role="status"></div>
+              <ul class="vdoc-list" id="vetDocsBody"></ul>
+              <p class="form-hint vdoc-note">Chỉ quản trị viên và cơ sở bạn xin liên kết mới xem được các tệp này. Định dạng PDF, PNG hoặc JPG, tối đa 5 MB.</p>
+              <p class="vdoc-live" id="vetDocsLive" aria-live="polite"></p>
             </section>
 
             <section class="acct-card" aria-labelledby="securityTitle">
@@ -248,6 +266,7 @@
   <script src="../js/components/panel.js"></script>
   <script src="../js/config/api.config.js"></script>
   <script src="../js/services/auth.service.js"></script>
+  <script src="../js/services/vet-document.service.js"></script>
   <script src="../js/components/auth-gate.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/account-vet.js"></script>
