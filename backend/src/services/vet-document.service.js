@@ -71,6 +71,14 @@ function createVetDocumentService({ models, storageService, clock = () => new Da
           if (!vet || vet.role !== 'vet' || vet.status !== 'active') {
             throw forbidden('Tài khoản bác sĩ chưa được kích hoạt hoặc đang bị khóa.');
           }
+          // Yêu cầu gia hạn đang chờ đã gắn với tệp admin sẽ xem: không cho thay tệp gia hạn (loại khác vẫn thay được).
+          if (type === 'license_renewal' && vet.pendingLicenseExpiresOn) {
+            throw conflict(
+              'Đang có yêu cầu gia hạn chờ duyệt nên không thể thay tệp gia hạn.',
+              undefined,
+              'renewal_pending'
+            );
+          }
           const prev = await docModel.upsert(tx, vetUser.id, type, { key: newKey, mime: detected.mime, at });
           prevKey = prev ? prev.key : null;
           await models.audit.log({

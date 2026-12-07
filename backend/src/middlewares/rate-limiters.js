@@ -72,7 +72,17 @@ function createRateLimiters(config) {
     handler
   });
 
-  return { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter };
+  // 7. Document view limiter (3 route XEM giấy tờ bác sĩ): keyed by user ID (placed after authenticate), max = meMax
+  const documentViewLimiter = rateLimit({
+    windowMs: config.rateLimit.windowMs,
+    max: config.rateLimit.meMax,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.id || req.ip,
+    handler
+  });
+
+  return { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter };
 }
 
 module.exports = { createRateLimiters };
