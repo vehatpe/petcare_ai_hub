@@ -13,6 +13,7 @@ const { loadConfig } = require('../src/config');
 const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { nowInTz, addDays, weekdayOf } = require('../src/utils/time');
+const { completeVetProfile, addRenewalRow, deleteVetDocs } = require('./lib/vet-doc-fixture');
 
 async function getCounts(pool) {
   const r = await pool.request().query(`
@@ -210,6 +211,7 @@ async function run() {
     console.log('[e] Pending hold & cancel release verified');
 
     // (f) Link vet to p2; busy at p1 -> vet_busy at p2
+    await completeVetProfile((text, inputs) => { const r = pool.request(); for (const [k, [t, v]] of Object.entries(inputs || {})) r.input(k, t, v); return r.query(text); }, vetId); // cổng hồ sơ DOC-BE
     const reqLink = await req(baseUrl, 'POST', '/vet/facilities/requests', tVet, { providerId: p2Id });
     assert.equal(reqLink.status, 201);
     const appLink = await req(baseUrl, 'POST', `/provider/vet-links/${vetId}/approve`, tProv2, {});
@@ -359,6 +361,7 @@ async function run() {
     await pool.request().query(`DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId IN (SELECT AbsenceId FROM dbo.Vet_Absences WHERE VetId = '${vetId}');`);
     await pool.request().query(`DELETE FROM dbo.Vet_Absences WHERE VetId = '${vetId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Schedules WHERE VetId = '${vetId}';`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Documents WHERE VetId = '${vetId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId = '${vetId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId IN (SELECT AbsenceId FROM dbo.Vet_Absences WHERE VetId = '${vetOvId}');`);
     await pool.request().query(`DELETE FROM dbo.Vet_Absences WHERE VetId = '${vetOvId}';`);

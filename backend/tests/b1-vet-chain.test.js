@@ -42,7 +42,7 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
 
   it('vet-facility links, privacy, primary guard, and global vet_slot_taken', async () => {
     const fixedNow = new Date('2026-12-03T05:00:00.000Z');
-    const { app, state, config } = createTestApp({ clock: () => fixedNow });
+    const { app, state, config, testHelpers } = createTestApp({ clock: () => fixedNow });
     state.providers.push(
       { id: 'p-1', name: 'Clinic 1', isActive: true, isSample: false },
       { id: 'p-2', name: 'Clinic 2', isActive: true, isSample: false }
@@ -51,6 +51,7 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
     const prov2 = { id: '22222222-2222-4222-8222-222222222222', role: 'provider', providerId: 'p-2', status: 'active', fullName: 'P2' };
     const vet1 = { id: '33333333-3333-4333-8333-333333333331', role: 'vet', providerId: 'p-1', status: 'active', fullName: 'Vet One', phone: '0909', email: 'v@test.local' };
     state.users.push(prov1, prov2, vet1);
+    testHelpers.completeVetProfile(vet1.id); // cổng hồ sơ DOC-BE: làm đủ hồ sơ trước khi xin liên kết
     state.vetFacilities.push({ vetId: vet1.id, providerId: 'p-1', status: 'active', requestedAt: '2026-12-01T00:00:00.000Z', decidedAt: '2026-12-01T00:00:00.000Z' });
 
     const p1Tok = makeToken(prov1, config);
@@ -101,13 +102,14 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
   });
 
   it('audit.log for all 5 vet-link actions uses 36-char vetId and JSON detail even with 50-char providerId', async () => {
-    const { app, state, config } = createTestApp();
+    const { app, state, config, testHelpers } = createTestApp();
     const longPid = 'p-' + 'x'.repeat(48); // length 50
     assert.equal(longPid.length, 50);
     state.providers.push({ id: longPid, name: 'Long Clinic', isActive: true, isSample: false });
     const prov = { id: '22222222-2222-4222-8222-222222222229', role: 'provider', providerId: longPid, status: 'active', fullName: 'P Long' };
     const vet = { id: '33333333-3333-4333-8333-333333333339', role: 'vet', providerId: 'p-other', status: 'active', fullName: 'Vet Long' };
     state.users.push(prov, vet);
+    testHelpers.completeVetProfile(vet.id); // cổng hồ sơ DOC-BE
 
     const pTok = makeToken(prov, config);
     const vTok = makeToken(vet, config);

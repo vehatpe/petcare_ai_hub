@@ -102,6 +102,7 @@ async function run() {
         });
         await q('DELETE FROM dbo.Vet_Absences WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Schedules WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
+        await q('DELETE FROM dbo.Vet_Documents WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Facilities WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('UPDATE dbo.Vet_Facilities SET DecidedBy = NULL WHERE DecidedBy = @u', { u: [sql.UniqueIdentifier, uid] });
         await q("IF OBJECT_ID('dbo.KnowledgeChunks', 'U') IS NOT NULL UPDATE dbo.KnowledgeChunks SET ReviewedBy = NULL WHERE ReviewedBy = @u", { u: [sql.UniqueIdentifier, uid] });

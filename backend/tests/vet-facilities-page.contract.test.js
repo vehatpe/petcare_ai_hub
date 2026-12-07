@@ -73,6 +73,7 @@ test('B3a vet-facilities page contract (b,c,d,f,g)', async (t) => {
     seq += 1;
     const u = { id: uid(seq), role: 'vet', status: 'active', fullName: name, email: `vf${seq}@b3a.test`, phone: `09400000${String(seq).padStart(2, '0')}`, providerId };
     state.users.push(u);
+    app.testHelpers.completeVetProfile(u.id); // cổng hồ sơ DOC-BE: bác sĩ đủ hồ sơ mới được xin liên kết
     return u;
   };
   const tok = (u) => makeToken(u, app.config);

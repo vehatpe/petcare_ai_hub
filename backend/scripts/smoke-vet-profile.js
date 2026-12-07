@@ -14,6 +14,7 @@ const { loadConfig } = require('../src/config');
 const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { todayInTz, addDays } = require('../src/utils/time');
+const { completeVetProfile, addRenewalRow, deleteVetDocs } = require('./lib/vet-doc-fixture');
 
 const T = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
 const ymd = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : d ? String(d).slice(0, 10) : null);
@@ -218,7 +219,7 @@ async function run() {
       for (const bad of [today, day(400), day(365 * 16)]) {
         assert.equal((await api('PUT', '/auth/me', { token: tok.vet1, body: { licenseExpiresOn: bad } })).status, 422, bad);
       }
-      const r = await api('PUT', '/auth/me', { token: tok.vet1, body: { licenseExpiresOn: day(800) } });
+      const r = (await addRenewalRow(q, users.vet1.id), await api('PUT', '/auth/me', { token: tok.vet1, body: { licenseExpiresOn: day(800) } }));
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.data.user.vetProfile.pendingLicenseExpiresOn, day(800));
       assert.equal(r.data.user.vetProfile.licenseExpiresOn, day(400));
@@ -237,7 +238,7 @@ async function run() {
       assert.equal(ymd(u1.OrgLicenseExpiresOn), day(800)); assert.equal(u1.PendingLicenseExpiresOn, null);
       const none = await api('POST', `/admin/users/${users.vet1.id}/license-renewal/approve`, { token: tok.admin, body: { expiresOn: day(800) } });
       assert.equal(none.status, 409); assert.equal(none.body.code, 'no_pending_renewal');
-      assert.equal((await api('PUT', '/auth/me', { token: tok.vet1, body: { licenseExpiresOn: day(900) } })).status, 200);
+      assert.equal(((await addRenewalRow(q, users.vet1.id), await api('PUT', '/auth/me', { token: tok.vet1, body: { licenseExpiresOn: day(900) } }))).status, 200);
       assert.equal((await api('POST', `/admin/users/${users.vet1.id}/license-renewal/reject`, { token: tok.admin, body: {} })).status, 200);
       const u2 = await getUser(users.vet1.id);
       assert.equal(ymd(u2.OrgLicenseExpiresOn), day(800)); assert.equal(u2.PendingLicenseExpiresOn, null);
@@ -282,6 +283,7 @@ async function run() {
       assert.equal((await api('PATCH', `/bookings/${b2.data.id}/vet`, { token: tok.provA, body: { vetId: users.vet2.id } })).status, 200, 'vet NULL hạn phải gán được');
       assert.equal((await api('PATCH', `/bookings/${b2.data.id}/vet`, { token: tok.provA, body: { vetId: null } })).status, 200, 'vetId null luôn được');
 
+      await completeVetProfile(q, users.vet1.id);
       const link = await api('POST', '/vet/facilities/requests', { token: tok.vet1, body: { providerId: pB } });
       assert.equal(link.status, 422, JSON.stringify(link.body)); assert.equal(link.body.code, 'license_expired');
 
@@ -292,7 +294,7 @@ async function run() {
       assert.equal(row.needsReassign, true); assert.equal(row.reassignReason, 'license_expired');
       assert.ok(nr.data.summary.needsReassign >= 1);
 
-      assert.equal((await api('PUT', '/auth/me', { token: tok.vet1, body: { licenseExpiresOn: day(1000) } })).status, 200);
+      assert.equal(((await addRenewalRow(q, users.vet1.id), await api('PUT', '/auth/me', { token: tok.vet1, body: { licenseExpiresOn: day(1000) } }))).status, 200);
       assert.equal((await api('GET', '/auth/me', { token: tok.vet1 })).data.user.vetProfile.licenseStatus, 'expired');
       assert.equal((await api('POST', `/admin/users/${users.vet1.id}/license-renewal/approve`, { token: tok.admin, body: { expiresOn: day(1000) } })).status, 200);
       const nr2 = await api('GET', '/provider/bookings?needsReassign=1', { token: tok.provA });
@@ -316,6 +318,7 @@ async function run() {
 
     await step('i. Hạn NULL: không bị chặn, licenseStatus=unknown', async () => {
       assert.equal((await api('GET', '/auth/me', { token: tok.vet2 })).data.user.vetProfile.licenseStatus, 'unknown');
+      await completeVetProfile(q, users.vet2.id);
       const link = await api('POST', '/vet/facilities/requests', { token: tok.vet2, body: { providerId: pB } });
       assert.equal(link.status, 201, JSON.stringify(link.body));
       await q(`DELETE FROM dbo.Vet_Facilities WHERE VetId = @v AND ProviderId = @p`, { v: [sql.UniqueIdentifier, users.vet2.id], p: [sql.VarChar(50), pB] });
@@ -370,6 +373,7 @@ async function run() {
         await q('DELETE FROM dbo.Vet_Absences WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] }).catch(() => {});
         await q('DELETE FROM dbo.Vet_Schedules WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Facilities WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
+        await deleteVetDocs(q, uid);
       }
       for (const pid of providerIds) {
         await q('DELETE FROM dbo.Vet_Facilities WHERE ProviderId = @p', { p: [sql.VarChar(50), pid] });

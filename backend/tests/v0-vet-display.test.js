@@ -144,7 +144,7 @@ test('V0 (b) licenseNo/area ở mọi trạng thái; email/phone CHỈ khi activ
       assert.equal(row.phone, null, `phone phải null ở ${status}`);
     }
     // Không có trường nhạy cảm nào khác
-    assert.deepEqual(Object.keys(row).sort(), ['area', 'bio', 'decidedAt', 'email', 'experienceYears', 'isPrimary', 'licenseExpiresOn', 'licenseNo', 'licenseStatus', 'phone', 'qualifications', 'requestedAt', 'specialty', 'status', 'vetId', 'vetName']);
+    assert.deepEqual(Object.keys(row).sort(), ['area', 'bio', 'decidedAt', 'documents', 'email', 'experienceYears', 'isPrimary', 'licenseExpiresOn', 'licenseNo', 'licenseStatus', 'phone', 'qualifications', 'requestedAt', 'specialty', 'status', 'vetId', 'vetName']);
     const raw = JSON.stringify(r.body);
     assert.ok(!/passwordHash|password|birth|licenseDoc/i.test(raw), 'không lộ mật khẩu/giấy tờ khác');
   }

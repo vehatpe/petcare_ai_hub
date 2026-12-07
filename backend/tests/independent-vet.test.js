@@ -38,6 +38,7 @@ async function setup() {
     const reg = await app.call('POST', '/auth/register', { body });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
     const row = state.users.find((u) => u.email === body.email);
+    app.testHelpers.completeVetProfile(row.id); // cổng hồ sơ DOC-BE: làm đủ hồ sơ để được xin liên kết
     if (approve) {
       const ap = await app.call('POST', `/admin/users/${row.id}/approve`, { token: t.admin, body: {} });
       assert.equal(ap.status, 200, JSON.stringify(ap.body));
