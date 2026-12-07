@@ -8,6 +8,7 @@
   const AuthService = window.AuthService;
   const Catalog = window.Catalog;
   const VetLinkService = window.VetLinkService;
+  const VetDocumentService = window.VetDocumentService;
   const esc = (v) => Fmt.esc(v);
 
   const RESULT_LIMIT = 20;
@@ -28,11 +29,15 @@
   const resultsEl = document.getElementById('facilityResults');
   const searchEl = document.getElementById('facilitySearch');
   const noticeEl = document.getElementById('vfacNotice');
+  const profileNoticeEl = document.getElementById('vfacProfileNotice');
   const refreshBtn = document.getElementById('refreshVetFacilitiesBtn');
 
   let links = [];
   let providers = null;
   let vetProfile = null;
+  let linksLoaded = false;
+  // Khóa hồ sơ còn thiếu do SERVER báo (422 profile_incomplete); null = server chưa báo thiếu.
+  let serverMissing = null;
   let query = '';
   const busy = new Set();
 
@@ -45,6 +50,27 @@
 
   function isLicenseExpired() {
     return Boolean(vetProfile && vetProfile.licenseStatus === 'expired');
+  }
+
+  // Hồ sơ chưa đủ (theo hồ sơ đã biết hoặc theo lần từ chối gần nhất của server): khóa nút xin liên kết MỚI.
+  function isProfileIncomplete() {
+    return serverMissing !== null || Boolean(vetProfile && vetProfile.profileComplete === false);
+  }
+
+  function missingKeys() {
+    if (serverMissing !== null) return serverMissing;
+    return vetProfile && Array.isArray(vetProfile.missing) ? vetProfile.missing : [];
+  }
+
+  function renderProfileNotice() {
+    if (!profileNoticeEl) return;
+    if (!isProfileIncomplete()) {
+      profileNoticeEl.innerHTML = '';
+      return;
+    }
+    const labels = missingKeys().map((k) => (VetDocumentService ? VetDocumentService.missingLabel(k) : String(k)));
+    const detail = labels.length ? `: ${labels.join(', ')}` : '';
+    profileNoticeEl.innerHTML = `<div class="form-alert form-alert-warning" id="vfacProfileAlert" role="alert">Hồ sơ chưa đầy đủ${esc(detail)}. <a href="account.html#vetDocsCard">Bổ sung hồ sơ</a></div>`;
   }
 
   function fold(text) {
@@ -85,7 +111,7 @@
       return `<button type="button" class="btn btn-outline btn-sm" data-action="leave-facility" data-provider-id="${id}">Rời cơ sở</button>`;
     }
     if (link.status === 'pending') return '<p class="form-hint vfac-note">Đang chờ cơ sở duyệt</p>';
-    const disabled = busy.has(link.providerId) ? ' disabled' : '';
+    const disabled = (busy.has(link.providerId) || isProfileIncomplete()) ? ' disabled' : '';
     return `<button type="button" class="btn btn-secondary btn-sm" data-action="resend-request" data-provider-id="${id}"${disabled}>Gửi lại yêu cầu</button>`;
   }
 
@@ -116,6 +142,7 @@
   }
 
   function renderList() {
+    renderProfileNotice();
     if (!links.length) {
       listEl.innerHTML = `
         <div class="empty-state">
@@ -141,7 +168,7 @@
       const data = await VetLinkService.list();
       links = Array.isArray(data) ? data : [];
       return links;
-    }, renderList, { loading: 'Đang tải danh sách cơ sở…' });
+    }, () => { linksLoaded = true; renderList(); }, { loading: 'Đang tải danh sách cơ sở…' });
   }
 
   // ---------- Khối "Gửi yêu cầu liên kết" ----------
@@ -183,7 +210,7 @@
               ${sameArea ? '<span class="badge badge-info lic-same-area">Cùng khu vực</span>' : ''}
               ${p.area ? `<span class="pet-summary">${esc(p.area)}</span>` : ''}
             </div>
-            <button type="button" class="btn btn-primary btn-sm" data-action="request-link" data-provider-id="${esc(p.id)}"${(busy.has(p.id) || expired) ? ' disabled' : ''}>Gửi yêu cầu</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="request-link" data-provider-id="${esc(p.id)}"${(busy.has(p.id) || expired || isProfileIncomplete()) ? ' disabled' : ''}>Gửi yêu cầu</button>
           </li>`;
         }).join('')}
       </ul>`;
@@ -210,7 +237,11 @@
       await VetLinkService.request(providerId);
       Toast.show({ title: 'Đã gửi yêu cầu', message: `Đã gửi yêu cầu liên kết tới ${name || 'cơ sở'}.`, type: 'success' });
     } catch (err) {
-      if (err && err.code === 'license_expired' && noticeEl) {
+      if (err && err.code === 'profile_incomplete') {
+        // Server là nguồn cuối: hiện khối nhắc từ `data.missing` và dừng trạng thái chờ của nút.
+        serverMissing = err.data && Array.isArray(err.data.missing) ? err.data.missing : [];
+        renderProfileNotice();
+      } else if (err && err.code === 'license_expired' && noticeEl) {
         noticeEl.innerHTML = `${esc(err.message || 'CCHN đã hết hạn.')} <a href="account.html">Cập nhật gia hạn tại Tài khoản</a>.`;
         noticeEl.hidden = false;
       } else {
@@ -269,23 +300,31 @@
     setNotice('');
     loadLinks();
     loadProviders(true);
+    refreshProfile();
   }
   if (refreshBtn) refreshBtn.addEventListener('click', reloadAll);
+
+  // Làm mới hồ sơ từ server (CCHN hết hạn, hồ sơ đủ/thiếu); lỗi mạng giữ hồ sơ trong phiên.
+  function refreshProfile() {
+    if (!AuthService || typeof AuthService.refresh !== 'function') return Promise.resolve();
+    return Promise.resolve(AuthService.refresh()).then((me) => {
+      if (me && me.vetProfile) {
+        vetProfile = me.vetProfile;
+        if (vetProfile.profileComplete === true) serverMissing = null;
+        renderProfileNotice();
+        if (linksLoaded) renderList(); else paintResults();
+      }
+    }).catch(() => {});
+  }
 
   if (AuthService && typeof AuthService.currentUser === 'function') {
     const user = AuthService.currentUser();
     if (!user || user.role !== 'vet') return;
     vetProfile = user.vetProfile || null;
   }
-  if (AuthService && typeof AuthService.getMe === 'function') {
-    AuthService.getMe().then((me) => {
-      if (me && me.vetProfile) {
-        vetProfile = me.vetProfile;
-        paintResults();
-      }
-    }).catch(() => {});
-  }
+  renderProfileNotice();
 
   loadLinks();
   loadProviders(false);
+  refreshProfile();
 })();

@@ -2553,3 +2553,156 @@
     transition: none;
   }
 }
+
+/* DOC-FE: hồ sơ giấy tờ của bác sĩ (tiền tố vdoc-) */
+.vdoc-status {
+  margin-bottom: var(--space-4);
+}
+.vdoc-status-ok,
+.vdoc-status-missing {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+}
+.vdoc-status-ok {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+.vdoc-status-missing {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  margin-bottom: var(--space-2);
+}
+.vdoc-missing-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+}
+.vdoc-missing-link {
+  color: var(--color-info);
+  text-decoration: underline;
+  margin-left: var(--space-1);
+}
+.vdoc-list {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.vdoc-row {
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+}
+.vdoc-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.vdoc-name {
+  color: var(--text-primary);
+}
+.vdoc-meta {
+  margin: var(--space-1) 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.vdoc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.vdoc-actions .btn {
+  min-height: 44px;
+}
+.vdoc-file {
+  max-width: 100%;
+}
+.vdoc-hint,
+.vdoc-note,
+.vdoc-live {
+  margin: var(--space-2) 0 0;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+.vdoc-error {
+  margin-top: var(--space-2);
+}
+.vdoc-renewal-actions {
+  margin-top: var(--space-2);
+}
+.vdoc-renewal-actions .btn {
+  min-height: 44px;
+}
+.vdoc-admin {
+  margin-top: var(--space-2);
+}
+.vdoc-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.vdoc-btn-row .btn {
+  min-height: 44px;
+}
+.vdoc-legacy-note {
+  margin: var(--space-2) 0 0;
+}
+.vdoc-fac {
+  margin-top: var(--space-2);
+}
+.vdoc-fac-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.vdoc-fac-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.vdoc-fac-item .btn {
+  min-height: 44px;
+}
+.vdoc-fac-date {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+@media (max-width: 480px) {
+  .vdoc-actions .btn,
+  .vdoc-fac-item .btn {
+    flex: 1 1 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vdoc-row,
+  .vdoc-actions .btn {
+    transition: none;
+  }
+}
+.form-alert-warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  border-color: var(--color-warning);
+}
+.badge-muted {
+  background-color: var(--color-surface-muted);
+  color: var(--text-muted);
+  border: var(--border-hairline);
+}
+.vdoc-card {
+  scroll-margin-top: var(--space-7);
+}
+.vdoc-renewal {
+  margin-bottom: var(--space-3);
+}
