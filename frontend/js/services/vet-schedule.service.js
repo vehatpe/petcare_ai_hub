@@ -10,6 +10,10 @@
     get(providerId) {
       return Api.get('/vet/schedule', providerId ? { providerId } : undefined);
     },
+    /** Lịch hiệu lực + giờ mở cửa ở MỌI cơ sở đang hoạt động (chỉ đọc) để phân màu và hiện giờ trực chéo. */
+    getOverview() {
+      return Api.get('/vet/schedule/overview');
+    },
     update(body) {
       return Api.put('/vet/schedule', body);
     },

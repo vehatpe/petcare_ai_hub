@@ -66,6 +66,42 @@ module.exports = (db) => {
     return { custom, weeklyRows, daysOff };
   }
 
+  /**
+   * Đọc theo lô giờ mở cửa hằng tuần của nhiều cơ sở: đúng 2 truy vấn dù có bao nhiêu cơ sở.
+   * Trả Map providerId -> { custom, weeklyRows } (cơ sở không tồn tại thì không có trong Map).
+   * Chỉ lấy mẫu tuần; ngày nghỉ ngoại lệ không thuộc bản tổng quan nên `todayYmd` chỉ để đồng bộ chữ ký
+   * với getForProvider và không dùng.
+   */
+  async function getForProviders(providerIds, todayYmd = null) {
+    void todayYmd;
+    const result = new Map();
+    const ids = [...new Set((providerIds || []).filter((p) => typeof p === 'string' && p))];
+    if (!ids.length) return result;
+    const params = {};
+    ids.forEach((id, i) => { params[`p${i}`] = [T.vstr(50), id]; });
+    const inList = ids.map((_, i) => `@p${i}`).join(', ');
+    const provRows = await db.query(
+      `SELECT ProviderId, ScheduleCustom FROM dbo.Providers WHERE ProviderId IN (${inList});`,
+      params
+    );
+    for (const r of provRows) {
+      result.set(r.ProviderId, { custom: Boolean(r.ScheduleCustom), weeklyRows: [] });
+    }
+    if (![...result.values()].some((v) => v.custom)) return result;
+    const slotRows = await db.query(
+      `SELECT ProviderId, Weekday, SlotTime
+       FROM dbo.ProviderSchedules
+       WHERE ProviderId IN (${inList})
+       ORDER BY ProviderId, Weekday, SlotTime;`,
+      params
+    );
+    for (const r of slotRows) {
+      const entry = result.get(r.ProviderId);
+      if (entry && entry.custom) entry.weeklyRows.push({ Weekday: r.Weekday, SlotTime: r.SlotTime });
+    }
+    return result;
+  }
+
   async function insertSlots(dayOffId, slots, tx) {
     for (const slot of slots) {
       await tx.exec(
@@ -109,6 +145,7 @@ module.exports = (db) => {
 
   return {
     getForProvider,
+    getForProviders,
     listDaysOff,
     addDaysOff,
 

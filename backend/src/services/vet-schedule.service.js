@@ -163,6 +163,50 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
     };
   }
 
+  /**
+   * Tổng quan lịch của bác sĩ ở MỌI cơ sở đang hoạt động (chỉ đọc) để giao diện phân màu và hiện giờ trực chéo.
+   * Số truy vấn không tăng theo số cơ sở: listActiveByVet + 2 truy vấn theo lô + 1 truy vấn lịch vắng.
+   * weekly = lịch hiệu lực = (custom ? khung bác sĩ bật : giờ mở cửa) GIAO với giờ mở cửa cơ sở (đúng isVetSlotOpen).
+   * Thứ tự cơ sở = thứ tự listActiveByVet (DecidedAt tăng dần rồi ProviderId) vì giao diện gán màu theo thứ tự này.
+   */
+  async function getOverview(actor) {
+    const today = todayInTz(clock(), config.timezone);
+    const links = (await models.vetFacilities.listActiveByVet(actor.id)).filter((l) => l.isActive);
+    if (!links.length) return { facilities: [], absences: [] };
+
+    const providerIds = links.map((l) => l.providerId);
+    const [vetMap, facMap, absenceRanges] = await Promise.all([
+      models.vetSchedule.getForVetFacilities(actor.id, providerIds),
+      models.schedule.getForProviders(providerIds, today),
+      models.vetSchedule.listAbsenceRanges(actor.id, today)
+    ]);
+
+    const facilities = links.map((link) => {
+      const fac = facMap.get(link.providerId) || { custom: false, weeklyRows: [] };
+      const vet = vetMap.get(link.providerId) || { custom: false, weeklyRows: [] };
+      const openWeekly = formatWeeklyDto(fac.custom, fac.weeklyRows);
+      const vetWeekly = formatWeeklyDto(vet.custom, vet.weeklyRows);
+      const weekly = openWeekly.map((day, i) => {
+        const own = new Set(vetWeekly[i].slots);
+        const slots = vet.custom ? day.slots.filter((s) => own.has(s)) : [...day.slots];
+        return { weekday: day.weekday, slots };
+      });
+      return {
+        providerId: link.providerId,
+        name: link.name,
+        isPrimary: Boolean(actor.providerId) && actor.providerId === link.providerId,
+        custom: Boolean(vet.custom),
+        weekly,
+        openWeekly: openWeekly.map((day) => ({ weekday: day.weekday, slots: [...day.slots] }))
+      };
+    });
+
+    return {
+      facilities,
+      absences: absenceRanges.map((a) => ({ fromDate: a.fromDate, toDate: a.toDate, mode: a.mode }))
+    };
+  }
+
   async function updateSchedule(actor, body) {
     const providerId = await resolveProviderId(actor, body?.providerId, { forWrite: true });
     const { errors, value } = validateScheduleInput(body);
@@ -362,7 +406,7 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
     return { id: absenceId };
   }
 
-  return { getSchedule, updateSchedule, addAbsence, updateAbsence, removeAbsence };
+  return { getSchedule, getOverview, updateSchedule, addAbsence, updateAbsence, removeAbsence };
 }
 
 module.exports = { createVetScheduleService, VET_LIMITS };
