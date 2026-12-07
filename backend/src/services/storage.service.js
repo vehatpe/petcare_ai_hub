@@ -7,7 +7,7 @@ const { AppError, validation } = require('../utils/errors');
 
 const ALLOWED_FOLDERS = new Set(['pets', 'avatars']);
 const ALLOWED_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp']);
-const ALLOWED_PRIVATE_FOLDERS = new Set(['licenses']);
+const ALLOWED_PRIVATE_FOLDERS = new Set(['licenses', 'vet-docs']);
 const ALLOWED_PRIVATE_EXTS = new Set(['pdf', 'png', 'jpg', 'jpeg']);
 const SAFE_PUBLIC_ID = /^[a-z0-9/_.-]+$/i;
 
