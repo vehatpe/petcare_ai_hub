@@ -79,7 +79,7 @@ function makeEl(id) {
       const wanted = [...sel.matchAll(/\[data-action="([^"]+)"\]/g)].map((m) => m[1]);
       return wanted.includes(el.dataset.action) ? el : null;
     },
-    focus() {}, remove() { this.removed = true; }, appendChild(c) { return c; }
+    focus() {}, click() { this.clicks = (this.clicks || 0) + 1; }, remove() { this.removed = true; }, appendChild(c) { return c; }
   };
   return el;
 }
@@ -92,7 +92,7 @@ function makeEl(id) {
  * @param opts.now     Date cố định cho `new Date()` trong trang
  * @param opts.fetchOverride (method,url,init) => Response|null|throw
  */
-async function openPage(app, { html, session, search = '', now, fetchOverride, settleMs = 250 }) {
+async function openPage(app, { html, session, search = '', now, fetchOverride, settleMs = 250, withOpen = false }) {
   const htmlPath = path.join(FRONTEND, 'pages', html);
   const elements = new Map();
   const created = [];
@@ -101,6 +101,7 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
   const docListeners = new Map();
   const store = new Map();
   const calls = [];
+  const openedTabs = [];
   if (session) store.set('petcare_session', JSON.stringify(session));
 
   const document = {
@@ -142,11 +143,20 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
     dispatchEvent() {},
     CustomEvent: class { constructor(t) { this.type = t; } },
     FormData: globalThis.FormData,
-    setTimeout, clearTimeout, URL, URLSearchParams,
+    // Hẹn giờ dài (vd. thu hồi blob URL sau 60 giây) không được giữ tiến trình test sống.
+    setTimeout: (fn, ms, ...a) => { const h = setTimeout(fn, ms, ...a); if (ms >= 10000 && h && h.unref) h.unref(); return h; },
+    clearTimeout, URL, URLSearchParams,
     fetch: async (url, init = {}) => {
       const method = (init.method || 'GET').toUpperCase();
       const fullUrl = String(url).startsWith('/') ? `${origin}${url}` : String(url);
-      calls.push({ method, url: fullUrl, body: init.body ? JSON.parse(init.body) : null });
+      const isForm = typeof FormData !== 'undefined' && init.body instanceof FormData;
+      calls.push({
+        method,
+        url: fullUrl,
+        body: init.body && !isForm ? JSON.parse(init.body) : null,
+        // multipart: chỉ ghi tên trường + đặc điểm tệp (không giữ nội dung)
+        form: isForm ? [...init.body.entries()].map(([name, v]) => ({ name, isFile: typeof v !== 'string', size: v && v.size, type: v && v.type })) : null
+      });
       if (fetchOverride) {
         const res = await fetchOverride(method, fullUrl, init);
         if (res) return res;
@@ -154,6 +164,13 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
       return globalThis.fetch(fullUrl, init);
     }
   };
+  if (withOpen) {
+    windowObj.open = () => {
+      const tab = { closed: false, location: { href: '' }, close() { this.closed = true; } };
+      openedTabs.push(tab);
+      return tab;
+    };
+  }
   windowObj.window = windowObj;
   windowObj.globalThis = windowObj;
   Object.assign(windowObj, {
@@ -194,7 +211,7 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
   const modals = () => kids.filter((k) => !k.removed && k._html.includes('data-modal-confirm'));
 
   return {
-    el, fire, click, settle, calls, store, dialogs, toastTitles, toastMessages, modals,
+    el, fire, click, settle, calls, openedTabs, store, dialogs, toastTitles, toastMessages, modals,
     getCalls: (method, part) => calls.filter((c) => (!method || c.method === method) && (!part || c.url.includes(part)))
   };
 }
