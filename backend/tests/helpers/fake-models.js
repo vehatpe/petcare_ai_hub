@@ -2223,6 +2223,17 @@ function createFakeModels() {
         (!slotSet || slotSet.has(b.time))
       ).length;
     },
+    async listAffectedBookingsForAbsence(vetId, fromYmd, toYmd, mode, slots) {
+      const slotSet = mode === 'custom' ? new Set(slots || []) : null;
+      return s.bookings
+        .filter((b) => isBookingHoldingVet(b, vetId) && (b.status === 'pending' || b.status === 'confirmed')
+          && b.date >= fromYmd && b.date <= toYmd && (!slotSet || slotSet.has(b.time)))
+        .sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id))
+        .map((b) => {
+          const prov = s.providers.find((p) => p.id === b.providerId);
+          return { bookingId: b.id, ownerId: b.ownerId, providerId: b.providerId, providerName: prov ? prov.name : null, date: b.date, time: b.time };
+        });
+    },
     async getVetAvailabilityData(vetId, providerId, date) {
       const u = s.users.find((x) => x.id === vetId && x.role === 'vet' && x.status === 'active');
       if (!u) return null;
@@ -2344,6 +2355,10 @@ function createFakeModels() {
       const before = s.notifications.length;
       s.notifications = s.notifications.filter((n) => !((rb && n.isRead && n.createdAt < rb) || (ab && n.createdAt < ab)));
       return before - s.notifications.length;
+    },
+    async listProviderUserIdsLinkedToVet(vetId) {
+      const pids = new Set(s.vetFacilities.filter((vf) => vf.vetId === vetId && vf.status === 'active').map((vf) => vf.providerId));
+      return s.users.filter((u) => u.role === 'provider' && u.status === 'active' && pids.has(u.providerId)).map((u) => u.id);
     },
     async filterActiveUserIds(userIds) {
       const ids = [...new Set((userIds || []).filter(Boolean).map((v) => String(v).toLowerCase()))].slice(0, 100);

@@ -18,6 +18,16 @@ const sampleParams = {
   [NOTIFICATION_TYPES.SYSTEM_TEST_BOOKING]: {
     bookingId: BOOKING_ID, serviceName: 'Khám tổng quát', providerName: 'Phòng khám A', dateText: '15/06/2026', timeText: '09:30'
   },
+  'vetlink.requested': { vetName: 'BS Minh', providerName: 'Phòng khám A', vetId: BOOKING_ID },
+  'vetlink.approved': { providerName: 'Phòng khám A' },
+  'vetlink.rejected': { providerName: 'Phòng khám A' },
+  'vetlink.removed': { audience: 'vet', providerName: 'Phòng khám A', vetName: 'BS Minh', vetId: BOOKING_ID },
+  'vet.registered': { kind: 'vet', subjectName: 'BS Minh' },
+  'vetdoc.renewal_submitted': { vetName: 'BS Minh', vetId: BOOKING_ID },
+  'vetdoc.renewal_approved': { expiresText: '15/06/2030' },
+  'vetdoc.renewal_rejected': {},
+  'vetdoc.practice_license_replaced': { vetName: 'BS Minh', vetId: BOOKING_ID },
+  'schedule.absence_affected': { audience: 'customer', absenceId: BOOKING_ID, providerName: 'Phòng khám A', whenList: ['15/06/2026 09:30', '16/06/2026 10:00'], moreCount: 2 },
   ...Object.fromEntries(BOOKING_TYPES.map((t) => [t, bookingParams('customer', t === NOTIFICATION_TYPES.BOOKING_TRANSFERRED ? { fromProviderName: 'Chi nhánh Một', toProviderName: 'Chi nhánh Hai' } : {})]))
 };
 

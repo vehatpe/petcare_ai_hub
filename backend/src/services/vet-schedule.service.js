@@ -4,6 +4,8 @@ const crypto = require('node:crypto');
 const { notFound, validation, conflict, AppError } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/validators');
 const { nowInTz, todayInTz, isValidYmd, addDays } = require('../utils/time');
+const { createSafeNotifier } = require('../utils/safe-notifier');
+const { NOTIFICATION_TYPES: NT, formatWhen, MAX_WHEN_LIST } = require('../utils/notification-types');
 const {
   LIMITS: PROVIDER_LIMITS,
   formatWeeklyDto,
@@ -106,7 +108,8 @@ function toWeeklySlotMap(custom, weeklyRows) {
   return map;
 }
 
-function createVetScheduleService({ models, config, clock = () => new Date() }) {
+function createVetScheduleService({ models, config, clock = () => new Date(), notificationService = null }) {
+  const notifier = createSafeNotifier({ models, notificationService });
   /**
    * Cơ sở được thao tác: providerId truyền vào > cơ sở chính (Users.ProviderId) > (chỉ GET) liên kết active
    * đầu tiên theo DecidedAt tăng dần rồi ProviderId. Bác sĩ độc lập không có cơ sở chính.
@@ -329,6 +332,41 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
     };
   }
 
+  /** Một truy vấn lấy lịch bị ảnh hưởng, gom theo khách (1 thông báo/khách/đợt vắng) và theo cơ sở (1 thông báo/cơ sở). */
+  async function notifyAbsenceAffected(actor, absenceId, input) {
+    const rows = await models.vetSchedule.listAffectedBookingsForAbsence(actor.id, input.from, input.to, input.mode, input.slots);
+    if (!rows.length) return;
+    const summarize = (list) => ({
+      whenList: list.slice(0, MAX_WHEN_LIST).map((r) => formatWhen(r.date, r.time)),
+      moreCount: Math.max(0, list.length - MAX_WHEN_LIST)
+    });
+    const group = (keyFn) => {
+      const map = new Map();
+      for (const r of rows) {
+        const k = keyFn(r);
+        if (!map.has(k)) map.set(k, []);
+        map.get(k).push(r);
+      }
+      return map;
+    };
+    for (const [, list] of group((r) => r.ownerId)) {
+      const names = [...new Set(list.map((r) => r.providerName).filter(Boolean))].slice(0, 2);
+      await notifier.send([list[0].ownerId], {
+        type: NT.SCHEDULE_ABSENCE_AFFECTED,
+        params: { audience: 'customer', absenceId, providerName: names.join(', ') || 'cơ sở', ...summarize(list) },
+        dedupeKey: `absence:${absenceId}:${list[0].bookingId}`
+      }, { actorUserId: actor.id });
+    }
+    for (const [providerId, list] of group((r) => r.providerId)) {
+      const ids = await models.notifications.listUserIdsByProvider(providerId, ['provider']);
+      await notifier.send(ids, {
+        type: NT.SCHEDULE_ABSENCE_AFFECTED,
+        params: { audience: 'provider', absenceId, providerName: list[0].providerName || 'cơ sở', vetName: actor.fullName, ...summarize(list) },
+        dedupeKey: `absence:${absenceId}:p:${providerId}`
+      }, { actorUserId: actor.id });
+    }
+  }
+
   async function addAbsence(actor, body) {
     const today = todayInTz(clock(), config.timezone);
     const maxDate = addDays(today, VET_LIMITS.horizonDays);
@@ -358,6 +396,11 @@ function createVetScheduleService({ models, config, clock = () => new Date() }) 
       }, tx);
       return { ...created, affectedBookings };
     });
+
+    // F6-C (sau commit, best-effort): báo khách và cơ sở có lịch bị ảnh hưởng. Không nêu lý do vắng, không tự hủy lịch.
+    if (result.affectedBookings > 0) {
+      await notifier.guard(() => notifyAbsenceAffected(actor, absenceId, input));
+    }
 
     return result;
   }

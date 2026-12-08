@@ -5,6 +5,8 @@ const { nowInTz, isValidYmd } = require('../utils/time');
 const { parseLegalField } = require('../utils/validators');
 const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
 const { createVetDocumentService } = require('./vet-document.service');
+const { createSafeNotifier } = require('../utils/safe-notifier');
+const { NOTIFICATION_TYPES: NT, formatDate } = require('../utils/notification-types');
 
 /**
  * Tạo slug từ orgName:
@@ -49,7 +51,8 @@ const MIME_TO_EXT = {
   'image/jpeg': 'jpg'
 };
 
-function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null }) {
+function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null }) {
+  const notifier = createSafeNotifier({ models, notificationService });
   const adminModel = models.admin;
   const vetDocs = vetDocumentService || createVetDocumentService({ models, storageService, clock, logger });
 
@@ -491,6 +494,11 @@ function createAdminService({ models, config, storageService, clock = () => new 
         return { id: userId, licenseExpiresOn: expiresOn, pendingLicenseExpiresOn: null };
       });
       await vetDocs.removeFilesQuietly([replacedKey]);
+      await notifier.send([userId], {
+        type: NT.VETDOC_RENEWAL_APPROVED,
+        params: { expiresText: formatDate(expiresOn) },
+        dedupeKey: `vetdoc:${userId}:renewal_approved:${Math.floor(clock().getTime() / 1000)}`
+      }, { actorUserId: adminId });
       return result;
     },
 
@@ -522,6 +530,10 @@ function createAdminService({ models, config, storageService, clock = () => new 
         return { id: userId, pendingLicenseExpiresOn: null };
       });
       await vetDocs.removeFilesQuietly([removedKey]);
+      await notifier.send([userId], {
+        type: NT.VETDOC_RENEWAL_REJECTED,
+        dedupeKey: `vetdoc:${userId}:renewal_rejected:${Math.floor(clock().getTime() / 1000)}`
+      }, { actorUserId: adminId });
       return result;
     },
 

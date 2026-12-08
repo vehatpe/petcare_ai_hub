@@ -102,6 +102,7 @@ async function run() {
         });
         await q('DELETE FROM dbo.Vet_Absences WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Schedules WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
+        await q('DELETE FROM dbo.Notifications WHERE UserId = @u', { u: [sql.UniqueIdentifier, uid] }); // thông báo (cũng tự CASCADE khi xóa user)
         await q('DELETE FROM dbo.Vet_Documents WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Vet_Facilities WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('UPDATE dbo.Vet_Facilities SET DecidedBy = NULL WHERE DecidedBy = @u', { u: [sql.UniqueIdentifier, uid] });

@@ -54,13 +54,13 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
 
   const resolvedStorage = storageService || createStorageService({ config });
   const deps = { models, config, clock, storageService: resolvedStorage, logger };
+  // Thông báo trong ứng dụng: dựng TRƯỚC mọi service nghiệp vụ để chúng nhận qua DI (thiếu thì no-op).
+  const notificationService = createNotificationService(deps);
+  deps.notificationService = notificationService;
   const vetDocumentService = createVetDocumentService(deps);
   deps.vetDocumentService = vetDocumentService;
   const chatService = createChatService(deps);
   const aiRagService = createAiRagService({ ...deps, ai, chatService });
-  // F6-A dựng service; F6-B truyền vào `deps` để booking.service phát thông báo (thiếu thì no-op).
-  const notificationService = createNotificationService(deps);
-  deps.notificationService = notificationService;
   const services = {
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),

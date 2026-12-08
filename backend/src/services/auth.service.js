@@ -8,6 +8,8 @@ const { assertImage } = require('../utils/file-sniff');
 const { nowInTz } = require('../utils/time');
 const { licenseStatus } = require('../utils/vet-license');
 const { missingForLinkRequest } = require('../utils/vet-documents');
+const { createSafeNotifier } = require('../utils/safe-notifier');
+const { NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 
 async function removeQuietly(storageService, logger, publicId, context) {
   if (!publicId || !storageService?.remove) return;
@@ -66,7 +68,8 @@ function toSelfUser(u, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date
   return out;
 }
 
-function createAuthService({ models, config, storageService, logger = console, clock = () => new Date() }) {
+function createAuthService({ models, config, storageService, logger = console, clock = () => new Date(), notificationService = null }) {
+  const notifier = createSafeNotifier({ models, notificationService });
   // Used to keep timing similar when the account does not exist.
   const dummyHash = bcrypt.hashSync('not-a-real-password-1', config.bcryptCost);
 
@@ -119,6 +122,17 @@ function createAuthService({ models, config, storageService, logger = console, c
       } catch (e) {
         if (e instanceof DuplicateError) throw dupError(e.field);
         throw e;
+      }
+      // F6-C (sau commit, best-effort): hồ sơ bác sĩ/cơ sở mới chờ duyệt → mọi admin đang hoạt động.
+      if (user.status === 'pending') {
+        await notifier.guard(async () => {
+          const ids = await models.notifications.listUserIdsByRole('admin');
+          await notifier.send(ids, {
+            type: NT.VET_REGISTERED,
+            params: { kind: user.role === 'vet' ? 'vet' : 'provider', subjectName: user.role === 'provider' ? user.orgName : user.fullName },
+            dedupeKey: `register:${user.id}`
+          });
+        });
       }
       return { user: toPublicUser(user), token: user.status === 'active' ? sign(user, input.remember !== false) : null };
     },
@@ -197,8 +211,10 @@ function createAuthService({ models, config, storageService, logger = console, c
       if (updatePayload.pendingLicenseExpiresOn !== undefined) {
         updatePayload.pendingLicenseRequestedAt = clock().toISOString();
       }
+      let renewalRequested = false;
       try {
         await models.transaction(async (tx) => {
+          renewalRequested = false;
           if (updatePayload.pendingLicenseExpiresOn !== undefined) {
             // Gia hạn CCHN BẮT BUỘC kèm tệp mới (loại license_renewal). Khóa dòng bác sĩ rồi mới kiểm để không
             // chạy đua với thao tác xóa tệp gia hạn.
@@ -224,6 +240,7 @@ function createAuthService({ models, config, storageService, logger = console, c
             }, tx);
           }
           if (res.renewalRequested) {
+            renewalRequested = true;
             await models.audit.log({
               actorUserId: userId,
               action: 'vet_license_renew_req',
@@ -236,6 +253,17 @@ function createAuthService({ models, config, storageService, logger = console, c
       } catch (err) {
         if (err instanceof DuplicateError) throw dupError(err.field);
         throw err;
+      }
+      // F6-C (sau commit, best-effort): chỉ khi yêu cầu gia hạn thật sự được ghi nhận lần này.
+      if (renewalRequested) {
+        await notifier.guard(async () => {
+          const ids = await models.notifications.listUserIdsByRole('admin');
+          await notifier.send(ids, {
+            type: NT.VETDOC_RENEWAL_SUBMITTED,
+            params: { vetName: current.fullName, vetId: userId },
+            dedupeKey: `vetdoc:${userId}:renewal_submitted:${Math.floor(clock().getTime() / 1000)}`
+          }, { actorUserId: userId });
+        });
       }
       const updatedUser = await models.users.findById(userId);
       return { user: await getSelfUser(updatedUser) };

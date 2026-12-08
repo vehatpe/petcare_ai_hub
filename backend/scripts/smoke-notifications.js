@@ -3,7 +3,8 @@
  * F6-A smoke trên SQL Server THẬT: nền tảng thông báo trong ứng dụng (migration 022, model, service, API).
  * Cách chạy: node backend/scripts/smoke-notifications.js   (cần migration 022: node backend/scripts/migrate.js --seed)
  * Thoát != 0 khi một bước lỗi, khi dọn dẹp lỗi hoặc khi baseline Users/Providers/Services/Bookings/Notifications lệch.
- * KHUNG: phần sự kiện nghiệp vụ (F6-B/F6-C) sẽ được bổ sung vào CÙNG file này, sau bước "z".
+ * F6-C: bổ sung luồng nghiệp vụ thật (đặt lịch, liên kết bác sĩ, lịch vắng) sau bước "k".
+ * Không kiểm đường đăng ký/gia hạn CCHN (sẽ tạo thông báo cho MỌI admin thật trên DB dev, không dọn được an toàn).
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 
@@ -15,13 +16,15 @@ const { loadConfig } = require('../src/config');
 const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { todayInTz, addDays } = require('../src/utils/time');
+const { completeVetProfile, deleteVetDocs } = require('./lib/vet-doc-fixture');
 
 async function getCounts(pool) {
   const r = await pool.request().query(`
     SELECT (SELECT COUNT(*) FROM dbo.Users) AS u, (SELECT COUNT(*) FROM dbo.Providers) AS p,
            (SELECT COUNT(*) FROM dbo.Services) AS s, (SELECT COUNT(*) FROM dbo.Bookings) AS b,
            (SELECT COUNT(*) FROM dbo.Vet_Facilities) AS vf, (SELECT COUNT(*) FROM dbo.Notifications) AS n,
-           (SELECT COUNT(*) FROM dbo.AuditLog) AS al`);
+           (SELECT COUNT(*) FROM dbo.AuditLog) AS al, (SELECT COUNT(*) FROM dbo.Pets) AS pets,
+           (SELECT COUNT(*) FROM dbo.Vet_Absences) AS abs, (SELECT COUNT(*) FROM dbo.Vet_Documents) AS vdocs`);
   return r.recordset[0];
 }
 
@@ -84,8 +87,11 @@ async function run() {
     admin: mkU('admin', 'admin', null, 973), provA: mkU('provA', 'provider', pA, 974),
     provOff: mkU('provOff', 'provider', pA, 975, { status: 'disabled' }),
     vetAct: mkU('vetAct', 'vet', null, 976, { lic: 'SMKNT1' }), vetPend: mkU('vetPend', 'vet', null, 977, { lic: 'SMKNT2' }),
-    ghostCascade: mkU('ghost', 'customer', null, 978)
+    ghostCascade: mkU('ghost', 'customer', null, 978),
+    vetReq: mkU('vetReq', 'vet', null, 979, { lic: 'SMKNT3' })
   };
+  const svcId = `smoke-nt-svc-${tag}`;
+  const petIds = { cust1: crypto.randomUUID(), cust2: crypto.randomUUID() };
   const seededIds = Object.values(users).map((u) => u.id);
   const tok = {};
   const login = async (email) => (await api('POST', '/auth/login', { body: { identifier: email, password: pw } })).data?.token;
@@ -123,9 +129,16 @@ async function run() {
         l: [sql.VarChar(50), u.lic], x: [sql.Date, u.exp]
       });
     }
+    await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
+             VALUES (@id, @p, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 5, 1)`, { id: [sql.VarChar(50), svcId], p: [sql.VarChar(50), pA] });
+    for (const k of ['cust1', 'cust2']) {
+      await q(`INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Breed, Sex, BirthDate) VALUES (@p, @o, N'Smoke Pet', 'dog', N'Poodle', 'male', '2024-01-15')`,
+        { p: [sql.UniqueIdentifier, petIds[k]], o: [sql.UniqueIdentifier, U(k)] });
+    }
+    await completeVetProfile(q, U('vetReq'));
     await q(`INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedAt) VALUES (@v, @p, 'active', SYSUTCDATETIME())`, { v: [sql.UniqueIdentifier, U('vetAct')], p: [sql.VarChar(50), pA] });
     await q(`INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status) VALUES (@v, @p, 'pending')`, { v: [sql.UniqueIdentifier, U('vetPend')], p: [sql.VarChar(50), pA] });
-    for (const k of ['cust1', 'cust2', 'admin', 'provA', 'vetAct']) tok[k] = await login(users[k].email);
+    for (const k of ['cust1', 'cust2', 'admin', 'provA', 'vetAct', 'vetReq']) tok[k] = await login(users[k].email);
     assert.ok(Object.values(tok).every(Boolean), 'đăng nhập seed thất bại');
 
     await step('b. CHECK LinkUrl: http(s)://, //, javascript:, khoảng trắng, dấu nháy bị SQL Server từ chối; đường dẫn nội bộ được nhận', async () => {
@@ -281,21 +294,154 @@ async function run() {
       assert.equal((await rowsOf(U('cust1'))).length, othersBefore);
     });
 
-    // z. (F6-C sẽ bổ sung các bước sự kiện nghiệp vụ ở đây, dùng chung seed/cleanup của file này)
+
+    const inboxOf = async (userId, type) => (await q('SELECT NotificationId, Type, Title, Body, IsRead, DedupeKey FROM dbo.Notifications WHERE UserId = @u' + (type ? ' AND Type = @t' : ''), {
+      u: [sql.UniqueIdentifier, userId], ...(type ? { t: [sql.VarChar(50), type] } : {})
+    })).recordset;
+    const wipeInboxes = async () => {
+      for (const k of ['cust1', 'cust2', 'provA', 'vetAct', 'vetReq', 'admin']) await q('DELETE FROM dbo.Notifications WHERE UserId = @u', { u: [sql.UniqueIdentifier, U(k)] });
+    };
+    const unreadOf = async (k) => (await api('GET', '/notifications/unread-count', { token: tok[k] })).data.count;
+    const bookDay = addDays(today, 3);
+    const ids = {};
+
+    await step('l. Luồng đặt lịch thật: đặt lịch → provider 1 thông báo created chưa đọc; xác nhận → khách có confirmed; bấm lại vẫn 1; chéo user 404; read & read-all đúng', async () => {
+      await wipeInboxes();
+      const b1 = await api('POST', '/bookings', { token: tok.cust1, body: { petId: petIds.cust1, serviceId: svcId, date: bookDay, time: '08:30' } });
+      assert.equal(b1.status, 201, JSON.stringify(b1.body));
+      ids.b1 = b1.data.id;
+      const created = await inboxOf(U('provA'), 'booking.created');
+      assert.equal(created.length, 1);
+      assert.equal(created[0].IsRead, false);
+      assert.equal(await unreadOf('provA'), 1);
+      assert.equal((await inboxOf(U('provOff'))).length, 0, 'provider bị khóa không nhận');
+      assert.equal((await inboxOf(U('cust1'))).length, 0, 'khách tự đặt không tự nhận');
+
+      assert.equal((await api('PATCH', `/bookings/${ids.b1}/confirm`, { token: tok.provA })).status, 200);
+      assert.equal((await inboxOf(U('cust1'), 'booking.confirmed')).length, 1);
+      assert.equal((await inboxOf(U('provA'), 'booking.confirmed')).length, 0, 'provider thực hiện không tự nhận');
+      assert.equal((await api('PATCH', `/bookings/${ids.b1}/confirm`, { token: tok.provA })).status, 409);
+      assert.equal((await inboxOf(U('cust1'), 'booking.confirmed')).length, 1, 'bấm lần hai vẫn 1');
+      assert.equal((await inboxOf(U('provA'), 'booking.created')).length, 1);
+
+      const mine = (await inboxOf(U('cust1'), 'booking.confirmed'))[0];
+      const nid = String(mine.NotificationId).toLowerCase();
+      const cross = await api('POST', `/notifications/${nid}/read`, { token: tok.cust2 });
+      assert.equal(cross.status, 404);
+      assert.equal((await inboxOf(U('cust1'), 'booking.confirmed'))[0].IsRead, false, 'thông báo của A không đổi sau thao tác của B');
+      assert.equal(await unreadOf('cust1'), 1);
+      const read = await api('POST', `/notifications/${nid}/read`, { token: tok.cust1 });
+      assert.equal(read.status, 200);
+      assert.equal(read.data.unreadCount, 0);
+      assert.equal(await unreadOf('cust1'), 0);
+
+      const b2 = await api('POST', '/bookings', { token: tok.cust1, body: { petId: petIds.cust1, serviceId: svcId, date: bookDay, time: '14:00' } });
+      assert.equal(b2.status, 201, JSON.stringify(b2.body));
+      ids.b2 = b2.data.id;
+      assert.equal(await unreadOf('provA'), 2);
+      await api('PATCH', `/bookings/${ids.b2}/confirm`, { token: tok.provA });
+      assert.equal(await unreadOf('cust1'), 1);
+      const all = await api('POST', '/notifications/read-all', { token: tok.provA });
+      assert.equal(all.status, 200);
+      assert.equal(all.data.unreadCount, 0);
+      assert.equal(await unreadOf('provA'), 0);
+      assert.equal(await unreadOf('cust1'), 1, 'read-all của provider không chạm khách');
+    });
+
+    await step('m. Liên kết bác sĩ thật: vet xin liên kết → provider nhận vetlink.requested; provider duyệt → vet nhận vetlink.approved; xin lại 409 không phát', async () => {
+      await wipeInboxes();
+      const req = await api('POST', '/vet/facilities/requests', { token: tok.vetReq, body: { providerId: pA } });
+      assert.equal(req.status, 201, JSON.stringify(req.body));
+      const r = await inboxOf(U('provA'), 'vetlink.requested');
+      assert.equal(r.length, 1);
+      assert.equal(r[0].IsRead, false);
+      assert.match(r[0].Body, /Smoke NT vetReq/);
+      assert.equal((await inboxOf(U('vetReq'))).length, 0, 'bác sĩ không tự nhận');
+      assert.equal((await api('POST', '/vet/facilities/requests', { token: tok.vetReq, body: { providerId: pA } })).status, 409);
+      assert.equal((await inboxOf(U('provA'), 'vetlink.requested')).length, 1);
+      const ap = await api('POST', `/provider/vet-links/${U('vetReq')}/approve`, { token: tok.provA });
+      assert.equal(ap.status, 200, JSON.stringify(ap.body));
+      assert.equal((await inboxOf(U('vetReq'), 'vetlink.approved')).length, 1);
+      assert.equal((await api('POST', `/provider/vet-links/${U('vetReq')}/approve`, { token: tok.provA })).status, 409);
+      assert.equal((await inboxOf(U('vetReq'), 'vetlink.approved')).length, 1);
+    });
+
+    await step('n. Lịch vắng thật: bác sĩ vắng → khách có 2 lịch nhận ĐÚNG 1 thông báo, cơ sở 1 thông báo, khách khác không nhận, không lộ lý do, không tự hủy lịch', async () => {
+      for (const b of [ids.b1, ids.b2]) {
+        const a = await api('PATCH', `/bookings/${b}/vet`, { token: tok.provA, body: { vetId: U('vetAct') } });
+        assert.equal(a.status, 200, JSON.stringify(a.body));
+      }
+      assert.equal((await inboxOf(U('vetAct'), 'booking.vet_assigned')).length, 2, 'bác sĩ nhận thông báo được giao lịch');
+      await wipeInboxes();
+      const none = await api('POST', '/vet/absences', { token: tok.vetAct, body: { from: addDays(today, 10), to: addDays(today, 10), mode: 'closed' } });
+      assert.equal(none.status, 201, JSON.stringify(none.body));
+      assert.equal((await inboxOf(U('cust1'))).length + (await inboxOf(U('provA'))).length, 0, 'không có lịch bị ảnh hưởng thì không thông báo');
+      await q('DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId = @a', { a: [sql.UniqueIdentifier, none.data.id] }).catch(() => {});
+      await q('DELETE FROM dbo.Vet_Absences WHERE AbsenceId = @a', { a: [sql.UniqueIdentifier, none.data.id] });
+
+      const abs = await api('POST', '/vet/absences', { token: tok.vetAct, body: { from: bookDay, to: bookDay, mode: 'closed', reason: 'SMOKE-SECRET-REASON' } });
+      assert.equal(abs.status, 201, JSON.stringify(abs.body));
+      assert.equal(abs.data.affectedBookings, 2);
+      const c1 = await inboxOf(U('cust1'), 'schedule.absence_affected');
+      assert.equal(c1.length, 1, 'hai lịch cùng một khách → một thông báo');
+      assert.match(c1[0].Body, /08:30/);
+      assert.match(c1[0].Body, /14:00/);
+      assert.equal((await inboxOf(U('provA'), 'schedule.absence_affected')).length, 1);
+      assert.equal((await inboxOf(U('cust2'))).length, 0);
+      assert.equal((await inboxOf(U('vetAct'), 'schedule.absence_affected')).length, 0, 'bác sĩ thực hiện không nhận');
+      const leaked = await q(`SELECT COUNT(*) AS n FROM dbo.Notifications WHERE Title LIKE N'%SMOKE-SECRET%' OR Body LIKE N'%SMOKE-SECRET%'`);
+      assert.equal(leaked.recordset[0].n, 0, 'lý do vắng không được vào thông báo');
+      const st = await q('SELECT Status FROM dbo.Bookings WHERE BookingId IN (@a, @b)', { a: [sql.UniqueIdentifier, ids.b1], b: [sql.UniqueIdentifier, ids.b2] });
+      assert.ok(st.recordset.every((r) => r.Status === 'confirmed'), 'không tự hủy lịch');
+      const mineApi = await api('GET', '/notifications?unread=1', { token: tok.cust1 });
+      assert.equal(mineApi.status, 200);
+      assert.ok(mineApi.data.items.some((i) => i.type === 'schedule.absence_affected' && /^customer-dashboard\.html/.test(i.linkUrl)));
+    });
+
+    await step('o. Phân trang keyset qua 120 thông báo bằng API (limit=50): 50+50+20, không trùng, không sót, đúng thứ tự SQL', async () => {
+      await wipeInboxes();
+      const t0 = Date.now() - 3600000;
+      const rows = Array.from({ length: 120 }, (_, i) => ({ userId: U('cust2'), type: 'system.test', title: `Smoke trang ${i}`, createdAt: new Date(t0 + Math.floor(i / 3) * 1000) }));
+      assert.equal(await models.notifications.insertMany(rows), 120);
+      const expected = (await q('SELECT NotificationId FROM dbo.Notifications WHERE UserId = @u ORDER BY CreatedAt DESC, NotificationId DESC', { u: [sql.UniqueIdentifier, U('cust2')] })).recordset.map((r) => String(r.NotificationId).toLowerCase());
+      const seen = [];
+      const sizes = [];
+      let before = '';
+      let guard = 0;
+      do {
+        const res = await api('GET', `/notifications?limit=50${before ? `&before=${before}` : ''}`, { token: tok.cust2 });
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        sizes.push(res.data.items.length);
+        seen.push(...res.data.items.map((i) => i.id));
+        before = res.data.nextCursor || '';
+        guard += 1;
+      } while (before && guard < 10);
+      assert.deepEqual(sizes, [50, 50, 20]);
+      assert.equal(new Set(seen).size, 120);
+      assert.deepEqual(seen, expected);
+      assert.equal(await unreadOf('cust2'), 120);
+    });
   } finally {
     let cleanupFailed = false;
     try {
       for (const uid of seededIds) {
         await q('DELETE FROM dbo.Notifications WHERE UserId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.AuditLog WHERE ActorUserId = @u OR TargetId = @t', { u: [sql.UniqueIdentifier, uid], t: [sql.VarChar(50), uid] });
+        await q('DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId IN (SELECT AbsenceId FROM dbo.Vet_Absences WHERE VetId = @u)', { u: [sql.UniqueIdentifier, uid] });
+        await q('DELETE FROM dbo.Vet_Absences WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
+        await q('DELETE FROM dbo.Bookings WHERE UserId = @u OR VetId = @u OR PreferredVetId = @u', { u: [sql.UniqueIdentifier, uid] });
+        await q('DELETE FROM dbo.Pets WHERE OwnerId = @u', { u: [sql.UniqueIdentifier, uid] });
+        await deleteVetDocs(q, uid);
         await q('DELETE FROM dbo.Vet_Facilities WHERE VetId = @u', { u: [sql.UniqueIdentifier, uid] });
       }
       await q('DELETE FROM dbo.Vet_Facilities WHERE ProviderId = @p', { p: [sql.VarChar(50), pA] });
+      await q('DELETE FROM dbo.Bookings WHERE ProviderId = @p', { p: [sql.VarChar(50), pA] });
+      await q('DELETE FROM dbo.Services WHERE ProviderId = @p', { p: [sql.VarChar(50), pA] });
       for (const uid of seededIds) await q('UPDATE dbo.Users SET ApprovedBy = NULL WHERE ApprovedBy = @u', { u: [sql.UniqueIdentifier, uid] });
       for (const uid of seededIds) await q('DELETE FROM dbo.Users WHERE UserId = @u', { u: [sql.UniqueIdentifier, uid] });
       await q('DELETE FROM dbo.Providers WHERE ProviderId = @p', { p: [sql.VarChar(50), pA] });
       const after = await getCounts(pool);
-      if (!['u', 'p', 's', 'b', 'vf', 'n', 'al'].every((k) => after[k] === baseline[k])) {
+      if (!['u', 'p', 's', 'b', 'vf', 'n', 'al', 'pets', 'abs', 'vdocs'].every((k) => after[k] === baseline[k])) {
         failed++;
         console.error(`[FAIL] Baseline lệch: ${JSON.stringify(baseline)} -> ${JSON.stringify(after)}`);
       } else {
