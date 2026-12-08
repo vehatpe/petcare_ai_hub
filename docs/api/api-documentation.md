@@ -852,3 +852,25 @@ Không có endpoint mới và không đổi schema: `booking.service` phát thô
 - Chỉ phát khi trạng thái/bác sĩ **thật sự đổi**: thao tác bị từ chối (409/422/404, hủy quá hạn `cancel_window`, bấm lại lịch đã `confirmed`) hoặc gán lại đúng bác sĩ hiện tại không phát. `no_show` không phát.
 - `title` cố định theo loại; `body` chỉ gồm `<dịch vụ> [cho <tên thú cưng>] · <cơ sở> · dd/MM/yyyy HH:mm` (chuyển chi nhánh thêm tiền tố `Từ <cơ sở cũ> sang <cơ sở mới>`). KHÔNG có ghi chú khách, lý do hủy, khai báo sức khỏe, SĐT hay email.
 - `linkUrl` theo vai trò người nhận, chỉ dùng trang sẵn có: khách `customer-dashboard.html#bookingList`; provider `provider-bookings.html` (`?status=pending` với `booking.created`); bác sĩ `vet-booking.html?id=<id>` (riêng `booking.vet_unassigned` → `vet-bookings.html` vì bác sĩ không còn xem được lịch đó). `entityType = booking`, `entityId = <id lịch>`.
+
+## F6-C — Thông báo: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
+
+Không có endpoint mới và không đổi schema; các service dưới đây phát vào hộp thư F6-A **sau khi nghiệp vụ đã commit**, best-effort (lỗi thông báo không đổi mã trạng thái hay nội dung phản hồi). Người thực hiện không tự nhận; người nhận phải còn `active`; thao tác bị từ chối (409/422/404) hoặc không đổi gì thì không phát.
+
+| Loại (`type`) | Kích hoạt | Người nhận | Liên kết |
+| --- | --- | --- | --- |
+| `vetlink.requested` | `POST /vet/facilities/requests` | provider active của cơ sở được xin | `provider-vet-links.html?status=pending` |
+| `vetlink.approved` | `POST /provider/vet-links/:vetId/approve` | bác sĩ | `vet-facilities.html` |
+| `vetlink.rejected` | `POST /provider/vet-links/:vetId/reject` | bác sĩ | `vet-facilities.html` |
+| `vetlink.removed` | provider gỡ (`.../remove`) | bác sĩ | `vet-facilities.html` |
+| `vetlink.removed` | bác sĩ tự rút (`POST /vet/facilities/:providerId/leave`) | provider active của cơ sở | `provider-vet-links.html` |
+| `vet.registered` | `POST /auth/register` (vai trò `vet`/`provider`, trạng thái `pending`) | mọi admin active | `admin-partners.html` |
+| `vetdoc.renewal_submitted` | `PUT /auth/me` ghi nhận yêu cầu gia hạn CCHN (kèm `license_renewal`) | mọi admin active | `admin-users.html` |
+| `vetdoc.renewal_approved` | `POST /admin/users/:id/license-renewal/approve` | bác sĩ đó | `account.html` |
+| `vetdoc.renewal_rejected` | `POST /admin/users/:id/license-renewal/reject` | bác sĩ đó | `account.html` |
+| `vetdoc.practice_license_replaced` | `PUT /vet/profile/documents/practice_license` khi đã có CCHN (thay) | provider active của mọi cơ sở có liên kết `active` với bác sĩ | `provider-vet-links.html?status=active` |
+| `schedule.absence_affected` | `POST /vet/absences` có lịch `pending/confirmed` bị ảnh hưởng | mỗi khách bị ảnh hưởng (1 thông báo/khách/đợt vắng) + provider active của từng cơ sở có lịch bị ảnh hưởng (1 thông báo/cơ sở) | khách `customer-dashboard.html#bookingList`; provider `provider-bookings.html` |
+
+- `schedule.absence_affected`: nội dung chỉ nêu tối đa 3 mốc `dd/MM/yyyy HH:mm` (kèm "và N lịch khác"), tên cơ sở; KHÔNG nêu lý do vắng (bác sĩ gõ tay) và hệ thống KHÔNG tự hủy lịch. `dedupeKey`: khách `absence:<absenceId>:<bookingId đầu tiên>`, cơ sở `absence:<absenceId>:p:<providerId>`. Lịch bị ảnh hưởng lấy bằng MỘT truy vấn (cùng điều kiện với `countAffectedBookingsForAbsence`).
+- **Giới hạn thực tế:** chuông chỉ tới được người ĐĂNG NHẬP ĐƯỢC. Tài khoản `pending`/`rejected`/`disabled` và luồng quên mật khẩu KHÔNG nhận được thông báo trong ứng dụng (thuộc kênh email, R2). Vì vậy `admin approve/reject/disable/enable` không phát thông báo cho chính tài khoản đó.
+- Không có ghi chú, lý do vắng/hủy, SĐT, email trong bất kỳ thông báo nào; chỉ tên bác sĩ/cơ sở/dịch vụ, ngày giờ định dạng và id.

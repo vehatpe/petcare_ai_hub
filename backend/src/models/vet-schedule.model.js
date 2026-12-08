@@ -358,6 +358,39 @@ module.exports = (db) => {
     return rows.filter((r) => slotSet.has(r.BookingTime)).length;
   }
 
+  /**
+   * Lịch pending/confirmed bị ảnh hưởng bởi một đợt vắng (cùng điều kiện với countAffectedBookingsForAbsence),
+   * MỘT truy vấn (có tên cơ sở), sắp xếp theo ngày giờ. Không có ghi chú/tên thú cưng/liên hệ khách.
+   */
+  async function listAffectedBookingsForAbsence(vetId, fromYmd, toYmd, mode, slots, tx = db) {
+    const rows = await tx.query(
+      `SELECT b.BookingId, b.UserId, b.ProviderId, p.Name AS ProviderName,
+              CONVERT(VARCHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime
+       FROM dbo.Bookings b
+       LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
+       WHERE ${HELD_VET_SQL('b')} = @vetId
+         AND b.Status IN ('pending', 'confirmed')
+         AND b.BookingDate BETWEEN CAST(@fromYmd AS DATE) AND CAST(@toYmd AS DATE)
+       ORDER BY b.BookingDate ASC, b.BookingTime ASC, b.BookingId ASC;`,
+      {
+        vetId: [T.guid, vetId],
+        fromYmd: [T.ymd, fromYmd],
+        toYmd: [T.ymd, toYmd]
+      }
+    );
+    const slotSet = new Set(slots || []);
+    return rows
+      .filter((r) => mode !== 'custom' || slotSet.has(r.BookingTime))
+      .map((r) => ({
+        bookingId: lc(r.BookingId),
+        ownerId: lc(r.UserId),
+        providerId: r.ProviderId,
+        providerName: r.ProviderName || null,
+        date: r.BookingDate,
+        time: r.BookingTime
+      }));
+  }
+
   async function getVetAvailabilityData(vetId, providerId, date, tx = db) {
     const facRows = await tx.query(
       `SELECT vf.ScheduleCustom
@@ -501,6 +534,7 @@ module.exports = (db) => {
     countAffectedBookingsForSchedule,
     listAffectedBookingsForSchedule,
     countAffectedBookingsForAbsence,
+    listAffectedBookingsForAbsence,
     getVetAvailabilityData,
     listActiveVetsForProvider
   };

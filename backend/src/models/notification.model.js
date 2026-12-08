@@ -172,6 +172,18 @@ module.exports = (db) => ({
     return rows.map((r) => lc(r.UserId));
   },
 
+  /** Id user `provider` đang hoạt động của MỌI cơ sở có liên kết `active` với bác sĩ này (một truy vấn). */
+  async listProviderUserIdsLinkedToVet(vetId, tx) {
+    const rows = await (tx || db).query(
+      `SELECT DISTINCT u.UserId
+       FROM dbo.Vet_Facilities vf
+       INNER JOIN dbo.Users u ON u.ProviderId = vf.ProviderId
+       WHERE vf.VetId = @vetId AND vf.Status = 'active' AND u.Role = 'provider' AND u.Status = 'active'`,
+      { vetId: [T.guid, vetId] }
+    );
+    return rows.map((r) => lc(r.UserId));
+  },
+
   /** Id người dùng ĐANG HOẠT ĐỘNG (Status = 'active') theo vai trò. */
   async listUserIdsByRole(role, tx) {
     if (!KNOWN_ROLES.includes(role)) return [];

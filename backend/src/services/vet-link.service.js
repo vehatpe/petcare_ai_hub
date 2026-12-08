@@ -5,12 +5,16 @@ const { isExpiredAt, licenseStatus } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { formatWeeklyDto } = require('./provider-schedule.service');
 const { PUBLIC_TO_FACILITY, missingForLinkRequest, missingErrors } = require('../utils/vet-documents');
+const { createSafeNotifier } = require('../utils/safe-notifier');
+const { NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 
 const VALID_LINK_STATUSES = new Set(['pending', 'active', 'rejected', 'removed']);
 const MAX_PENDING_REQUESTS = 10;
 
-function createVetLinkService({ models, config, clock = () => new Date() }) {
+function createVetLinkService({ models, config, clock = () => new Date(), notificationService = null }) {
   const today = () => todayInTz(clock(), config.timezone);
+  const notifier = createSafeNotifier({ models, notificationService });
+  const stamp = () => Math.floor(clock().getTime() / 1000);
 
   async function _requireActiveFacility(providerId) {
     if (!providerId) throw notFound('Không tìm thấy cơ sở.');
@@ -85,6 +89,15 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
         }, tx);
       });
 
+      // F6-C (sau commit, best-effort): báo cho provider của cơ sở được xin.
+      await notifier.guard(async () => {
+        const ids = await models.notifications.listUserIdsByProvider(providerId, ['provider']);
+        await notifier.send(ids, {
+          type: NT.VETLINK_REQUESTED,
+          params: { vetName: vetUser.fullName, providerName: fac.name, vetId: vetUser.id },
+          dedupeKey: `vetlink:${vetUser.id}:${providerId}:requested:${stamp()}`
+        }, { actorUserId: vetUser.id });
+      });
       return models.vetFacilities.getLink(vetUser.id, providerId);
     },
 
@@ -116,6 +129,16 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           targetId: vetUser.id,
           detail: JSON.stringify({ providerId })
         }, tx);
+      });
+      // Bác sĩ tự rút → báo cho provider của cơ sở (bác sĩ không tự nhận).
+      await notifier.guard(async () => {
+        const fac = await models.vetFacilities.getFacilitySummary(providerId);
+        const ids = await models.notifications.listUserIdsByProvider(providerId, ['provider']);
+        await notifier.send(ids, {
+          type: NT.VETLINK_REMOVED,
+          params: { audience: 'provider', providerName: fac ? fac.name : '', vetName: vetUser.fullName, vetId: vetUser.id },
+          dedupeKey: `vetlink:${vetUser.id}:${providerId}:left:${stamp()}`
+        }, { actorUserId: vetUser.id });
       });
 
       return models.vetFacilities.getLink(vetUser.id, providerId);
@@ -184,7 +207,7 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
     },
 
     async approveLink(providerUser, vetId) {
-      await _requireActiveFacility(providerUser.providerId);
+      const fac = await _requireActiveFacility(providerUser.providerId);
       const link = await models.vetFacilities.getLink(vetId, providerUser.providerId);
       if (!link) throw notFound('Không tìm thấy yêu cầu liên kết này.');
       if (link.status !== 'pending') {
@@ -214,11 +237,16 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           detail: JSON.stringify({ providerId: providerUser.providerId })
         }, tx);
       });
+      await notifier.send([vetId], {
+        type: NT.VETLINK_APPROVED,
+        params: { providerName: fac.name },
+        dedupeKey: `vetlink:${String(vetId).toLowerCase()}:${providerUser.providerId}:approved:${stamp()}`
+      }, { actorUserId: providerUser.id });
       return models.vetFacilities.getLink(vetId, providerUser.providerId);
     },
 
     async rejectLink(providerUser, vetId) {
-      await _requireActiveFacility(providerUser.providerId);
+      const fac = await _requireActiveFacility(providerUser.providerId);
       const link = await models.vetFacilities.getLink(vetId, providerUser.providerId);
       if (!link) throw notFound('Không tìm thấy yêu cầu liên kết này.');
       if (link.status !== 'pending') {
@@ -239,11 +267,16 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           detail: JSON.stringify({ providerId: providerUser.providerId })
         }, tx);
       });
+      await notifier.send([vetId], {
+        type: NT.VETLINK_REJECTED,
+        params: { providerName: fac.name },
+        dedupeKey: `vetlink:${String(vetId).toLowerCase()}:${providerUser.providerId}:rejected:${stamp()}`
+      }, { actorUserId: providerUser.id });
       return models.vetFacilities.getLink(vetId, providerUser.providerId);
     },
 
     async removeLink(providerUser, vetId) {
-      await _requireActiveFacility(providerUser.providerId);
+      const fac = await _requireActiveFacility(providerUser.providerId);
       const link = await models.vetFacilities.getLink(vetId, providerUser.providerId);
       if (!link) throw notFound('Không tìm thấy liên kết này.');
       if (link.status !== 'active') {
@@ -271,6 +304,12 @@ function createVetLinkService({ models, config, clock = () => new Date() }) {
           detail: JSON.stringify({ providerId: providerUser.providerId })
         }, tx);
       });
+      // Provider gỡ → báo cho bác sĩ (provider thực hiện không tự nhận).
+      await notifier.send([vetId], {
+        type: NT.VETLINK_REMOVED,
+        params: { audience: 'vet', providerName: fac.name },
+        dedupeKey: `vetlink:${String(vetId).toLowerCase()}:${providerUser.providerId}:removed:${stamp()}`
+      }, { actorUserId: providerUser.id });
       return models.vetFacilities.getLink(vetId, providerUser.providerId);
     }
   };

@@ -2,6 +2,8 @@
 const { AppError, notFound, forbidden, conflict } = require('../utils/errors');
 const { assertAllowed } = require('../utils/file-sniff');
 const { DELETABLE_DOC_TYPES, PUBLIC_TO_FACILITY, isDocType } = require('../utils/vet-documents');
+const { createSafeNotifier } = require('../utils/safe-notifier');
+const { NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 
 const DOC_MIMES = ['application/pdf', 'image/png', 'image/jpeg'];
 const MIME_TO_EXT = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
@@ -15,8 +17,9 @@ const NOT_FOUND_MSG = 'Không tìm thấy tệp giấy tờ.';
  * transaction; DB lỗi thì xóa tệp mới vừa ghi. Không gọi dịch vụ ngoài bên trong transaction.
  * Audit chỉ ghi `{ type }` — không bao giờ ghi tên tệp gốc, khóa tệp, số CCHN.
  */
-function createVetDocumentService({ models, storageService, clock = () => new Date(), logger = null }) {
+function createVetDocumentService({ models, storageService, clock = () => new Date(), logger = null, notificationService = null }) {
   const docModel = models.vetDocuments;
+  const notifier = createSafeNotifier({ models, notificationService });
 
   const toDto = (list) => (list || []).map((d) => ({ type: d.type, updatedAt: d.updatedAt }));
 
@@ -94,6 +97,17 @@ function createVetDocumentService({ models, storageService, clock = () => new Da
         throw err;
       }
       if (prevKey && prevKey !== newKey) await removeFilesQuietly([prevKey]);
+      // F6-C: CCHN đã có và vừa bị THAY → cơ sở đang liên kết `active` xem lại hồ sơ (sau commit, best-effort).
+      if (type === 'practice_license' && prevKey) {
+        await notifier.guard(async () => {
+          const ids = await models.notifications.listProviderUserIdsLinkedToVet(vetUser.id);
+          await notifier.send(ids, {
+            type: NT.VETDOC_PRACTICE_LICENSE_REPLACED,
+            params: { vetName: vetUser.fullName, vetId: vetUser.id },
+            dedupeKey: `vetdoc:${vetUser.id}:practice_license:${Math.floor(clock().getTime() / 1000)}`
+          }, { actorUserId: vetUser.id });
+        });
+      }
       return { type, updatedAt: at };
     },
 
