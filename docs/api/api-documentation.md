@@ -798,3 +798,38 @@ Sau kiểm CCHN hết hạn và trước khi ghi, hồ sơ phải đủ: `specia
 - `GET /provider/vet-links`: `documents` chỉ gồm loại cơ sở được xem và chỉ cho hàng `pending|active` (`rejected|removed` → `[]`); lấy bằng một truy vấn theo lô.
 
 **Giới hạn tốc độ (v2.1):** ba route XEM giấy tờ (`GET /vet/profile/documents/:type`, `GET /admin/users/:id/vet-documents/:type`, `GET /provider/vet-links/:vetId/documents/:type`) dùng chung `documentViewLimiter` (khóa theo người dùng, hạn mức = `ME_RATE_LIMIT_MAX` trong `RATE_LIMIT_WINDOW`); vượt → `429 rate_limited`. PUT/DELETE dùng `uploadLimiter`/không bị đếm chung.
+
+## F6-A — Thông báo trong ứng dụng (nền tảng)
+
+Hộp thông báo riêng cho **mọi vai trò đã đăng nhập** (customer, provider, vet, admin). Chỉ cần `Authorization: Bearer <token>`; KHÔNG phân quyền theo vai trò — mỗi người chỉ thấy và đánh dấu thông báo của **chính mình**. Mọi phản hồi gửi `Cache-Control: no-store`. F6-A chỉ dựng nền tảng: **chưa có sự kiện nghiệp vụ nào tạo thông báo** (F6-B/F6-C gắn sự kiện), nên hộp thư hiện trống.
+
+| Method | Đường dẫn | Mô tả |
+| --- | --- | --- |
+| GET | `/notifications?limit=&before=&unread=1` | Danh sách, mới nhất trước, phân trang keyset. |
+| GET | `/notifications/unread-count` | Số thông báo chưa đọc (dùng cho huy hiệu, hỏi định kỳ). |
+| POST | `/notifications/:id/read` | Đánh dấu một thông báo đã đọc (gọi lại vẫn `200`). |
+| POST | `/notifications/read-all` | Đánh dấu mọi thông báo chưa đọc của mình là đã đọc. |
+
+### `GET /notifications`
+- `limit`: số nguyên ≥ 1, mặc định **20**, tối đa **50** (lớn hơn được hạ về 50; không phải số nguyên dương → `422` với `errors.limit`).
+- `before`: con trỏ mờ lấy từ `data.nextCursor` của trang trước (sai định dạng → `422` với `errors.before`). Không dùng `page`/`offset`.
+- `unread`: `1`/`true` chỉ lấy chưa đọc; `0`/`false` hoặc bỏ trống lấy tất cả; giá trị khác → `422`.
+- Phản hồi: `data: { items, nextCursor }` (`nextCursor` là `null` khi hết), `meta: { limit, hasMore }`. Mỗi phần tử: `{ id, type, title, body, linkUrl, entityType, entityId, isRead, readAt, createdAt }`. `linkUrl` là đường dẫn nội bộ (`/...` hoặc `trang.html?...`) hoặc `null`; giao diện phải dùng như liên kết nội bộ và đưa mọi chuỗi qua `Fmt.esc`. DTO không có `userId` và `dedupeKey`.
+- Thứ tự `(createdAt DESC, id DESC)`; duyệt bằng `nextCursor` không trùng và không sót dòng, kể cả khi nhiều dòng cùng `createdAt`.
+
+### `GET /notifications/unread-count`
+`data: { count }`.
+
+### `POST /notifications/:id/read`
+`data: { id, isRead: true, unreadCount }`. `:id` không phải GUID → `422 validation`. Thông báo không tồn tại **hoặc của người khác** → `404 not_found` với cùng một thông điệp (không lộ sự tồn tại).
+
+### `POST /notifications/read-all`
+`data: { updated, unreadCount }` (`updated` là số dòng vừa đổi trạng thái).
+
+**Giới hạn tốc độ:** cả 4 route dùng chung `notificationLimiter`, khóa theo **người dùng** (không theo IP, nên nhiều người sau một NAT không chia chung hạn mức), mặc định `NOTIFICATION_RATE_LIMIT_MAX=600` lượt / `RATE_LIMIT_WINDOW_MS` (15 phút), nhận giá trị 1–10000. Một tab hỏi `unread-count` mỗi 30 giây ≈ 30 lượt/15 phút, nên 3 tab ≈ 90 lượt, còn dư cho thao tác đọc. Vượt → `429 rate_limited`.
+
+### Quy tắc cho nơi tạo thông báo (F6-B/F6-C)
+- Gọi `notificationService.notify(userIds, { type, params, dedupeKey }, { tx?, excludeUserId? })`. Hàm này **không bao giờ ném lỗi** (lỗi chỉ ghi `logger.warn` với `type` và mã lỗi, không ghi tham số/nội dung) và trả `{ created }`. Nên gọi **sau khi nghiệp vụ gốc đã commit**; chỉ truyền `tx` khi thật sự cần thông báo cùng transaction.
+- Nội dung do `utils/notification-types.js` dựng. `params` chỉ nhận id, tên dịch vụ/cơ sở/bác sĩ và ngày giờ đã định dạng; khóa ngoài danh sách `allowed` của loại đó bị từ chối. KHÔNG đưa ghi chú tự do, bình luận, nội dung chat, số điện thoại, email vào thông báo. Loại `system.*` chỉ để thử khung và bị từ chối khi `NODE_ENV=production`.
+- `dedupeKey` (tùy chọn, ≤ 120 ký tự `A-Za-z0-9:._|#-`) khiến cùng một sự kiện không tạo hai thông báo cho cùng một người.
+- Người gây ra sự kiện nên được loại qua `excludeUserId`.

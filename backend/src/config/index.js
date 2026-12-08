@@ -47,6 +47,7 @@ function loadConfig(env = process.env) {
   }
 
   const profileMax = strictInt(env, 'PROFILE_RATE_LIMIT_MAX', 20, 1, 1000);
+  const notificationMax = strictInt(env, 'NOTIFICATION_RATE_LIMIT_MAX', 600, 1, 10000);
   const profileWindowMs = strictInt(env, 'PROFILE_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000, 1000, 86400000);
 
   const storageDriver = String(env.STORAGE_DRIVER || 'local').trim().toLowerCase();
@@ -129,6 +130,7 @@ function loadConfig(env = process.env) {
       meMax: int(env.ME_RATE_LIMIT_MAX, 300),
       aiMax: int(env.AI_RATE_LIMIT_MAX, 20),
       uploadMax: int(env.UPLOAD_RATE_LIMIT_MAX, 30),
+      notificationMax,
       profileMax,
       profileWindowMs
     },

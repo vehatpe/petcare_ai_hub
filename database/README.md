@@ -155,3 +155,13 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 - `CK_VetDocuments_Type`: `DocType IN ('practice_license','degree','other','license_renewal')`. Không có loại nào cho giấy tờ tùy thân.
 - `FK_VetDocuments_Users` → `Users(UserId)` **không** `ON DELETE CASCADE`: phải xóa dòng `Vet_Documents` trước khi xóa `Users` (các smoke và `cleanup-smoke-leftovers.js` đã xử lý). Không thêm cột nào vào `Users`; ràng buộc "chỉ role vet" kiểm ở tầng service.
 - Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` và `smoke-vet-document.js`).
+
+## Migration 022: Thông báo trong ứng dụng (`Notifications`)
+
+`migrations/022_Notifications.sql` (chạy lại được, mỗi lệnh DDL một batch `GO`):
+- Bảng `dbo.Notifications(NotificationId, UserId, Type, Title, Body, LinkUrl, EntityType, EntityId, DedupeKey, IsRead, ReadAt, CreatedAt)`, khóa chính `NotificationId`.
+- `FK_Notifications_Users` → `Users(UserId)` **`ON DELETE CASCADE`**: xóa tài khoản thì thông báo đi theo (không phải xóa tay như `Vet_Documents`).
+- `CK_Notifications_LinkUrl`: `LinkUrl` chỉ là đường dẫn nội bộ — không chứa `://`, không bắt đầu `//`, bắt đầu `/` hoặc chứa `.html`, và chỉ gồm ký tự `A-Za-z0-9._~/?&=#%+-` (so sánh nhị phân nên không có `:`, `\`, khoảng trắng, dấu nháy).
+- Chỉ mục: `IX_Notifications_User_Created (UserId, CreatedAt DESC, NotificationId DESC)` cho danh sách/keyset; `IX_Notifications_User_Unread (UserId) WHERE IsRead = 0` cho đếm chưa đọc; `UX_Notifications_User_Dedupe (UserId, DedupeKey) WHERE DedupeKey IS NOT NULL` (unique lọc) chống tạo trùng cùng sự kiện.
+- Hai chỉ mục có `WHERE` cần `SET QUOTED_IDENTIFIER ON`; lệnh `SET` nằm cùng batch với `CREATE INDEX` để chạy đúng cả qua `sqlcmd` lẫn pool `mssql`.
+- Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` hai lần và `smoke-notifications.js`).

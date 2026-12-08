@@ -23,6 +23,7 @@ const { createVetLinkService } = require('./services/vet-link.service');
 const { createStorageService } = require('./services/storage.service');
 const { createVetDocumentService } = require('./services/vet-document.service');
 const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
+const { createNotificationService } = require('./services/notification.service');
 
 /**
  * @param {{models:object, config:object, ai:{embed:Function, generate:Function}, storageService?:object, clock?:()=>Date, logger?:object}} deps
@@ -57,6 +58,8 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
   deps.vetDocumentService = vetDocumentService;
   const chatService = createChatService(deps);
   const aiRagService = createAiRagService({ ...deps, ai, chatService });
+  // F6-A: chỉ dựng sẵn, CHƯA truyền vào `deps` của các service nghiệp vụ (F6-B/F6-C sẽ nối).
+  const notificationService = createNotificationService(deps);
   const services = {
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),
@@ -73,6 +76,7 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
     vetScheduleService: createVetScheduleService(deps),
     vetLinkService: createVetLinkService(deps),
     vetDocumentService,
+    notificationService,
     storageService: resolvedStorage,
     knowledgeReviewService: createKnowledgeReviewService({ ...deps, aiRagService })
   };
