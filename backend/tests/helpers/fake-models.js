@@ -11,11 +11,12 @@ const { isBookingHoldingVet, isVetAbsentAt, REASSIGN_NOTE, REASSIGN_NOTES } = re
 const { weekdayOf } = require('../../src/utils/time');
 const { isExpiredAt } = require('../../src/utils/vet-license');
 const { DOC_TYPES } = require('../../src/utils/vet-documents');
+const { isSafeLinkUrl } = require('../../src/utils/notification-types');
 
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -381,6 +382,7 @@ function createFakeModels() {
           vetSchedules: clone(s.vetSchedules),
           vetAbsences: clone(s.vetAbsences),
           vetDocuments: clone(s.vetDocuments),
+          notifications: clone(s.notifications),
           seq
         };
         try {
@@ -409,6 +411,7 @@ function createFakeModels() {
           s.vetSchedules = snapshot.vetSchedules;
           s.vetAbsences = snapshot.vetAbsences;
           s.vetDocuments = snapshot.vetDocuments;
+          s.notifications = snapshot.notifications;
           seq = snapshot.seq;
           throw err;
         }
@@ -2256,6 +2259,95 @@ function createFakeModels() {
       });
     }
   };
+
+  /**
+   * Thông báo trong ứng dụng (dbo.Notifications). Mô phỏng các ràng buộc của DB thật:
+   * FK UserId -> Users (547), độ dài cột, CHECK LinkUrl, unique lọc (UserId, DedupeKey) — trùng thì { inserted: false }.
+   */
+  const notifError = (message) => Object.assign(new Error(message), { number: 547 });
+  const notifOut = (n) => ({
+    id: n.id, type: n.type, title: n.title, body: n.body, linkUrl: n.linkUrl,
+    entityType: n.entityType, entityId: n.entityId, isRead: n.isRead, readAt: n.readAt, createdAt: n.createdAt
+  });
+  const notifCmp = (a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : (a.createdAt < b.createdAt ? 1 : -1));
+  models.notifications = {
+    async insert(row, tx) { // eslint-disable-line no-unused-vars
+      if (!s.users.some((u) => u.id === row.userId)) throw notifError('FK_Notifications_Users');
+      if (typeof row.type !== 'string' || !row.type || row.type.length > 50) throw notifError('Type');
+      if (typeof row.title !== 'string' || !row.title || row.title.length > 200) throw notifError('Title');
+      if (row.body != null && String(row.body).length > 500) throw notifError('Body');
+      if (row.linkUrl != null && !isSafeLinkUrl(row.linkUrl)) throw notifError('CK_Notifications_LinkUrl');
+      if (row.entityType != null && String(row.entityType).length > 30) throw notifError('EntityType');
+      if (row.entityId != null && String(row.entityId).length > 50) throw notifError('EntityId');
+      if (row.dedupeKey != null && String(row.dedupeKey).length > 120) throw notifError('DedupeKey');
+      if (row.dedupeKey != null && s.notifications.some((n) => n.userId === row.userId && n.dedupeKey === row.dedupeKey)) return { inserted: false };
+      const id = row.id || `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
+      if (s.notifications.some((n) => n.id === id)) return { inserted: false };
+      s.notifications.push({
+        id, userId: row.userId, type: row.type, title: row.title, body: row.body ?? null, linkUrl: row.linkUrl ?? null,
+        entityType: row.entityType ?? null, entityId: row.entityId ?? null, dedupeKey: row.dedupeKey ?? null,
+        isRead: false, readAt: null, createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : tick()
+      });
+      return { inserted: true, id };
+    },
+    async insertMany(rows, tx) {
+      let n = 0;
+      for (const row of rows || []) {
+        const r = await models.notifications.insert(row, tx);
+        if (r.inserted) n += 1;
+      }
+      return n;
+    },
+    async listByUser(userId, { limit = 20, before = null, unreadOnly = false } = {}) {
+      const take = Math.min(Math.max(Number.isInteger(limit) ? limit : 20, 1), 50);
+      let list = s.notifications.filter((n) => n.userId === userId && (!unreadOnly || !n.isRead)).sort(notifCmp);
+      if (before) list = list.filter((n) => n.createdAt < before.at || (n.createdAt === before.at && n.id < before.id));
+      const hasMore = list.length > take;
+      const items = list.slice(0, take).map(notifOut);
+      const last = items[items.length - 1];
+      return { items, nextCursor: hasMore && last ? { at: last.createdAt, id: last.id } : null };
+    },
+    async countUnread(userId) {
+      return s.notifications.filter((n) => n.userId === userId && !n.isRead).length;
+    },
+    async markRead(userId, notificationId, at = null) {
+      const n = s.notifications.find((x) => x.userId === userId && x.id === notificationId);
+      if (!n) return 0;
+      n.isRead = true;
+      if (!n.readAt) n.readAt = at ? new Date(at).toISOString() : tick();
+      return 1;
+    },
+    async markAllRead(userId, at = null) {
+      let count = 0;
+      for (const n of s.notifications) {
+        if (n.userId === userId && !n.isRead) {
+          n.isRead = true;
+          n.readAt = at ? new Date(at).toISOString() : tick();
+          count += 1;
+        }
+      }
+      return count;
+    },
+    async purgeOld({ readBefore = null, anyBefore = null } = {}) {
+      const rb = readBefore ? new Date(readBefore).toISOString() : null;
+      const ab = anyBefore ? new Date(anyBefore).toISOString() : null;
+      const before = s.notifications.length;
+      s.notifications = s.notifications.filter((n) => !((rb && n.isRead && n.createdAt < rb) || (ab && n.createdAt < ab)));
+      return before - s.notifications.length;
+    },
+    async listUserIdsByRole(role) {
+      return s.users.filter((u) => u.role === role && u.status === 'active').map((u) => u.id);
+    },
+    async listUserIdsByProvider(providerId, roles = ['provider']) {
+      const wanted = new Set(roles || []);
+      return s.users.filter((u) => u.status === 'active' && wanted.has(u.role) && (
+        u.role === 'vet'
+          ? s.vetFacilities.some((vf) => vf.vetId === u.id && vf.providerId === providerId && vf.status === 'active')
+          : u.providerId === providerId
+      )).map((u) => u.id);
+    }
+  };
+
   return { models, testHelpers };
 }
 

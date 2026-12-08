@@ -68,3 +68,8 @@ WHERE NOT (
 ### Migration `021_Vet_Documents.sql` (DOC-BE)
 - Tạo `dbo.Vet_Documents` (PK `VetId, DocType`), `CK_VetDocuments_Type` (4 loại), `FK_VetDocuments_Users` không cascade. Không đổi `dbo.Users`.
 - Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–020.
+
+### Migration `022_Notifications.sql` (F6-A)
+- Tạo `dbo.Notifications` (hộp thông báo mỗi người dùng), `FK_Notifications_Users` **ON DELETE CASCADE**, `CK_Notifications_LinkUrl` (chỉ đường dẫn nội bộ), 3 chỉ mục: `IX_Notifications_User_Created`, `IX_Notifications_User_Unread` (lọc `IsRead = 0`), `UX_Notifications_User_Dedupe` (unique lọc `DedupeKey IS NOT NULL`). Không đổi bảng nào khác.
+- Mọi script dọn dữ liệu thử không cần xóa `Notifications` trước `Users` (CASCADE).
+- Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–021.

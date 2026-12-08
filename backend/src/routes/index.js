@@ -34,7 +34,8 @@ function createRouter({ services, mw, config, models }) {
     vetSchedule: require('../controllers/vet-schedule.controller')(services.vetScheduleService),
     vetLink: require('../controllers/vet-link.controller')(services.vetLinkService),
     knowledgeReview: mk('knowledge-review', services),
-    vetDocument: mk('vet-document', services)
+    vetDocument: mk('vet-document', services),
+    notification: mk('notification', services)
   };
   const { authenticate, requireRole } = mw;
   const customer = [authenticate, requireRole('customer')];
@@ -42,7 +43,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -64,6 +65,12 @@ function createRouter({ services, mw, config, models }) {
   r.put('/auth/me/avatar', authenticate, uploadLimiter, uploadSingle('avatar', config), c.auth.setAvatar);
   r.delete('/auth/me/avatar', authenticate, c.auth.clearAvatar);
   r.post('/auth/change-password', authenticate, changePasswordLimiter, c.auth.changePassword);
+
+  // Hộp thông báo: mọi vai trò đã đăng nhập, chỉ đọc/ghi thông báo của CHÍNH MÌNH (không phân quyền theo vai trò).
+  r.get('/notifications', authenticate, notificationLimiter, c.notification.list);
+  r.get('/notifications/unread-count', authenticate, notificationLimiter, c.notification.unreadCount);
+  r.post('/notifications/read-all', authenticate, notificationLimiter, c.notification.markAllRead);
+  r.post('/notifications/:id/read', authenticate, notificationLimiter, c.notification.markRead);
 
   r.get('/providers', c.catalog.providers);
   r.get('/providers/:id/reviews', c.review.listPublic);
