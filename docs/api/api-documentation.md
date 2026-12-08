@@ -833,3 +833,22 @@ Hộp thông báo riêng cho **mọi vai trò đã đăng nhập** (customer, pr
 - Nội dung do `utils/notification-types.js` dựng. `params` chỉ nhận id, tên dịch vụ/cơ sở/bác sĩ và ngày giờ đã định dạng; khóa ngoài danh sách `allowed` của loại đó bị từ chối. KHÔNG đưa ghi chú tự do, bình luận, nội dung chat, số điện thoại, email vào thông báo. Loại `system.*` chỉ để thử khung và bị từ chối khi `NODE_ENV=production`.
 - `dedupeKey` (tùy chọn, ≤ 120 ký tự `A-Za-z0-9:._|#-`) khiến cùng một sự kiện không tạo hai thông báo cho cùng một người.
 - Người gây ra sự kiện nên được loại qua `excludeUserId`.
+
+## F6-B — Thông báo cho sự kiện đặt lịch
+
+Không có endpoint mới và không đổi schema: `booking.service` phát thông báo vào hộp thư F6-A (`GET /notifications`) **sau khi nghiệp vụ đã commit**. Phát là best-effort: lỗi tra cứu hoặc lỗi ghi thông báo chỉ bị bỏ qua, mã trạng thái và nội dung phản hồi của API đặt lịch **không đổi**. Người thực hiện không tự nhận thông báo của mình; người nhận phải còn `active`.
+
+| Loại (`type`) | Kích hoạt | Người nhận | `dedupeKey` |
+| --- | --- | --- | --- |
+| `booking.created` | `POST /bookings` | mọi user `provider` active của cơ sở (+ bác sĩ nếu lịch đã gắn bác sĩ; lúc tạo thường chưa có) | `booking:<id>:created` |
+| `booking.confirmed` | `PATCH /bookings/:id/confirm` | khách chủ lịch + bác sĩ được gắn (kể cả bác sĩ ưa thích tự gắn khi xác nhận) | `booking:<id>:confirmed` |
+| `booking.cancelled_by_customer` | `PATCH /bookings/:id/cancel` (khách) | provider của cơ sở + bác sĩ được gắn | `booking:<id>:cancelled_by_customer` |
+| `booking.cancelled_by_provider` | `PATCH /bookings/:id/cancel` (provider) | khách + bác sĩ được gắn | `booking:<id>:cancelled_by_provider` |
+| `booking.completed` | `PATCH /bookings/:id/complete` (provider) hoặc `PATCH /vet/bookings/:id/complete` | khách | `booking:<id>:completed` |
+| `booking.transferred` | `POST /bookings/:id/transfer-branch` | provider cơ sở mới + provider cơ sở cũ (khách là người khởi xướng nên không nhận) | `booking:<id>:transferred:<số lần chuyển>` |
+| `booking.vet_assigned` | `PATCH /bookings/:id/vet` (bác sĩ đổi) | bác sĩ mới | `booking:<id>:vet_assigned:<giây>` |
+| `booking.vet_unassigned` | `PATCH /bookings/:id/vet` (bác sĩ đổi hoặc gỡ) | bác sĩ cũ | `booking:<id>:vet_unassigned:<giây>` |
+
+- Chỉ phát khi trạng thái/bác sĩ **thật sự đổi**: thao tác bị từ chối (409/422/404, hủy quá hạn `cancel_window`, bấm lại lịch đã `confirmed`) hoặc gán lại đúng bác sĩ hiện tại không phát. `no_show` không phát.
+- `title` cố định theo loại; `body` chỉ gồm `<dịch vụ> [cho <tên thú cưng>] · <cơ sở> · dd/MM/yyyy HH:mm` (chuyển chi nhánh thêm tiền tố `Từ <cơ sở cũ> sang <cơ sở mới>`). KHÔNG có ghi chú khách, lý do hủy, khai báo sức khỏe, SĐT hay email.
+- `linkUrl` theo vai trò người nhận, chỉ dùng trang sẵn có: khách `customer-dashboard.html#bookingList`; provider `provider-bookings.html` (`?status=pending` với `booking.created`); bác sĩ `vet-booking.html?id=<id>` (riêng `booking.vet_unassigned` → `vet-bookings.html` vì bác sĩ không còn xem được lịch đó). `entityType = booking`, `entityId = <id lịch>`.

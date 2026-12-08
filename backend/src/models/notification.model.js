@@ -159,6 +159,19 @@ module.exports = (db) => ({
     return total;
   },
 
+  /** Giữ lại các id đang hoạt động (Status = 'active'); id không tồn tại hoặc bị khóa bị loại. Tối đa 100 id mỗi lần. */
+  async filterActiveUserIds(userIds, tx) {
+    const ids = [...new Set((userIds || []).filter(Boolean).map((v) => String(v).toLowerCase()))].slice(0, 100);
+    if (!ids.length) return [];
+    const params = {};
+    const names = ids.map((id, i) => { params[`u${i}`] = [T.guid, id]; return `@u${i}`; });
+    const rows = await (tx || db).query(
+      `SELECT UserId FROM dbo.Users WHERE Status = 'active' AND UserId IN (${names.join(', ')})`,
+      params
+    );
+    return rows.map((r) => lc(r.UserId));
+  },
+
   /** Id người dùng ĐANG HOẠT ĐỘNG (Status = 'active') theo vai trò. */
   async listUserIdsByRole(role, tx) {
     if (!KNOWN_ROLES.includes(role)) return [];

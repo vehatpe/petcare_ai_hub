@@ -240,6 +240,33 @@ module.exports = (db) => {
       return Number(rows[0]?.LockResult ?? -1) >= 0;
     },
     /** Capacity check + insert in one transaction; UPDLOCK+HOLDLOCK range-locks the slot so two users cannot overbook. */
+    /**
+     * Ngữ cảnh NỘI BỘ để dựng thông báo (không trả ra API): chủ lịch, cơ sở, bác sĩ đang giữ chỗ và các trường hiển thị.
+     * KHÔNG có ghi chú, lý do hủy, SĐT/email. `vetId` là bác sĩ ĐÃ GẮN (không phải PreferredVetId).
+     */
+    async getNotificationContext(id) {
+      const [r] = await db.query(
+        `SELECT b.BookingId, b.UserId, b.ProviderId, b.VetId, b.ServiceName, b.PetName,
+                CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status, p.Name AS ProviderName
+         FROM dbo.Bookings b
+         LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
+         WHERE b.BookingId = @id`,
+        { id: [T.guid, id] }
+      );
+      if (!r) return null;
+      return {
+        id: lc(r.BookingId),
+        ownerId: lc(r.UserId),
+        providerId: r.ProviderId,
+        providerName: r.ProviderName || null,
+        vetId: r.VetId ? lc(r.VetId) : null,
+        serviceName: r.ServiceName,
+        petName: r.PetName || null,
+        date: r.BookingDate,
+        time: r.BookingTime,
+        status: r.Status
+      };
+    },
     async create(b, { capacity }) {
       try {
         return await db.transaction(async (tx) => {

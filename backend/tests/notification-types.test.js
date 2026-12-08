@@ -9,11 +9,16 @@ const {
 const { encodeCursor, decodeCursor } = require('../src/utils/notification-cursor');
 
 const BOOKING_ID = '3f2a9c1e-6b7d-4e58-9a10-2c4d5e6f7a8b';
+const bookingParams = (audience, extra = {}) => ({
+  audience, bookingId: BOOKING_ID, serviceName: 'Khám tổng quát', providerName: 'Phòng khám A', petName: 'Bơ', whenText: '15/06/2026 09:30', ...extra
+});
+const BOOKING_TYPES = Object.values(NOTIFICATION_TYPES).filter((t) => t.startsWith('booking.'));
 const sampleParams = {
   [NOTIFICATION_TYPES.SYSTEM_TEST]: {},
   [NOTIFICATION_TYPES.SYSTEM_TEST_BOOKING]: {
     bookingId: BOOKING_ID, serviceName: 'Khám tổng quát', providerName: 'Phòng khám A', dateText: '15/06/2026', timeText: '09:30'
-  }
+  },
+  ...Object.fromEntries(BOOKING_TYPES.map((t) => [t, bookingParams('customer', t === NOTIFICATION_TYPES.BOOKING_TRANSFERRED ? { fromProviderName: 'Chi nhánh Một', toProviderName: 'Chi nhánh Hai' } : {})]))
 };
 
 test('NOTIFICATION_TYPES và DEFINITIONS bị đóng băng; mỗi loại đều có định nghĩa', () => {
@@ -26,9 +31,54 @@ test('NOTIFICATION_TYPES và DEFINITIONS bị đóng băng; mỗi loại đều 
   }
 });
 
-test('giai đoạn A chỉ có 2 loại thử và cả hai đều là testOnly', () => {
-  assert.deepEqual(Object.values(NOTIFICATION_TYPES).sort(), ['system.test', 'system.test_booking']);
-  for (const type of Object.values(NOTIFICATION_TYPES)) assert.equal(isTestOnlyType(type), true);
+test('2 loại system.* là testOnly; đúng 8 loại booking.* của F6-B và không loại nào là testOnly', () => {
+  assert.deepEqual(BOOKING_TYPES.sort(), [
+    'booking.cancelled_by_customer', 'booking.cancelled_by_provider', 'booking.completed', 'booking.confirmed',
+    'booking.created', 'booking.transferred', 'booking.vet_assigned', 'booking.vet_unassigned'
+  ]);
+  for (const type of ['system.test', 'system.test_booking']) assert.equal(isTestOnlyType(type), true);
+  for (const type of BOOKING_TYPES) assert.equal(isTestOnlyType(type), false, type);
+});
+
+test('booking.*: liên kết theo vai trò người nhận, chỉ dùng trang đã có ở frontend', () => {
+  const link = (type, audience) => build(type, bookingParams(audience, type === 'booking.transferred' ? { fromProviderName: 'A', toProviderName: 'B' } : {})).linkUrl;
+  for (const type of BOOKING_TYPES) {
+    assert.equal(link(type, 'customer'), 'customer-dashboard.html#bookingList', type);
+    assert.equal(link(type, 'provider'), type === 'booking.created' ? 'provider-bookings.html?status=pending' : 'provider-bookings.html', type);
+    assert.equal(link(type, 'vet'), type === 'booking.vet_unassigned' ? 'vet-bookings.html' : `vet-booking.html?id=${BOOKING_ID}`, type);
+  }
+  assert.throws(() => build('booking.created', bookingParams('admin')), /invalid_param:audience/);
+  assert.throws(() => build('booking.created', { ...bookingParams('vet'), audience: undefined }), /invalid_param:audience/);
+});
+
+test('booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ · thú cưng · cơ sở · giờ hẹn; từ chối ghi chú/lý do/SĐT/email', () => {
+  const titles = {
+    'booking.created': 'Có lịch hẹn mới', 'booking.confirmed': 'Lịch hẹn đã được xác nhận', 'booking.cancelled_by_customer': 'Khách đã hủy lịch hẹn',
+    'booking.cancelled_by_provider': 'Cơ sở đã hủy lịch hẹn', 'booking.completed': 'Lịch hẹn đã hoàn tất — đánh giá dịch vụ',
+    'booking.transferred': 'Lịch hẹn được chuyển chi nhánh', 'booking.vet_assigned': 'Bạn được giao một lịch hẹn', 'booking.vet_unassigned': 'Lịch hẹn không còn giao cho bạn'
+  };
+  for (const type of BOOKING_TYPES) {
+    const out = build(type, sampleParams[type]);
+    assert.equal(out.title, titles[type]);
+    assert.match(out.body, /Khám tổng quát cho Bơ · Phòng khám A · 15\/06\/2026 09:30$/);
+    assert.equal(out.entityType, 'booking');
+    assert.equal(out.entityId, BOOKING_ID);
+    for (const forbidden of ['note', 'notes', 'cancelReason', 'reason', 'phone', 'email', 'customerName', 'healthNotes']) {
+      assert.throws(() => build(type, { ...sampleParams[type], [forbidden]: 'SECRET-NOTE' }), new RegExp(`param_not_allowed:${forbidden}`), `${type}/${forbidden}`);
+    }
+    assert.throws(() => build(type, { ...sampleParams[type], whenText: '15/06 <b>' }), /invalid_param:whenText/);
+  }
+  assert.match(build('booking.transferred', sampleParams['booking.transferred']).body, /^Từ Chi nhánh Một sang Chi nhánh Hai · /);
+  assert.throws(() => build('booking.transferred', bookingParams('provider')), /invalid_param:fromProviderName/);
+  assert.equal(build('booking.created', { ...sampleParams['booking.created'], petName: undefined }).body, 'Khám tổng quát · Phòng khám A · 15/06/2026 09:30');
+});
+
+test('formatWhen: dd/MM/yyyy HH:mm và từ chối đầu vào sai', () => {
+  const { formatWhen } = require('../src/utils/notification-types');
+  assert.equal(formatWhen('2026-06-15', '09:30'), '15/06/2026 09:30');
+  for (const [d, t] of [['2026-6-15', '09:30'], ['15/06/2026', '09:30'], ['2026-06-15', '9:30'], ['2026-06-15', '24:00'], [null, '09:30'], ['2026-06-15', undefined]]) {
+    assert.throws(() => formatWhen(d, t), /invalid_when/);
+  }
 });
 
 test('mọi loại build ra chuỗi không rỗng, không chứa undefined/null, linkUrl hợp lệ', () => {

@@ -58,8 +58,9 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
   deps.vetDocumentService = vetDocumentService;
   const chatService = createChatService(deps);
   const aiRagService = createAiRagService({ ...deps, ai, chatService });
-  // F6-A: chỉ dựng sẵn, CHƯA truyền vào `deps` của các service nghiệp vụ (F6-B/F6-C sẽ nối).
+  // F6-A dựng service; F6-B truyền vào `deps` để booking.service phát thông báo (thiếu thì no-op).
   const notificationService = createNotificationService(deps);
+  deps.notificationService = notificationService;
   const services = {
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),

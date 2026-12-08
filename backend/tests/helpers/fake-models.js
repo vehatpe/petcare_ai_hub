@@ -1158,6 +1158,16 @@ function createFakeModels() {
         s.bookings.filter((b) => b.serviceId === serviceId && b.date === date && b.status !== 'cancelled').forEach((b) => { out[b.time] = (out[b.time] || 0) + 1; });
         return out;
       },
+      async getNotificationContext(id) {
+        const b = s.bookings.find((x) => x.id === id);
+        if (!b) return null;
+        const prov = s.providers.find((p) => p.id === b.providerId);
+        return {
+          id: b.id, ownerId: b.ownerId, providerId: b.providerId, providerName: prov ? prov.name : null,
+          vetId: b.vetId || null, serviceName: b.serviceName, petName: b.petName || null,
+          date: b.date, time: b.time, status: b.status
+        };
+      },
       async create(b, { capacity }) {
         // Mô phỏng CK_Bookings_HealthNotes: ghi chú chỉ tồn tại khi đã cam kết (và ≤ 500 ký tự như NVARCHAR(500)).
         if (b.healthNotes && !b.healthDeclaration) throw new Error('CHECK constraint CK_Bookings_HealthNotes violated');
@@ -2334,6 +2344,10 @@ function createFakeModels() {
       const before = s.notifications.length;
       s.notifications = s.notifications.filter((n) => !((rb && n.isRead && n.createdAt < rb) || (ab && n.createdAt < ab)));
       return before - s.notifications.length;
+    },
+    async filterActiveUserIds(userIds) {
+      const ids = [...new Set((userIds || []).filter(Boolean).map((v) => String(v).toLowerCase()))].slice(0, 100);
+      return s.users.filter((u) => ids.includes(u.id) && u.status === 'active').map((u) => u.id);
     },
     async listUserIdsByRole(role) {
       return s.users.filter((u) => u.role === role && u.status === 'active').map((u) => u.id);

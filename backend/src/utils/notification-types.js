@@ -17,7 +17,16 @@ const LINK_MAX = 300;
 /** Loại thông báo (đóng băng). Giá trị là chuỗi lưu ở cột `Type` (VARCHAR(50)). */
 const NOTIFICATION_TYPES = Object.freeze({
   SYSTEM_TEST: 'system.test',
-  SYSTEM_TEST_BOOKING: 'system.test_booking'
+  SYSTEM_TEST_BOOKING: 'system.test_booking',
+  // F6-B: sự kiện đặt lịch
+  BOOKING_CREATED: 'booking.created',
+  BOOKING_CONFIRMED: 'booking.confirmed',
+  BOOKING_CANCELLED_BY_CUSTOMER: 'booking.cancelled_by_customer',
+  BOOKING_CANCELLED_BY_PROVIDER: 'booking.cancelled_by_provider',
+  BOOKING_COMPLETED: 'booking.completed',
+  BOOKING_TRANSFERRED: 'booking.transferred',
+  BOOKING_VET_ASSIGNED: 'booking.vet_assigned',
+  BOOKING_VET_UNASSIGNED: 'booking.vet_unassigned'
 });
 
 /* eslint-disable no-control-regex */
@@ -72,6 +81,66 @@ function reqWhen(params, key) {
   return v.trim();
 }
 
+const AUDIENCES = Object.freeze(['customer', 'provider', 'vet']);
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** 'YYYY-MM-DD' + 'HH:mm' -> 'dd/MM/yyyy HH:mm' (ném lỗi nếu sai định dạng). */
+function formatWhen(date, time) {
+  const m = YMD_RE.exec(String(date));
+  if (!m || !HM_RE.test(String(time))) throw new Error('invalid_when');
+  return `${m[3]}/${m[2]}/${m[1]} ${time}`;
+}
+
+function reqAudience(params) {
+  const v = params.audience;
+  if (typeof v !== 'string' || !AUDIENCES.includes(v)) throw new Error('invalid_param:audience');
+  return v;
+}
+
+function optName(params, key, max = 40) {
+  if (params[key] === undefined || params[key] === null || params[key] === '') return '';
+  if (typeof params[key] !== 'string') throw new Error(`invalid_param:${key}`);
+  return cleanText(params[key], max);
+}
+
+/**
+ * Liên kết theo vai trò người nhận. Chỉ dùng trang và tham số ĐÃ CÓ ở frontend (không đoán):
+ * customer-dashboard.html#bookingList, provider-bookings.html[?status=pending], vet-bookings.html, vet-booking.html?id=.
+ */
+function bookingLink(audience, bookingId, { pending = false, list = false } = {}) {
+  if (audience === 'customer') return 'customer-dashboard.html#bookingList';
+  if (audience === 'provider') return pending ? 'provider-bookings.html?status=pending' : 'provider-bookings.html';
+  return list ? 'vet-bookings.html' : `vet-booking.html?id=${bookingId}`;
+}
+
+const BOOKING_PARAMS = ['audience', 'bookingId', 'serviceName', 'providerName', 'petName', 'whenText'];
+
+/** Định nghĩa chung cho loại thông báo lịch hẹn: tiêu đề cố định, nội dung = dịch vụ · thú cưng · cơ sở · giờ hẹn. */
+function bookingDef({ title, link, extraAllowed = [], lead }) {
+  return Object.freeze({
+    testOnly: false,
+    allowed: Object.freeze([...BOOKING_PARAMS, ...extraAllowed]),
+    build(params) {
+      const audience = reqAudience(params);
+      const bookingId = reqId(params, 'bookingId');
+      const serviceName = reqName(params, 'serviceName');
+      const providerName = reqName(params, 'providerName');
+      const when = reqWhen(params, 'whenText');
+      const petName = optName(params, 'petName');
+      const parts = [petName ? `${serviceName} cho ${petName}` : serviceName, providerName, when];
+      const body = lead ? `${lead(params)} · ${parts.join(' · ')}` : parts.join(' · ');
+      return {
+        title,
+        body,
+        linkUrl: bookingLink(audience, bookingId, link(audience)),
+        entityType: 'booking',
+        entityId: bookingId
+      };
+    }
+  });
+}
+
 /**
  * Định nghĩa từng loại: { allowed, testOnly?, build(params) -> { title, body, linkUrl, entityType, entityId } }.
  * `testOnly` = chỉ để thử khung, service từ chối khi chạy production.
@@ -106,6 +175,40 @@ const DEFINITIONS = Object.freeze({
         entityId: bookingId
       };
     }
+  }),
+  [NOTIFICATION_TYPES.BOOKING_CREATED]: bookingDef({
+    title: 'Có lịch hẹn mới',
+    link: (a) => ({ pending: a === 'provider' })
+  }),
+  [NOTIFICATION_TYPES.BOOKING_CONFIRMED]: bookingDef({
+    title: 'Lịch hẹn đã được xác nhận',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_CANCELLED_BY_CUSTOMER]: bookingDef({
+    title: 'Khách đã hủy lịch hẹn',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_CANCELLED_BY_PROVIDER]: bookingDef({
+    title: 'Cơ sở đã hủy lịch hẹn',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_COMPLETED]: bookingDef({
+    title: 'Lịch hẹn đã hoàn tất — đánh giá dịch vụ',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_TRANSFERRED]: bookingDef({
+    title: 'Lịch hẹn được chuyển chi nhánh',
+    link: () => ({}),
+    extraAllowed: ['fromProviderName', 'toProviderName'],
+    lead: (p) => `Từ ${reqName(p, 'fromProviderName')} sang ${reqName(p, 'toProviderName')}`
+  }),
+  [NOTIFICATION_TYPES.BOOKING_VET_ASSIGNED]: bookingDef({
+    title: 'Bạn được giao một lịch hẹn',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_VET_UNASSIGNED]: bookingDef({
+    title: 'Lịch hẹn không còn giao cho bạn',
+    link: () => ({ list: true })
   })
 });
 
@@ -147,6 +250,8 @@ module.exports = {
   isKnownType,
   isTestOnlyType,
   isSafeLinkUrl,
+  formatWhen,
+  AUDIENCES,
   clip,
   cleanText
 };

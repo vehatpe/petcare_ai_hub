@@ -197,3 +197,12 @@ test('transaction giả: lỗi trong callback hoàn tác thông báo đã chèn'
   }), /boom/);
   assert.equal(s.notifications.length, 0);
 });
+
+test('filterActiveUserIds: chỉ giữ người đang hoạt động, khử trùng, không phân biệt hoa thường, id lạ bị loại', async () => {
+  const { models, mkUser } = await setup();
+  const a = await mkUser('customer');
+  const off = await mkUser('customer', { status: 'disabled' });
+  assert.deepEqual(await models.notifications.filterActiveUserIds([a, a.toUpperCase(), off, crypto.randomUUID(), null, '']), [a]);
+  assert.deepEqual(await models.notifications.filterActiveUserIds([]), []);
+  assert.deepEqual(await models.notifications.filterActiveUserIds(null), []);
+});

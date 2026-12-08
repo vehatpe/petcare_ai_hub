@@ -10,6 +10,7 @@ const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability')
 const { isExpiredAt } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
+const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 
 const MAX_TRANSFERS = 2;
 const VET_NOT_APPLICABLE_MSG = 'Dịch vụ này không cần bác sĩ thú y.';
@@ -32,7 +33,9 @@ function newCode() {
   return s;
 }
 
-function createBookingService({ models, config, clock = () => new Date() }) {
+function createBookingService({ models, config, clock = () => new Date(), notificationService }) {
+  // F6-B: thông báo là ghi nhận phụ. Thiếu service (test cũ không truyền) -> no-op, không làm vỡ gì.
+  const notifier = notificationService && typeof notificationService.notify === 'function' ? notificationService : null;
   const cancelWindowHours = Number.isInteger(config?.bookingCancelWindowHours)
     ? config.bookingCancelWindowHours
     : 2;
@@ -153,6 +156,10 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         const msg = 'Khung giờ này đã đủ chỗ. Vui lòng chọn khung giờ khác.';
         throw conflict(msg, { time: msg });
       }
+      await this._emit(NT.BOOKING_CREATED, res.booking.id, async (ctx) => [
+        { audience: 'provider', userIds: await this._providerUsers(ctx.providerId) },
+        ...(ctx.vetId ? [{ audience: 'vet', userIds: [ctx.vetId] }] : [])
+      ], { actorUserId: ownerId, dedupeKey: `booking:${res.booking.id}:created` });
       return res.booking;
     },
 
@@ -224,6 +231,11 @@ function createBookingService({ models, config, clock = () => new Date() }) {
           detail: null
         });
       }
+
+      await this._emit(NT.BOOKING_CANCELLED_BY_CUSTOMER, id, async (ctx) => [
+        { audience: 'provider', userIds: await this._providerUsers(ctx.providerId) },
+        ...(ctx.vetId ? [{ audience: 'vet', userIds: [ctx.vetId] }] : [])
+      ], { actorUserId: ownerId, dedupeKey: `booking:${id}:cancelled_by_customer` });
 
       return updated;
     },
@@ -351,6 +363,16 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         const msg = 'Khung giờ này đã đủ chỗ. Vui lòng chọn khung giờ khác.';
         throw conflict(msg, { time: msg });
       }
+      // Khách luôn là người khởi xướng nên không tự nhận thông báo (nguyên tắc 3); báo cho cơ sở cũ và cơ sở mới.
+      const fromProviderId = res.booking.transferredFrom && res.booking.transferredFrom.providerId;
+      await this._emit(NT.BOOKING_TRANSFERRED, id, async (ctx) => [
+        { audience: 'provider', userIds: await this._providerUsers(ctx.providerId) },
+        ...(fromProviderId && fromProviderId !== ctx.providerId ? [{ audience: 'provider', userIds: await this._providerUsers(fromProviderId) }] : [])
+      ], {
+        actorUserId: ownerId,
+        dedupeKey: `booking:${id}:transferred:${res.booking.transferCount}`,
+        params: { fromProviderName: res.fromProviderName, toProviderName: res.toProviderName }
+      });
       return {
         ...res.booking,
         cancelWindowHours,
@@ -434,6 +456,54 @@ function createBookingService({ models, config, clock = () => new Date() }) {
       return { items: items.map((item) => this._withAwaitingClose(item)), summary, meta: buildMeta({ page, limit, total }) };
     },
 
+    // ---------- F6-B: phát thông báo SAU KHI nghiệp vụ đã commit (best-effort, dùng `await`, không bao giờ ném) ----------
+    /**
+     * @param {string} type loại thông báo (utils/notification-types)
+     * @param {string} bookingId
+     * @param {(ctx:object)=>Promise<Array<{audience:'customer'|'provider'|'vet', userIds:string[], params?:object}>>|Array} resolve
+     *   trả các nhóm người nhận từ ngữ cảnh lịch hẹn hiện tại (đã commit)
+     * @param {{actorUserId?:string, dedupeKey:string, params?:object}} opts
+     * Nội dung chỉ gồm tên dịch vụ, tên cơ sở, tên thú cưng đã có trong lịch và giờ hẹn `dd/MM/yyyy HH:mm`.
+     * Người nhận phải còn `active`; người thực hiện bị loại (`excludeUserId`). `notify` tự bắt lỗi; ngoài ra mọi bước
+     * tra cứu ở đây cũng nằm trong try/catch nên lỗi thông báo KHÔNG làm đổi kết quả nghiệp vụ gốc.
+     */
+    async _emit(type, bookingId, resolve, { actorUserId = null, dedupeKey, params = {} } = {}) {
+      if (!notifier || !models.notifications) return;
+      try {
+        const ctx = await models.bookings.getNotificationContext(bookingId);
+        if (!ctx) return;
+        const groups = await resolve(ctx);
+        const base = {
+          bookingId: ctx.id,
+          serviceName: ctx.serviceName,
+          providerName: ctx.providerName || '',
+          whenText: formatWhen(ctx.date, ctx.time),
+          ...(ctx.petName ? { petName: ctx.petName } : {}),
+          ...params
+        };
+        for (const group of groups || []) {
+          const ids = await models.notifications.filterActiveUserIds(group.userIds || []);
+          if (!ids.length) continue;
+          await notifier.notify(ids, {
+            type,
+            params: { ...base, ...(group.params || {}), audience: group.audience },
+            dedupeKey
+          }, { excludeUserId: actorUserId });
+        }
+      } catch (_) {
+        // best-effort: không ghi nội dung/tham số vào log (quy tắc 14b)
+      }
+    },
+
+    _providerUsers(providerId) {
+      return providerId && models.notifications ? models.notifications.listUserIdsByProvider(providerId, ['provider']) : [];
+    },
+
+    /** Mốc giây dùng cho dedupeKey của sự kiện lặp được (gán/gỡ bác sĩ). */
+    _stamp() {
+      return Math.floor(clock().getTime() / 1000);
+    },
+
     _today() {
       return nowInTz(clock(), config.timezone).date;
     },
@@ -470,7 +540,24 @@ function createBookingService({ models, config, clock = () => new Date() }) {
         });
       }
 
+      await this._emitProviderTransition(to, id, actorUserId);
+
       return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId, this._today()));
+    },
+
+    /** confirmed -> khách (+ bác sĩ gắn); completed -> khách; cancelled -> khách (+ bác sĩ gắn); no_show -> không phát. */
+    async _emitProviderTransition(to, id, actorUserId) {
+      const withVet = (ctx) => [
+        { audience: 'customer', userIds: [ctx.ownerId] },
+        ...(ctx.vetId ? [{ audience: 'vet', userIds: [ctx.vetId] }] : [])
+      ];
+      if (to === 'confirmed') {
+        await this._emit(NT.BOOKING_CONFIRMED, id, withVet, { actorUserId, dedupeKey: `booking:${id}:confirmed` });
+      } else if (to === 'completed') {
+        await this._emit(NT.BOOKING_COMPLETED, id, (ctx) => [{ audience: 'customer', userIds: [ctx.ownerId] }], { actorUserId, dedupeKey: `booking:${id}:completed` });
+      } else if (to === 'cancelled') {
+        await this._emit(NT.BOOKING_CANCELLED_BY_PROVIDER, id, withVet, { actorUserId, dedupeKey: `booking:${id}:cancelled_by_provider` });
+      }
     },
 
     async confirmByProvider(providerId, actorUserId, id) {
@@ -566,6 +653,9 @@ function createBookingService({ models, config, clock = () => new Date() }) {
           targetId: id,
           detail: JSON.stringify({ by: 'vet' })
         }, tx);
+      });
+      await this._emit(NT.BOOKING_COMPLETED, id, (ctx) => [{ audience: 'customer', userIds: [ctx.ownerId] }], {
+        actorUserId: vetUser.id, dedupeKey: `booking:${id}:completed`
       });
       const updated = await models.bookings.getForVet(id, vetUser.id);
       return this._withAwaitingClose(updated);
@@ -710,6 +800,23 @@ function createBookingService({ models, config, clock = () => new Date() }) {
           targetId: id,
           detail: null
         });
+      }
+
+      // Chỉ phát khi bác sĩ thật sự ĐỔI (gán lại đúng bác sĩ hiện tại không phát).
+      const prevVetId = b.vet ? String(b.vet.id).toLowerCase() : null;
+      const nextVetId = vetId ? vetId.toLowerCase() : null;
+      if (prevVetId !== nextVetId) {
+        const stamp = this._stamp();
+        if (nextVetId) {
+          await this._emit(NT.BOOKING_VET_ASSIGNED, id, () => [{ audience: 'vet', userIds: [nextVetId] }], {
+            actorUserId, dedupeKey: `booking:${id}:vet_assigned:${stamp}`
+          });
+        }
+        if (prevVetId) {
+          await this._emit(NT.BOOKING_VET_UNASSIGNED, id, () => [{ audience: 'vet', userIds: [prevVetId] }], {
+            actorUserId, dedupeKey: `booking:${id}:vet_unassigned:${stamp}`
+          });
+        }
       }
 
       return this._withAwaitingClose(await models.bookings.getByIdForProvider(id, providerId, this._today()));
