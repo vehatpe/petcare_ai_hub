@@ -13,6 +13,9 @@ const { isExpiredAt } = require('../../src/utils/vet-license');
 const { DOC_TYPES } = require('../../src/utils/vet-documents');
 const { isSafeLinkUrl } = require('../../src/utils/notification-types');
 
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { isAwaitingVet } = require('../../src/utils/vet-availability');
+
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
@@ -29,6 +32,44 @@ function createFakeModels() {
     } finally {
       release();
     }
+  }
+  // ---- R1: giả lập sp_getapplock theo bác sĩ (giữ tới hết transaction giả; hết hạn -> trả false) ----
+  const txStore = new AsyncLocalStorage();
+  const vetAppLocks = new Map();
+  const vetLockLog = [];
+  const vetLockConfig = { timeoutMs: 5000 };
+  async function fakeAcquireVetLock(_tx, vetId) {
+    const key = String(vetId).toLowerCase();
+    const store = txStore.getStore();
+    vetLockLog.push(`acquire:${key}`);
+    if (store && store.held.has(key)) return true; // cùng transaction: khóa tái nhập, như sp_getapplock
+    const prev = vetAppLocks.get(key) || Promise.resolve();
+    let release;
+    const mine = new Promise((r) => { release = r; });
+    vetAppLocks.set(key, prev.then(() => mine));
+    let timer;
+    const ok = await Promise.race([
+      prev.then(() => true),
+      new Promise((r) => { timer = setTimeout(() => r(false), vetLockConfig.timeoutMs); })
+    ]);
+    clearTimeout(timer);
+    if (!ok || !store) { release(); return ok; }
+    store.held.set(key, release);
+    vetLockLog.push(`locked:${key}`);
+    if (store.resnap) store.resnap(); // ảnh chụp để hoàn tác phải lấy SAU khi có khóa (tránh ghi đè thay đổi đã commit của bên kia)
+    return true;
+  }
+  const releaseHeld = (store) => {
+    for (const [key, release] of store.held) { vetLockLog.push(`release:${key}`); release(); }
+    store.held.clear();
+  };
+  /** Chạy `fn` trong ngữ cảnh transaction giả (khóa bác sĩ được nhả khi xong); lồng nhau thì dùng chung. */
+  async function inFakeTx(fn) {
+    if (txStore.getStore()) return fn();
+    const store = { held: new Map(), resnap: null };
+    return txStore.run(store, async () => {
+      try { return await fn(); } finally { releaseHeld(store); }
+    });
   }
   let seq = 0;
   let nextDayOffId = 1;
@@ -72,8 +113,11 @@ function createFakeModels() {
     const prov = s.providers.find((p) => p.id === b.providerId);
     const prefU = preferredVetId ? s.users.find((u) => u.id === preferredVetId) : null;
     const rev = s.reviews.find((r) => r.bookingId === b.id);
+    const svcRow = s.services.find((x) => x.id === b.serviceId);
     return {
       ...clone(rest),
+      awaitingVet: isAwaitingVet({ status: b.status, category: svcRow ? svcRow.category : null, vetId }),
+      facilitySuspended: Boolean(prov && (prov.isActive === false || prov.active === false)),
       healthDeclaration: Boolean(b.healthDeclaration),
       healthNotes: b.healthNotes || null,
       providerIsSample: prov ? Boolean(prov.isSample) : false,
@@ -99,6 +143,10 @@ function createFakeModels() {
     return isVetAbsentAt(absences, b.date, b.time) ? 'absence' : null;
   };
   const needsReassignOf = (b, today) => Boolean(needsReassignReasonOf(b, today));
+  const awaitingVetOf = (b) => {
+    const sv = s.services.find((x) => x.id === b.serviceId);
+    return isAwaitingVet({ status: b.status, category: sv ? sv.category : null, vetId: b.vetId });
+  };
   const svcOut = (sv) => {
     const p = s.providers.find((x) => x.id === sv.providerId);
     const sum = providerRatingSummary(sv.providerId, Boolean(p?.isSample || sv.isSample));
@@ -363,7 +411,7 @@ function createFakeModels() {
 
       async transaction(work) {
         // Sao chụp trạng thái trước transaction
-        const snapshot = {
+        const takeSnapshot = () => ({
           users: clone(s.users),
           providers: clone(s.providers),
           services: clone(s.services),
@@ -384,7 +432,15 @@ function createFakeModels() {
           vetDocuments: clone(s.vetDocuments),
           notifications: clone(s.notifications),
           seq
-        };
+        });
+        const outer = txStore.getStore();
+        if (outer) { // lồng trong transaction giả khác: dùng chung ngữ cảnh khóa
+          return work(models.admin);
+        }
+        const store = { held: new Map(), resnap: null };
+        let snapshot = takeSnapshot();
+        store.resnap = () => { snapshot = takeSnapshot(); };
+        return txStore.run(store, async () => {
         try {
           // fake tx object pass through
           const tx = models.admin;
@@ -414,7 +470,10 @@ function createFakeModels() {
           s.notifications = snapshot.notifications;
           seq = snapshot.seq;
           throw err;
+        } finally {
+          releaseHeld(store);
         }
+        });
       },
 
       async getUserForUpdate(tx, userId) {
@@ -437,7 +496,7 @@ function createFakeModels() {
 
       async isProviderActive(tx, providerId) {
         const p = s.providers.find((x) => x.id === providerId);
-        return Boolean(p && p.active !== false);
+        return Boolean(p && p.active !== false && p.isActive !== false);
       },
 
       async countActiveAdmins(tx) {
@@ -1168,7 +1227,8 @@ function createFakeModels() {
           date: b.date, time: b.time, status: b.status
         };
       },
-      async create(b, { capacity }) {
+      async acquireVetLock(tx, vetId) { return fakeAcquireVetLock(tx, vetId); },
+      async create(b, { capacity, vetGuard = null }) {
         // Mô phỏng CK_Bookings_HealthNotes: ghi chú chỉ tồn tại khi đã cam kết (và ≤ 500 ký tự như NVARCHAR(500)).
         if (b.healthNotes && !b.healthDeclaration) throw new Error('CHECK constraint CK_Bookings_HealthNotes violated');
         if (b.healthNotes && String(b.healthNotes).length > 500) throw new Error('String or binary data would be truncated (HealthNotes)');
@@ -1183,7 +1243,12 @@ function createFakeModels() {
           return { ok: true, booking: bookingOut(b) };
         };
         if (b.preferredVetId) {
-          return withVetLock(`vet:${String(b.preferredVetId).toLowerCase()}:${b.date}:${b.time}`, work);
+          // R1: khóa bác sĩ -> đọc lại lịch bác sĩ (vetGuard) -> khóa khung giờ -> ghi. Khóa giữ tới hết "transaction".
+          return inFakeTx(async () => {
+            if (!(await this.acquireVetLock(models.admin, b.preferredVetId))) return { ok: false, reason: 'busy' };
+            if (vetGuard) await vetGuard(models.admin);
+            return withVetLock(`vet:${String(b.preferredVetId).toLowerCase()}:${b.date}:${b.time}`, work);
+          });
         }
         return work();
       },
@@ -1228,6 +1293,7 @@ function createFakeModels() {
           serviceCategory: svc ? svc.category : null,
           healthDeclaration: Boolean(b.healthDeclaration),
           healthNotes: b.healthNotes || null,
+          awaitingVet: isAwaitingVet({ status: b.status, category: svc ? svc.category : null, vetId: b.vetId }),
           needsReassign: reassign,
           reassignReason: reason,
           reassignNote: reason ? (REASSIGN_NOTES[reason] || REASSIGN_NOTE) : null,
@@ -1276,6 +1342,7 @@ function createFakeModels() {
           if (filters.status && b.status !== filters.status) return false;
           if (filters.vetId && b.vetId !== filters.vetId) return false;
           if (filters.needsReassign && !needsReassignOf(b, filters.today)) return false;
+          if (filters.awaitingVet && !awaitingVetOf(b)) return false;
           if (filters.awaitingClose && !(b.status === 'confirmed' && (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime)))) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
@@ -1286,6 +1353,7 @@ function createFakeModels() {
 
         // Như SQL thật: tổng needsReassign tính trên TOÀN BỘ lịch của cơ sở (không theo bộ lọc/trang).
         summary.needsReassign = s.bookings.filter((b) => b.providerId === providerId && needsReassignOf(b, filters.today)).length;
+        summary.awaitingVet = s.bookings.filter((b) => b.providerId === providerId && awaitingVetOf(b)).length;
         filtered.sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id));
         const items = await Promise.all(filtered.slice(offset, offset + limit).map((b) => this.getByIdForProvider(b.id, providerId, filters.today)));
         return { items, summary, total: filtered.length };
@@ -1334,11 +1402,12 @@ function createFakeModels() {
       },
       /** Giả lập transaction + khóa hàng: mọi lần chuyển chạy tuần tự (tương đương UPDLOCK/HOLDLOCK). */
       async transferBranch({ bookingId, ownerId, toServiceId, date, time, preferredVetId, guard, auditDetail }) {
-        return withVetLock('booking-transfer-global', async () => {
+        return withVetLock('booking-transfer-global', () => inFakeTx(async () => {
+          if (preferredVetId && !(await this.acquireVetLock(models.admin, preferredVetId))) return { ok: false, reason: 'busy' };
           const ctx = await this.getTransferContext(bookingId, ownerId);
           if (!ctx) return { ok: false, reason: 'not_found' };
           const target = await this.getTransferTarget(toServiceId);
-          await guard({ ctx, target });
+          await guard({ ctx, target, tx: models.admin });
           if (!target) return { ok: false, reason: 'target_not_found' };
           const b = s.bookings.find((x) => x.id === bookingId);
           if (preferredVetId && s.bookings.some((x) => x.id !== bookingId && isBookingHoldingVet(x, preferredVetId) && x.date === date && x.time === time)) {
@@ -1368,7 +1437,7 @@ function createFakeModels() {
             createdAt: tick()
           });
           return { ok: true, booking: bookingOut(b), fromProviderName: ctx.providerName, toProviderName: target.providerName };
-        });
+        }));
       },
       async hasMedicalRecordForBooking(bookingId, vetId) {
         return (s.medicalRecords || []).some((r) => r.bookingId === bookingId && r.vetId === vetId);
@@ -1378,7 +1447,14 @@ function createFakeModels() {
       },
       async isFacilityActive(providerId) {
         const p = s.providers.find((x) => x.id === providerId);
-        return Boolean(p && p.isActive !== false);
+        return Boolean(p && p.isActive !== false && p.active !== false);
+      },
+      async listUpcomingCustomersByProvider(providerId, today) {
+        const prov = s.providers.find((p) => p.id === providerId);
+        return s.bookings
+          .filter((b) => b.providerId === providerId && ['pending', 'confirmed'].includes(b.status) && b.date >= today)
+          .sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id))
+          .map((b) => ({ bookingId: b.id, ownerId: b.ownerId, providerName: prov ? prov.name : null, date: b.date, time: b.time }));
       },
       async hasVetSlotConflict(vetId, date, time, excludeBookingId) {
         return s.bookings.some((b) =>
@@ -1898,6 +1974,12 @@ function createFakeModels() {
 
   // ---- test-only helpers (not part of the model interface) ----
   const testHelpers = {
+    /** R1: điều khiển/quan sát khóa bác sĩ giả (thứ tự acquire/locked/release, thời gian chờ). */
+    vetLock: {
+      log: vetLockLog,
+      setTimeoutMs(ms) { vetLockConfig.timeoutMs = ms; },
+      reset() { vetLockLog.length = 0; vetLockConfig.timeoutMs = 5000; }
+    },
     state: s,
     profileWriteCount: () => profileWrites,
     callCounts,
@@ -2107,6 +2189,7 @@ function createFakeModels() {
     }
   };
   models.vetSchedule = {
+    async acquireVetLock(tx, vetId) { return fakeAcquireVetLock(tx, vetId); },
     async getForVetFacilities(vetId, providerIds) {
       countCall('vetSchedule.getForVetFacilities');
       const out = new Map();

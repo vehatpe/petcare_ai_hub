@@ -57,6 +57,21 @@ const isVetCategory = (category) => VET_CATEGORIES.includes(category);
  */
 const isNonVetCategory = (category) => Boolean(category) && !isVetCategory(category);
 
+/**
+ * R1 Việc 4 — SQL fragment (alias bảng lịch): lịch ĐÃ XÁC NHẬN, dịch vụ y tế (Services.Category thuộc VET_CATEGORIES,
+ * cột thật có FK + CHECK, không suy từ tên) và CHƯA gắn bác sĩ (VetId NULL; PreferredVetId chỉ là đề nghị của khách).
+ * Tự chứa (EXISTS) nên dùng được ở mọi truy vấn có bảng Bookings, không cần JOIN Services.
+ */
+function AWAITING_VET_SQL(alias = 'b') {
+  const p = alias ? `${alias}.` : '';
+  const cats = VET_CATEGORIES.map((c) => `'${c}'`).join(', ');
+  return `(${p}Status = 'confirmed' AND ${p}VetId IS NULL
+    AND EXISTS (SELECT 1 FROM dbo.Services avs WHERE avs.ServiceId = ${p}ServiceId AND avs.Category IN (${cats})))`;
+}
+
+/** Cùng ngữ nghĩa AWAITING_VET_SQL cho JS thuần (status + nhóm dịch vụ + bác sĩ đã gắn). */
+const isAwaitingVet = ({ status, category, vetId }) => status === 'confirmed' && isVetCategory(category) && !vetId;
+
 /** Thông điệp cố định (không trả lý do tự gõ của bác sĩ vì có thể mang thông tin cá nhân). */
 const REASSIGN_NOTE = 'Bác sĩ đã báo vắng vào thời gian này';
 const REASSIGN_NOTES = {
@@ -133,6 +148,8 @@ module.exports = {
   VET_CATEGORIES,
   isVetCategory,
   isNonVetCategory,
+  AWAITING_VET_SQL,
+  isAwaitingVet,
   REASSIGN_NOTE,
   REASSIGN_NOTES,
   NEEDS_REASSIGN_SQL,

@@ -130,10 +130,10 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
     const res = await call('GET', '/provider/bookings?date=2026-06-15&status=pending', { token: provA.token });
     assert.equal(res.status, 200);
     assert.equal(res.data.items.length, 2);
-    assert.deepEqual(res.data.summary, { pending: 2, confirmed: 0, completed: 0, cancelled: 0, no_show: 0, needsReassign: 0 });
+    assert.deepEqual(res.data.summary, { pending: 2, confirmed: 0, completed: 0, cancelled: 0, no_show: 0, needsReassign: 0, awaitingVet: 0 });
 
     const expectedKeys = [
-      'awaitingClose', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
+      'awaitingClose', 'awaitingVet', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
       'customerName', 'customerPhone', 'date', 'healthDeclaration', 'healthNotes', 'id', 'needsReassign', 'noShowAt', 'notes',
       'petName', 'petSpecies', 'preferredVet', 'priceVnd', 'reassignNote', 'reassignReason', 'serviceCategory', 'serviceName', 'status', 'time',
       'transferredFrom', 'vet'

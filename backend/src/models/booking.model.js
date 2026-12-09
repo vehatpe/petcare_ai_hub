@@ -1,7 +1,7 @@
 'use strict';
-const { T, lc, iso, isUniqueViolation } = require('./db');
+const { T, lc, iso, isUniqueViolation, acquireVetLock } = require('./db');
 const { conflict } = require('../utils/errors');
-const { HELD_VET_SQL, ACTIVE_HOLD_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
+const { HELD_VET_SQL, ACTIVE_HOLD_SQL, AWAITING_VET_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
 
 // Bản ghi chuyển MỚI NHẤT + số lần chuyển của lịch (alias bảng: bt / tcnt / lt / fp để tránh cột mơ hồ).
 const TRANSFER_APPLY = `
@@ -25,8 +25,9 @@ const SELECT = `
          b.PetName, b.ServiceName, b.ProviderLabel, b.PriceVnd,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CancelReason,
-         b.CreatedAt, p.IsSample AS ProviderIsSample,
+         b.CreatedAt, p.IsSample AS ProviderIsSample, p.IsActive AS ProviderIsActive,
          b.HealthDeclaration, b.HealthNotes,
+         CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS AwaitingVet,
          pv.FullName AS PreferredVetName,
          rv.ReviewId, rv.Rating AS ReviewRating, rv.Comment AS ReviewComment, rv.CreatedAt AS ReviewCreatedAt,
          tcnt.TransferCount AS TransferCount,
@@ -69,6 +70,10 @@ const mapCustomer = (r) => r && ({
   cancelReason: r.CancelReason || null,
   createdAt: iso(r.CreatedAt),
   preferredVet: r.PreferredVetId ? { id: lc(r.PreferredVetId), fullName: r.PreferredVetName || null } : null,
+  // R1: đã xác nhận + dịch vụ y tế + cơ sở chưa gắn bác sĩ (tính động, không có cột). Khách KHÔNG thấy VetId.
+  awaitingVet: Boolean(r.AwaitingVet),
+  // R1: cơ sở đang bị khóa -> khách được hủy lịch bất kể cửa sổ hủy (server vẫn là nơi quyết định).
+  facilitySuspended: r.ProviderIsActive === false || r.ProviderIsActive === 0,
   transferCount: Number(r.TransferCount) || 0,
   transferredFrom: mapTransferredFrom(r),
   review: r.ReviewId ? {
@@ -104,6 +109,7 @@ const mapProvider = (r) => r && ({
   healthDeclaration: Boolean(r.HealthDeclaration),
   healthNotes: r.HealthNotes || null,
   // Tính động (không có cột): bác sĩ giữ chỗ đã báo vắng đúng giờ. Chỉ trả thông điệp cố định, không trả lý do tự gõ.
+  awaitingVet: Boolean(r.AwaitingVet),
   needsReassign: Boolean(r.NeedsReassign),
   reassignReason: r.ReassignReason || null,
   reassignNote: r.ReassignReason ? (REASSIGN_NOTES[r.ReassignReason] || REASSIGN_NOTE) : (r.NeedsReassign ? REASSIGN_NOTE : null),
@@ -138,6 +144,7 @@ const PROVIDER_SELECT = `
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledBy, b.CancelReason, b.CreatedAt,
          pt.Species AS PetSpecies, sv.Category AS ServiceCategory,
          b.HealthDeclaration, b.HealthNotes,
+         CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS AwaitingVet,
          CASE WHEN ${NEEDS_REASSIGN_SQL('b')} THEN 1 ELSE 0 END AS NeedsReassign,
          ${NEEDS_REASSIGN_REASON_SQL('b')} AS ReassignReason,
          u.FullName AS CustomerName, u.Phone AS CustomerPhone,
@@ -239,6 +246,8 @@ module.exports = (db) => {
       );
       return Number(rows[0]?.LockResult ?? -1) >= 0;
     },
+    /** R1: khóa bác sĩ dùng chung (db.js) — gọi ở ĐẦU transaction, trước mọi UPDLOCK trên Bookings. */
+    acquireVetLock: (tx, vetId) => acquireVetLock(tx, vetId),
     /** Capacity check + insert in one transaction; UPDLOCK+HOLDLOCK range-locks the slot so two users cannot overbook. */
     /**
      * Ngữ cảnh NỘI BỘ để dựng thông báo (không trả ra API): chủ lịch, cơ sở, bác sĩ đang giữ chỗ và các trường hiển thị.
@@ -267,11 +276,17 @@ module.exports = (db) => {
         status: r.Status
       };
     },
-    async create(b, { capacity }) {
+    /**
+     * `vetGuard(tx)` (R1, chỉ khi có bác sĩ đề nghị): chạy SAU khi đã có khóa bác sĩ, đọc LẠI lịch bác sĩ bằng `tx`
+     * rồi kiểm khung giờ; ném AppError khi bác sĩ không còn nhận khung giờ này. Khóa hết hạn -> { ok:false, reason:'busy' }.
+     */
+    async create(b, { capacity, vetGuard = null }) {
       try {
         return await db.transaction(async (tx) => {
           const p = { svc: [T.vstr(50), b.serviceId], pet: [T.guid, b.petId], d: [T.ymd, b.date], t: [T.vstr(5), b.time] };
           if (b.preferredVetId) {
+            if (!(await this.acquireVetLock(tx, b.preferredVetId))) return { ok: false, reason: 'busy' };
+            if (vetGuard) await vetGuard(tx);
             const locked = await this.acquireVetSlotLock(tx, b.preferredVetId, b.date, b.time);
             if (!locked) return { ok: false, reason: 'vet_slot_taken' };
             const vetTaken = await this.hasVetSlotConflict(b.preferredVetId, b.date, b.time, null, tx);
@@ -423,6 +438,9 @@ module.exports = (db) => {
       if (filters.needsReassign) {
         itemWhere.push(NEEDS_REASSIGN_SQL('b'));
       }
+      if (filters.awaitingVet) {
+        itemWhere.push(AWAITING_VET_SQL('b'));
+      }
       if (filters.status) {
         itemWhere.push('b.Status = @status');
         params.status = [T.vstr(15), filters.status];
@@ -469,11 +487,16 @@ module.exports = (db) => {
         }
       }
       // Số lịch cần điều phối: TOÀN BỘ lịch còn hiệu lực của cơ sở (không theo bộ lọc/trang hiện tại).
+      // R1: cùng câu truy vấn đếm thêm số lịch "đã xác nhận nhưng chưa có bác sĩ" (nguồn: Bookings + Services.Category).
       const [reassignRow] = await db.query(
-        `SELECT COUNT(*) AS n FROM dbo.Bookings b WHERE b.ProviderId = @providerId AND ${NEEDS_REASSIGN_SQL('b')}`,
+        `SELECT COALESCE(SUM(x.nr), 0) AS n, COALESCE(SUM(x.aw), 0) AS awaiting
+         FROM (SELECT CASE WHEN ${NEEDS_REASSIGN_SQL('b')} THEN 1 ELSE 0 END AS nr,
+                      CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS aw
+               FROM dbo.Bookings b WHERE b.ProviderId = @providerId) x`,
         { providerId: params.providerId, today: params.today }
       );
       summary.needsReassign = Number(reassignRow?.n) || 0;
+      summary.awaitingVet = Number(reassignRow?.awaiting) || 0;
 
       return { items: rows.map(mapProvider), summary, total: Number(countRow?.total) || 0 };
     },
@@ -559,10 +582,12 @@ module.exports = (db) => {
     async transferBranch({ bookingId, ownerId, toServiceId, date, time, preferredVetId, guard, auditDetail }) {
       try {
         return await db.transaction(async (tx) => {
+          // R1: khóa bác sĩ TRƯỚC khi UPDLOCK hàng lịch (cùng thứ tự với create/assignVet/confirm) để không deadlock.
+          if (preferredVetId && !(await this.acquireVetLock(tx, preferredVetId))) return { ok: false, reason: 'busy' };
           const ctx = await this.getTransferContext(bookingId, ownerId, tx, true);
           if (!ctx) return { ok: false, reason: 'not_found' };
           const target = await this.getTransferTarget(toServiceId, tx);
-          await guard({ ctx, target });
+          await guard({ ctx, target, tx });
           if (!target) return { ok: false, reason: 'target_not_found' };
 
           if (preferredVetId) {
@@ -668,12 +693,35 @@ module.exports = (db) => {
       );
       return rows.length > 0;
     },
-    async isFacilityActive(providerId) {
-      const rows = await db.query(
-        `SELECT TOP 1 IsActive FROM dbo.Providers WHERE ProviderId = @providerId`,
+    /**
+     * `lock=true` (chỉ trong transaction): đọc kèm HOLDLOCK nên admin khóa/mở cơ sở không chen vào giữa đọc và ghi.
+     */
+    async isFacilityActive(providerId, runner = db, { lock = false } = {}) {
+      const rows = await runner.query(
+        `SELECT TOP 1 IsActive FROM dbo.Providers ${lock ? 'WITH (HOLDLOCK)' : ''} WHERE ProviderId = @providerId`,
         { providerId: [T.vstr(50), providerId] }
       );
       return rows.length > 0 && Boolean(rows[0].IsActive);
+    },
+    /**
+     * R1: MỘT truy vấn lấy mọi lịch pending/confirmed từ `today` trở đi của cơ sở (kèm tên cơ sở) để gom thông báo
+     * theo khách. Không lấy ghi chú, tên thú cưng, SĐT/email.
+     */
+    async listUpcomingCustomersByProvider(providerId, today, runner = db) {
+      const rows = await runner.query(
+        `SELECT b.BookingId, b.UserId, p.Name AS ProviderName,
+                CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime
+         FROM dbo.Bookings b
+         LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
+         WHERE b.ProviderId = @providerId
+           AND b.Status IN ('pending','confirmed')
+           AND b.BookingDate >= CAST(@today AS DATE)
+         ORDER BY b.BookingDate ASC, b.BookingTime ASC, b.BookingId ASC`,
+        { providerId: [T.vstr(50), providerId], today: [T.ymd, today] }
+      );
+      return rows.map((r) => ({
+        bookingId: lc(r.BookingId), ownerId: lc(r.UserId), providerName: r.ProviderName || null, date: r.BookingDate, time: r.BookingTime
+      }));
     },
     async hasVetSlotConflict(vetId, date, time, excludeBookingId, runner = db) {
       const params = {

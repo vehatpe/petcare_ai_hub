@@ -372,11 +372,76 @@ async function run() {
       && pPage.status === 200 && pPage.body?.meta?.limit === 2 && Array.isArray(pPage.body?.data?.items)
       && vPage.status === 200 && vPage.body?.meta?.limit === 2 && Array.isArray(vPage.body?.data?.items);
     record('16. D1 pagination on /bookings, /provider/bookings, /vet/bookings', d1Ok);
+
+    // 17. R1: khóa cơ sở không để lịch confirmed kẹt + dấu hiệu "chưa có bác sĩ" + thông báo (SQL thật)
+    const adminUserId = crypto.randomUUID();
+    createdUserIds.push(adminUserId);
+    const adminEmail = `smoke_bk_admin_${tag}@example.com`;
+    await pool.request()
+      .input('id', sql.UniqueIdentifier, adminUserId)
+      .input('email', sql.VarChar(120), adminEmail)
+      .input('phone', sql.VarChar(20), `0977${String(tag).slice(-6)}`)
+      .input('hash', sql.VarChar(200), pwHash)
+      .query(`
+        INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, FullName, Role, Status, MustChangePassword)
+        VALUES (@id, @email, @phone, @hash, N'Smoke Admin', 'admin', 'active', 0);
+      `);
+    const tokenAdmin = (await api('POST', '/auth/login', { body: { identifier: adminEmail, password: 'SmokePass123!' } })).data.token;
+
+    const fl1 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '16:30' } })).data;
+    const fl2 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '18:00' } })).data;
+    const fl3 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '19:30' } })).data;
+    const cf1 = await api('PATCH', `/bookings/${fl1.id}/confirm`, { token: tokenPA });
+    const cf2 = await api('PATCH', `/bookings/${fl2.id}/confirm`, { token: tokenPA });
+    // Đưa 2 lịch đã xác nhận về "sát giờ hẹn" (hôm nay, giờ hiện tại) để kích hoạt cửa sổ hủy.
+    const nowParts = nowInTz(new Date(), config.timezone);
+    for (const id of [fl1.id, fl2.id]) {
+      await pool.request()
+        .input('id', sql.UniqueIdentifier, id)
+        .input('d', sql.VarChar(10), nowParts.date)
+        .input('t', sql.VarChar(5), nowParts.time)
+        .query('UPDATE dbo.Bookings SET BookingDate = CAST(@d AS DATE), BookingTime = @t WHERE BookingId = @id');
+    }
+    // Việc 4: confirmed + dịch vụ y tế + chưa có bác sĩ => awaitingVet (truy vấn SQL thật + bộ lọc + summary)
+    const awaitList = await api('GET', '/provider/bookings?awaitingVet=1&limit=50', { token: tokenPA });
+    const awaitIds = ((awaitList.data && awaitList.data.items) || []).map((x) => x.id);
+    const awaitOk = cf1.status === 200 && cf2.status === 200 && awaitList.status === 200
+      && awaitIds.includes(fl1.id) && awaitIds.includes(fl2.id) && !awaitIds.includes(fl3.id)
+      && ((awaitList.data.items.find((x) => x.id === fl1.id) || {}).awaitingVet === true)
+      && Number(awaitList.data.summary && awaitList.data.summary.awaitingVet) >= 2;
+    record('17a. R1 awaitingVet: DTO, bộ lọc awaitingVet=1, summary (SQL thật)', awaitOk);
+    const badFilter = await api('GET', '/provider/bookings?awaitingVet=2', { token: tokenPA });
+    record('17b. awaitingVet=2 -> 422', badFilter.status === 422);
+
+    // Cơ sở còn hoạt động: lịch confirmed sát giờ không hủy được.
+    const cancelActive = await api('PATCH', `/bookings/${fl1.id}/cancel`, { token: tokenCust, body: {} });
+    record('17c. Cơ sở hoạt động: hủy lịch confirmed sát giờ -> 409 cancel_window', cancelActive.status === 409 && cancelActive.body.code === 'cancel_window');
+
+    // Admin khóa tài khoản cơ sở -> Provider.IsActive = 0 + 1 thông báo / khách.
+    const lockRes = await api('POST', `/admin/users/${provAUserId}/disable`, { token: tokenAdmin });
+    const notiRows = (await pool.request().input('u', sql.UniqueIdentifier, custUserId)
+      .query("SELECT Type, DedupeKey, Title, Body, LinkUrl FROM dbo.Notifications WHERE UserId = @u AND Type = 'booking.facility_suspended'")).recordset;
+    const notiOk = lockRes.status === 200 && notiRows.length === 1
+      && notiRows[0].DedupeKey.startsWith(`facility_suspended:${provAId}:`)
+      && String(notiRows[0].LinkUrl).includes('customer-dashboard.html');
+    record('17d. Khóa cơ sở -> đúng 1 thông báo booking.facility_suspended cho khách (SQL thật)', notiOk, `rows=${notiRows.length}`);
+
+    // Cơ sở đã khóa: hủy lịch confirmed sát giờ được, CancelledBy=customer, lý do mặc định.
+    const cancelLocked = await api('PATCH', `/bookings/${fl1.id}/cancel`, { token: tokenCust, body: {} });
+    const cancelRow = (await pool.request().input('id', sql.UniqueIdentifier, fl1.id)
+      .query('SELECT Status, CancelledBy, CancelReason FROM dbo.Bookings WHERE BookingId = @id')).recordset[0];
+    record('17e. Cơ sở khóa: hủy lịch confirmed sát giờ -> 200, CancelledBy=customer, lý do mặc định',
+      cancelLocked.status === 200 && cancelRow.Status === 'cancelled' && cancelRow.CancelledBy === 'customer' && !!cancelRow.CancelReason);
+    const cancelPend = await api('PATCH', `/bookings/${fl3.id}/cancel`, { token: tokenCust, body: { reason: 'Đổi kế hoạch' } });
+    record('17f. Cơ sở khóa: hủy lịch pending -> 200, giữ lý do khách nhập', cancelPend.status === 200);
   } finally {
     let cleanupFailed = false;
     try {
       for (const uid of createdUserIds) {
         await pool.request().input('uid', sql.UniqueIdentifier, uid).query('DELETE FROM dbo.AuditLog WHERE ActorUserId = @uid');
+      }
+      for (const uid of createdUserIds) {
+        await pool.request().input('uid', sql.UniqueIdentifier, uid).query('DELETE FROM dbo.Notifications WHERE UserId = @uid');
       }
       if (custUserId) {
         await pool.request().input('vid', sql.UniqueIdentifier, vetAUserId).query('DELETE FROM dbo.Medical_Records WHERE VetId = @vid');
@@ -394,6 +459,7 @@ async function run() {
       if (custUserId) {
         await pool.request().input('uid', sql.UniqueIdentifier, custUserId).query('DELETE FROM dbo.Users WHERE UserId = @uid');
       }
+      await pool.request().query(`DELETE FROM dbo.Users WHERE Email LIKE 'smoke_bk_admin_${tag}@%'`);
       await pool.request().input('pa', sql.VarChar(50), provAId).input('pb', sql.VarChar(50), provBId).query(`
         DELETE FROM dbo.Providers WHERE ProviderId IN (@pa, @pb);
       `);

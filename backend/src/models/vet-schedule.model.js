@@ -1,6 +1,6 @@
 'use strict';
 
-const { T, lc } = require('./db');
+const { T, lc, acquireVetLock } = require('./db');
 const { HELD_VET_SQL } = require('../utils/vet-availability');
 const { weekdayOf } = require('../utils/time');
 
@@ -521,6 +521,8 @@ module.exports = (db) => {
   }
 
   return {
+    /** R1: khóa bác sĩ dùng chung (db.js) — ĐẦU transaction của mọi thao tác ghi lịch bác sĩ. */
+    acquireVetLock: (tx, vetId) => acquireVetLock(tx, vetId),
     getForVetFacility,
     getForVetFacilities,
     saveVetSchedule,

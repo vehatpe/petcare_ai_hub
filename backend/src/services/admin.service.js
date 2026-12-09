@@ -6,7 +6,7 @@ const { parseLegalField } = require('../utils/validators');
 const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
 const { createVetDocumentService } = require('./vet-document.service');
 const { createSafeNotifier } = require('../utils/safe-notifier');
-const { NOTIFICATION_TYPES: NT, formatDate } = require('../utils/notification-types');
+const { NOTIFICATION_TYPES: NT, formatDate, formatWhen, MAX_WHEN_LIST } = require('../utils/notification-types');
 
 /**
  * Tạo slug từ orgName:
@@ -54,6 +54,35 @@ const MIME_TO_EXT = {
 function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null }) {
   const notifier = createSafeNotifier({ models, notificationService });
   const adminModel = models.admin;
+  /**
+   * R1 (sau commit, best-effort theo F6): báo khách có lịch pending/confirmed từ hôm nay trở đi tại cơ sở vừa bị khóa.
+   * MỘT truy vấn gom (không N+1), một thông báo/khách (tối đa 3 mốc + "và N lịch khác"), không nêu lý do khóa.
+   * dedupeKey = facility_suspended:<providerId>:<mốc giây của lần khóa>. Cơ sở không có lịch -> không thông báo.
+   */
+  async function notifyFacilitySuspended(providerId, stampSec) {
+    const today = nowInTz(clock(), config.timezone).date;
+    const rows = await models.bookings.listUpcomingCustomersByProvider(providerId, today);
+    if (!rows.length) return;
+    const byOwner = new Map();
+    for (const r of rows) {
+      if (!byOwner.has(r.ownerId)) byOwner.set(r.ownerId, []);
+      byOwner.get(r.ownerId).push(r);
+    }
+    for (const [ownerId, list] of byOwner) {
+      await notifier.send([ownerId], {
+        type: NT.BOOKING_FACILITY_SUSPENDED,
+        params: {
+          audience: 'customer',
+          providerId,
+          providerName: list[0].providerName || 'Cơ sở',
+          whenList: list.slice(0, MAX_WHEN_LIST).map((r) => formatWhen(r.date, r.time)),
+          moreCount: Math.max(0, list.length - MAX_WHEN_LIST)
+        },
+        dedupeKey: `facility_suspended:${providerId}:${stampSec}`
+      });
+    }
+  }
+
   const vetDocs = vetDocumentService || createVetDocumentService({ models, storageService, clock, logger });
 
   return {
@@ -290,7 +319,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
         throw forbidden('Quản trị viên không thể tự khóa tài khoản của chính mình.');
       }
 
-      return adminModel.transaction(async (tx) => {
+      let suspendedProviderId = null;
+      const result = await adminModel.transaction(async (tx) => {
+        suspendedProviderId = null;
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần khóa.');
 
@@ -308,7 +339,10 @@ function createAdminService({ models, config, storageService, clock = () => new 
         await adminModel.updateUserStatus(tx, userId, 'disabled', true);
 
         if (user.role === 'provider' && user.providerId) {
+          // Chỉ thông báo khi cơ sở THỰC SỰ chuyển từ hoạt động sang bị khóa (tài khoản thứ hai của cùng cơ sở không báo lại).
+          const wasActive = await adminModel.isProviderActive(tx, user.providerId);
           await adminModel.disableProviderAndVets(tx, user.providerId);
+          suspendedProviderId = wasActive ? user.providerId : null;
         }
 
         await adminModel.logAudit(tx, {
@@ -324,6 +358,11 @@ function createAdminService({ models, config, storageService, clock = () => new 
           status: 'disabled'
         };
       });
+      if (suspendedProviderId) {
+        const stampSec = Math.floor(clock().getTime() / 1000);
+        await notifier.guard(() => notifyFacilitySuspended(suspendedProviderId, stampSec));
+      }
+      return result;
     },
 
     async enable(adminId, userId) {

@@ -229,8 +229,16 @@ document.addEventListener('DOMContentLoaded', () => {
       ? `<p class="booking-meta">Bác sĩ đề nghị: ${esc(b.preferredVet.fullName || 'Không rõ tên')}</p>`
       : '';
 
+    // R1: chỉ hiện khi máy chủ báo thật sự đang chờ bác sĩ (đã xác nhận + dịch vụ y tế + chưa gắn bác sĩ).
+    const awaitingVetNote = b.awaitingVet
+      ? '<p class="booking-meta">Cơ sở đang sắp xếp bác sĩ cho lịch này.</p>'
+      : '';
+    const suspendedNote = b.facilitySuspended && (b.status === 'pending' || b.status === 'confirmed')
+      ? '<p class="booking-meta">Cơ sở tạm ngừng hoạt động — bạn có thể hủy lịch này.</p>'
+      : '';
+
     let actionHtml = '';
-    if (b.status === 'pending' || (b.status === 'confirmed' && canCancelConfirmed(b))) {
+    if (b.status === 'pending' || (b.status === 'confirmed' && (b.facilitySuspended || canCancelConfirmed(b)))) {
       actionHtml = `<button type="button" class="btn btn-ghost btn-sm" data-cancel-booking="${esc(b.id)}">Hủy lịch</button>`;
     } else if (b.status === 'confirmed') {
       actionHtml = '<span class="booking-meta">Lịch sát giờ hẹn, vui lòng liên hệ cơ sở</span>';
@@ -251,6 +259,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <p class="booking-meta">${esc(b.providerName)}</p>
           ${transferredNote}
           ${prefVetNote}
+          ${awaitingVetNote}
+          ${suspendedNote}
           ${sampleNote}
           ${cancelNote}
           <div class="booking-foot">
