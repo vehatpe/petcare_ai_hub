@@ -227,11 +227,24 @@
     nav.innerHTML = navModel.map(entryMarkup).join('\n        ');
   }
 
+  // "Chữ ký" các trường quyết định giao diện header; giống lần dựng trước thì bỏ qua (không đụng DOM).
+  let headerSignature = null;
+
+  function headerSignatureOf(user) {
+    if (!user) return 'guest';
+    return JSON.stringify([user.id, user.role, user.fullName, user.email, user.avatarUrl || '', Boolean(user.mustChangePassword), user.status || '']);
+  }
+
   function renderHeader() {
     const user = AuthService.currentUser();
+    const signature = headerSignatureOf(user);
+    const slots = Array.from(document.querySelectorAll('[data-auth-slot="header"]'));
+    // Chỉ bỏ qua khi dữ liệu hiển thị không đổi VÀ mọi ô header đã có nội dung (tránh nhấp nháy chuông, đóng bảng thông báo).
+    if (signature === headerSignature && slots.every((slot) => slot.innerHTML)) return;
+    headerSignature = signature;
     renderMainNav(user);
     buildDrawer();
-    document.querySelectorAll('[data-auth-slot="header"]').forEach((slot) => {
+    slots.forEach((slot) => {
       slot.innerHTML = user ? userMarkup(user) : guestMarkup();
     });
     syncNotifications(user);

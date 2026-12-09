@@ -27,6 +27,7 @@ class MiniEl {
     this._text = '';
     this._listeners = new Map();
     this.removed = false;
+    this.style = { setProperty() {}, removeProperty() {} };
   }
 
   get id() { return this.attrs.get('id') || ''; }
@@ -83,6 +84,38 @@ class MiniEl {
   }
 
   focus() { this.ownerDocument.activeElement = this; }
+
+  /** `dataset` suy từ các thuộc tính data-* (chỉ đọc, camelCase như trình duyệt). */
+  get dataset() {
+    const out = {};
+    for (const [k, v] of this.attrs) {
+      if (k.startsWith('data-')) out[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
+    }
+    return out;
+  }
+
+  get firstElementChild() { return this.children[0] || null; }
+  get parentNode() { return this.parentElement; }
+  /** <template>: `content` là một phần tử chứa phần đã phân tích từ innerHTML. */
+  get content() { return this; }
+
+  replaceWith(node) {
+    const parent = this.parentElement;
+    if (!parent) return;
+    const i = parent.children.indexOf(this);
+    parent.children[i] = node;
+    node.parentElement = parent;
+    this.parentElement = null;
+    this.removed = true;
+  }
+
+  insertAdjacentHTML(position, html) {
+    if (position !== 'beforeend') throw new Error('mini-dom: chỉ hỗ trợ beforeend');
+    const holder = new MiniEl(this.ownerDocument, 'div');
+    parseInto(this.ownerDocument, holder, String(html));
+    for (const c of holder.children) this.appendChild(c);
+    this._rawHtml = '';
+  }
 
   addEventListener(type, fn) {
     if (!this._listeners.has(type)) this._listeners.set(type, []);
@@ -260,6 +293,8 @@ function openHeaderPage({ file = 'booking.html', session = null, scripts, shell 
     dispatchEvent(ev) { for (const fn of winListeners.get(ev.type) || []) fn(ev); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
+    MutationObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
     // `fetchImpl` / `timers` (tùy chọn): test chuông thông báo nối fetch tới app thật và điều khiển đồng hồ polling.
     fetch: fetchImpl || (async () => { throw new TypeError('offline'); }),
     URL, URLSearchParams, Intl, Date, JSON, Promise, Set, Map,

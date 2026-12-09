@@ -175,7 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
       <section class="dash-section" aria-labelledby="vdUpcomingListHeading">
         <div class="dash-section-head">
           <h2 id="vdUpcomingListHeading">Lịch khám sắp tới</h2>
-          <a href="vet-bookings.html" class="btn btn-outline btn-sm">Xem danh sách</a>
+          <a href="vet-bookings.html?view=upcoming" class="btn btn-outline btn-sm">Xem danh sách</a>
         </div>
         ${upcoming.length === 0
           ? '<p class="admin-empty-note">Chưa có lịch khám sắp tới.</p>'
