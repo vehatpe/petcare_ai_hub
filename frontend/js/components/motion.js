@@ -2,6 +2,7 @@
  * PetCare AI Hub - Motion engine
  *  - Scroll reveal (IntersectionObserver), one-shot per element
  *  - Auto stagger for containers marked [data-reveal-group]
+ *    (children with data-no-reveal, e.g. cards patched in place later, are skipped)
  *  - Dynamic content: MutationObserver on <main> + PetCareMotion.refresh()
  *  - Auth pages: waits for body.auth-ready before revealing anything
  *  - AI launcher idle breathing (stops for good after the first open)
@@ -47,6 +48,8 @@
       Array.from(group.children).forEach((child, i) => {
         if (grouped.has(child)) return;
         grouped.add(child);
+        // Phần tử thêm/thay sau lần dựng đầu (data-no-reveal) hiện ngay, không chạy lại hiệu ứng hiện dần.
+        if (child.hasAttribute && child.hasAttribute('data-no-reveal')) return;
         child.classList.add(variant, 'stagger-' + ((i % STAGGER_STEPS) + 1));
       });
     });

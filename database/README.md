@@ -71,7 +71,7 @@ SELECT ProviderId, Name, Area FROM dbo.Providers;
 `migrations/004_Roles_Lifecycle.sql` (chạy lại được):
 - `Users`: thêm các cột `ProviderId VARCHAR(50) NULL` (FK → `Providers`), `OrgArea NVARCHAR(100) NULL`, `ApprovedBy UNIQUEIDENTIFIER NULL` (FK → `Users`), `ApprovedAt DATETIME2(3) NULL`, `MustChangePassword BIT NOT NULL DEFAULT 0`, `RejectReason NVARCHAR(200) NULL`.
 - `Users`: nới rộng `CK_Users_Status` cho phép `'active'`, `'pending'`, `'disabled'`, `'rejected'`.
-- `Users`: ràng buộc kiểm tra toàn vẹn tầng DB `CK_Users_ProviderLink` đảm bảo các vai trò `vet`/`provider` khi `active` bắt buộc phải có `ProviderId`, và người dùng không thuộc vai trò này không được gắn `ProviderId`.
+- `Users`: ràng buộc kiểm tra toàn vẹn tầng DB `CK_Users_ProviderLink` đảm bảo vai trò `provider` khi `active` bắt buộc phải có `ProviderId`, và người dùng không thuộc `vet`/`provider` không được gắn `ProviderId`. **Từ migration 018 (B3d):** `vet` được phép `ProviderId` NULL (bác sĩ độc lập) hoặc có giá trị (cơ sở chính), không phụ thuộc `Status`.
 - `Users`: non-clustered filtered index `IX_Users_ProviderId` (WHERE `ProviderId IS NOT NULL`).
 - `AuditLog`: bảng ghi vết kiểm toán quản trị (`AuditId`, `ActorUserId`, `Action`, `TargetType`, `TargetId`, `Detail`, `CreatedAt`) và index `IX_AuditLog_CreatedAt`. `Detail` không bao giờ chứa mật khẩu/token.
 
@@ -137,4 +137,31 @@ node scripts/create-admin.js --email <email-admin> --name "<Họ và tên>" --ph
 - Tạo chỉ mục `IX_KC_Doc_Review (DocSlug, ReviewStatus)` để tăng tốc lọc tài liệu theo trạng thái.
 - **FK_KC_ReviewedBy (NO CASCADE):** Admin đã duyệt ít nhất một chunk không thể bị xóa cứng khỏi `Users` khi chunk còn tồn tại. Phải xóa chunk trước khi xóa user (các smoke script đã xử lý đúng thứ tự).
 
+## Migration 017: Chuyển lịch sang chi nhánh khác (`Booking_Transfers`)
+Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch trong cùng chuỗi cơ sở (cùng `COALESCE(ParentProviderId, ProviderId)`): cơ sở/dịch vụ/ngày/giờ/giá trước và sau, người thực hiện, thời điểm. `BookingId` có `ON DELETE CASCADE` (xóa lịch xóa luôn nhật ký chuyển của lịch đó); các khóa ngoại khác `NO ACTION`; `CK_BookingTransfers_Diff` chặn chuyển về cùng cơ sở. Số lần chuyển (`transferCount`) = số dòng theo `BookingId`, giới hạn 2 ở tầng service. Xem `database/migrations/README.md`.
 
+## Migration 019: Khai báo sức khỏe và ngày tái khám (F-6)
+
+`migrations/019_Health_Screening_And_NextVisit.sql` (chạy lại được):
+- `Bookings.HealthDeclaration` (BIT, mặc định 0), `Bookings.HealthNotes` (NVARCHAR(500) NULL), `Bookings.HealthDeclaredAt` (DATETIME2(3) NULL); `CK_Bookings_HealthNotes` chỉ cho phép ghi chú khi `HealthDeclaration = 1`.
+- `Medical_Records.NextVisitDate` (DATE NULL); `CK_MedicalRecords_NextVisit` yêu cầu `NextVisitDate >= VisitDate`. Giới hạn trên (≤ ngày khám + 366 ngày) do tầng service kiểm.
+- Không backfill. Lịch grooming/hotel tạo trước migration có `HealthDeclaration = 0`.
+- Nhóm dịch vụ: `grooming` (tắm/spa) và `hotel` (lưu trú) bắt buộc khai báo; `medical`/`emergency` bỏ qua. Dữ liệu cũ có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên (không sửa).
+
+## Migration 021: Hồ sơ giấy tờ bác sĩ (`Vet_Documents`)
+
+`migrations/021_Vet_Documents.sql` (chạy lại được, mỗi lệnh một batch `GO`):
+- Bảng `dbo.Vet_Documents(VetId, DocType, FileKey, Mime, UploadedAt)`, khóa chính `(VetId, DocType)` — một tệp cho mỗi loại, tối đa 4 tệp/bác sĩ.
+- `CK_VetDocuments_Type`: `DocType IN ('practice_license','degree','other','license_renewal')`. Không có loại nào cho giấy tờ tùy thân.
+- `FK_VetDocuments_Users` → `Users(UserId)` **không** `ON DELETE CASCADE`: phải xóa dòng `Vet_Documents` trước khi xóa `Users` (các smoke và `cleanup-smoke-leftovers.js` đã xử lý). Không thêm cột nào vào `Users`; ràng buộc "chỉ role vet" kiểm ở tầng service.
+- Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` và `smoke-vet-document.js`).
+
+## Migration 022: Thông báo trong ứng dụng (`Notifications`)
+
+`migrations/022_Notifications.sql` (chạy lại được, mỗi lệnh DDL một batch `GO`):
+- Bảng `dbo.Notifications(NotificationId, UserId, Type, Title, Body, LinkUrl, EntityType, EntityId, DedupeKey, IsRead, ReadAt, CreatedAt)`, khóa chính `NotificationId`.
+- `FK_Notifications_Users` → `Users(UserId)` **`ON DELETE CASCADE`**: xóa tài khoản thì thông báo đi theo (không phải xóa tay như `Vet_Documents`).
+- `CK_Notifications_LinkUrl`: `LinkUrl` chỉ là đường dẫn nội bộ — không chứa `://`, không bắt đầu `//`, bắt đầu `/` hoặc chứa `.html`, và chỉ gồm ký tự `A-Za-z0-9._~/?&=#%+-` (so sánh nhị phân nên không có `:`, `\`, khoảng trắng, dấu nháy).
+- Chỉ mục: `IX_Notifications_User_Created (UserId, CreatedAt DESC, NotificationId DESC)` cho danh sách/keyset; `IX_Notifications_User_Unread (UserId) WHERE IsRead = 0` cho đếm chưa đọc; `UX_Notifications_User_Dedupe (UserId, DedupeKey) WHERE DedupeKey IS NOT NULL` (unique lọc) chống tạo trùng cùng sự kiện.
+- Hai chỉ mục có `WHERE` cần `SET QUOTED_IDENTIFIER ON`; lệnh `SET` nằm cùng batch với `CREATE INDEX` để chạy đúng cả qua `sqlcmd` lẫn pool `mssql`.
+- Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` hai lần và `smoke-notifications.js`).

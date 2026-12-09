@@ -62,7 +62,7 @@
     <!-- Hero: left-aligned copy + a profile card built from the signed-in owner's real data -->
     <section class="hero2">
       <div class="container hero2-grid">
-        <div class="hero2-copy">
+        <div>
           <h1 class="hero2-title" id="heroTitle">Hồ sơ sức khỏe, lịch hẹn và Trợ lý AI cho từng bé.</h1>
           <p class="hero2-sub" id="heroSub">Lưu cân nặng, mũi tiêm và bệnh án của thú cưng ở một nơi. Đặt lịch với cơ sở thú y trong bốn bước và hỏi Trợ lý AI khi cần tham khảo.</p>
           <div class="hero2-actions" id="heroActions">
@@ -73,7 +73,14 @@
 
         <aside class="pcard" id="profileCard" aria-label="Hồ sơ thú cưng">
           <div id="pcardContent">
-            <p class="pcard-tag" id="pcardTag">Cấu trúc hồ sơ, chưa có dữ liệu</p>
+            <div class="pcard-top">
+              <p class="pcard-tag" id="pcardTag">Cấu trúc hồ sơ, chưa có dữ liệu</p>
+              <div class="pcard-nav" id="pcardNav" hidden>
+                <button type="button" class="pcard-nav-btn" data-action="prev-pet" aria-label="Thú cưng trước">‹</button>
+                <span class="pcard-nav-count" id="pcardNavCount">1 / 1</span>
+                <button type="button" class="pcard-nav-btn" data-action="next-pet" aria-label="Thú cưng tiếp theo">›</button>
+              </div>
+            </div>
             <div class="pcard-head">
               <div class="pet-avatar" id="pcardAvatar" aria-hidden="true">?</div>
               <div>
@@ -220,6 +227,7 @@
   <script src="js/services/booking.service.js"></script>
   <script src="js/services/health.service.js"></script>
   <script src="js/components/auth-gate.js"></script>
+  <script src="js/services/notification.service.js"></script>
   <script src="js/components/header.js"></script>
   <script src="js/services/ai-chat.service.js"></script>
   <script src="js/components/ai-widget.js"></script>

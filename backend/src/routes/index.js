@@ -4,6 +4,7 @@ const { createRateLimiters } = require('../middlewares/rate-limiters');
 const { uploadSingle } = require('../middlewares/upload');
 const { uuidParam } = require('../utils/http');
 const { notFound } = require('../utils/errors');
+const { isDocType } = require('../utils/vet-documents');
 
 const providerIdParam = (req, res, next) => {
   if (!/^[a-z0-9][a-z0-9-]{0,49}$/.test(String(req.params.id || ''))) {
@@ -19,15 +20,22 @@ const slugParam = (req, res, next) => {
   return next();
 };
 
+const docTypeParam = (req, res, next) => (isDocType(req.params.type) ? next() : next(notFound('Không tìm thấy tệp giấy tờ.')));
+
 const mk = (name, deps) => require(`../controllers/${name}.controller`)(deps);
 
 function createRouter({ services, mw, config, models }) {
   const r = express.Router();
   const c = {
     auth: mk('auth', services), catalog: mk('catalog', services), pet: mk('pet', services),
-    health: mk('health', services), booking: mk('booking', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
+    health: mk('health', services), booking: mk('booking', services), review: mk('review', services), dashboard: mk('dashboard', services), ai: mk('ai', services),
     admin: mk('admin', services), provider: mk('provider', services),
-    knowledgeReview: mk('knowledge-review', services)
+    providerSchedule: mk('provider-schedule', services),
+    vetSchedule: require('../controllers/vet-schedule.controller')(services.vetScheduleService),
+    vetLink: require('../controllers/vet-link.controller')(services.vetLinkService),
+    knowledgeReview: mk('knowledge-review', services),
+    vetDocument: mk('vet-document', services),
+    notification: mk('notification', services)
   };
   const { authenticate, requireRole } = mw;
   const customer = [authenticate, requireRole('customer')];
@@ -35,7 +43,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -58,10 +66,18 @@ function createRouter({ services, mw, config, models }) {
   r.delete('/auth/me/avatar', authenticate, c.auth.clearAvatar);
   r.post('/auth/change-password', authenticate, changePasswordLimiter, c.auth.changePassword);
 
+  // Hộp thông báo: mọi vai trò đã đăng nhập, chỉ đọc/ghi thông báo của CHÍNH MÌNH (không phân quyền theo vai trò).
+  r.get('/notifications', authenticate, notificationLimiter, c.notification.list);
+  r.get('/notifications/unread-count', authenticate, notificationLimiter, c.notification.unreadCount);
+  r.post('/notifications/read-all', authenticate, notificationLimiter, c.notification.markAllRead);
+  r.post('/notifications/:id/read', authenticate, notificationLimiter, c.notification.markRead);
+
   r.get('/providers', c.catalog.providers);
+  r.get('/providers/:id/reviews', c.review.listPublic);
   r.get('/services', c.catalog.services);
   r.get('/services/:id', c.catalog.service);
   r.get('/services/:id/slots', c.catalog.slots);
+  r.get('/services/:id/vets', c.catalog.vets);
 
   r.get('/pets', customer, c.pet.list);
   r.post('/pets', customer, c.pet.create);
@@ -80,6 +96,9 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/bookings', customer, c.booking.list);
   r.post('/bookings', customer, c.booking.create);
+  r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
+  r.get('/bookings/:id/transfer-options', customer, uuidParam('id'), c.booking.transferOptions);
+  r.post('/bookings/:id/transfer-branch', customer, uuidParam('id'), c.booking.transferBranch);
   r.patch('/bookings/:id/cancel', authenticate, requireRole('customer', 'provider'), uuidParam('id'), c.booking.cancel);
   r.patch('/bookings/:id/confirm', provider, uuidParam('id'), c.booking.confirm);
   r.patch('/bookings/:id/complete', provider, uuidParam('id'), c.booking.complete);
@@ -87,11 +106,26 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
 
   r.get('/provider/bookings', provider, c.booking.listForProvider);
+  r.get('/provider/bookings/:id/health-screening', provider, uuidParam('id'), c.booking.healthScreening);
+  r.get('/provider/reviews', provider, c.review.listOwn);
 
   const vet = [authenticate, requireRole('vet')];
   r.get('/vet/overview', vet, c.health.getVetOverview);
   r.get('/vet/bookings', vet, c.health.listVetBookings);
   r.get('/vet/bookings/:id', vet, uuidParam('id'), c.health.getVetBookingDetail);
+  r.patch('/vet/bookings/:id/complete', vet, uuidParam('id'), c.booking.completeByVet);
+  r.get('/vet/facilities', vet, c.vetLink.listMyFacilities);
+  r.post('/vet/facilities/requests', vet, c.vetLink.requestLink);
+  r.post('/vet/facilities/:id/leave', vet, providerIdParam, c.vetLink.leaveFacility);
+  r.put('/vet/profile/documents/:type', vet, docTypeParam, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy tờ' }), c.vetDocument.upload);
+  r.get('/vet/profile/documents/:type', vet, docTypeParam, documentViewLimiter, c.vetDocument.getOwn);
+  r.delete('/vet/profile/documents/:type', vet, docTypeParam, c.vetDocument.remove);
+  r.get('/vet/schedule', vet, c.vetSchedule.getSchedule);
+  r.get('/vet/schedule/overview', vet, c.vetSchedule.getOverview);
+  r.put('/vet/schedule', vet, c.vetSchedule.updateSchedule);
+  r.post('/vet/absences', vet, c.vetSchedule.addAbsence);
+  r.put('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.updateAbsence);
+  r.delete('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.removeAbsence);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
   r.post('/vet/bookings/:id/vaccinations', vet, uuidParam('id'), c.health.addVaccinationForBooking);
 
@@ -106,7 +140,14 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/reject', admin, uuidParam('id'), c.admin.reject);
   r.post('/admin/users/:id/disable', admin, uuidParam('id'), c.admin.disable);
   r.post('/admin/users/:id/enable', admin, uuidParam('id'), c.admin.enable);
+  r.post('/admin/users/:id/license-renewal/approve', admin, uuidParam('id'), c.admin.approveLicenseRenewal);
+  r.post('/admin/users/:id/license-renewal/reject', admin, uuidParam('id'), c.admin.rejectLicenseRenewal);
+  r.patch('/admin/users/:id/vet-license', admin, uuidParam('id'), c.admin.updateVetLicense);
+  r.get('/admin/users/:id/vet-documents/:type', admin, uuidParam('id'), docTypeParam, documentViewLimiter, c.vetDocument.adminGet);
+  r.get('/admin/providers', admin, c.admin.listProviders);
   r.get('/admin/providers/:id/license-document', admin, providerIdParam, c.admin.getProviderLicenseDocument);
+  r.patch('/admin/providers/:id/parent', admin, providerIdParam, c.admin.setProviderParent);
+  r.get('/admin/providers/:id/branches', admin, providerIdParam, c.admin.listProviderBranches);
 
   // Knowledge review routes (S28)
   const kr = require('../controllers/knowledge-review.controller')(services);
@@ -122,6 +163,18 @@ function createRouter({ services, mw, config, models }) {
   r.put('/provider/profile/license-document', provider, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy phép' }), c.provider.setLicenseDocument);
   r.delete('/provider/profile/license-document', provider, c.provider.clearLicenseDocument);
   r.get('/provider/profile/license-document', provider, c.provider.getLicenseDocument);
+
+  r.get('/provider/schedule', provider, c.providerSchedule.getSchedule);
+  r.put('/provider/schedule', provider, c.providerSchedule.updateSchedule);
+  r.post('/provider/days-off', provider, c.providerSchedule.addDayOff);
+  r.put('/provider/days-off/:id', provider, c.providerSchedule.updateDayOff);
+  r.delete('/provider/days-off/:id', provider, c.providerSchedule.removeDayOff);
+  r.get('/provider/vet-links', provider, c.vetLink.listProviderVetLinks);
+  r.get('/provider/vet-links/:vetId/schedule', provider, uuidParam('vetId'), c.vetLink.getProviderVetSchedule);
+  r.get('/provider/vet-links/:vetId/documents/:type', provider, uuidParam('vetId'), docTypeParam, documentViewLimiter, c.vetDocument.facilityGet);
+  r.post('/provider/vet-links/:vetId/approve', provider, uuidParam('vetId'), c.vetLink.approveLink);
+  r.post('/provider/vet-links/:vetId/reject', provider, uuidParam('vetId'), c.vetLink.rejectLink);
+  r.post('/provider/vet-links/:vetId/remove', provider, uuidParam('vetId'), c.vetLink.removeLink);
 
   r.get('/provider/services', provider, c.provider.listServices);
   r.post('/provider/services', provider, c.provider.createService);

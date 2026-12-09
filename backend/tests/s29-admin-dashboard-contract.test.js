@@ -253,7 +253,8 @@ test('S29 Admin Dashboard contract', async (t) => {
     // Trigger DOMContentLoaded
     for (const fn of dom._domListeners.get('DOMContentLoaded') || []) fn({});
     // Chờ async
-    await new Promise((r) => setTimeout(r, 50));
+    // Chờ tới khi Tổng quan tải xong (không dùng mốc thời gian cố định: máy chậm sẽ đọc trúng "Đang tải…").
+    await waitFor(() => { const c = dom.elements.get('overviewContainer'); return c && c._html && !/Đang tải/.test(c._html); }, 'overview tải xong');
 
     const ovContainer = dom.elements.get('overviewContainer');
     assert.ok(ovContainer, 'overviewContainer must exist');
@@ -304,7 +305,8 @@ test('S29 Admin Dashboard contract', async (t) => {
     const ctx = buildCtx(dom, sessionJson, fetchImpl);
     loadScripts(ctx, scripts);
     for (const fn of dom._domListeners.get('DOMContentLoaded') || []) fn({});
-    await new Promise((r) => setTimeout(r, 50));
+    // Chờ tới khi Tổng quan tải xong (không dùng mốc thời gian cố định: máy chậm sẽ đọc trúng "Đang tải…").
+    await waitFor(() => { const c = dom.elements.get('overviewContainer'); return c && c._html && !/Đang tải/.test(c._html); }, 'overview tải xong');
 
     const ovContainer = dom.elements.get('overviewContainer');
     assert.match(ovContainer._html, /đang tạm dừng|chưa có tài liệu nào được duyệt/i, 'must show AI paused message when requireApproved and approvedChunks=0');

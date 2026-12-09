@@ -1,11 +1,11 @@
 'use strict';
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
-const { validateWeight, validateVaccination, validateMedicalRecord, isUuid } = require('../utils/validators');
-const { todayInTz, isValidYmd } = require('../utils/time');
+const { validateWeight, validateVaccination, validateMedicalRecord, checkNextVisitRange, isUuid } = require('../utils/validators');
+const { todayInTz, nowInTz, isValidYmd } = require('../utils/time');
 const { evaluateVaccinations } = require('../utils/health');
 const { parsePagination, buildMeta } = require('../utils/pagination');
-const { VALID_BOOKING_STATUSES } = require('../utils/booking-state');
+const { VALID_BOOKING_STATUSES, minutesUntil, isAwaitingClose } = require('../utils/booking-state');
 
 function createHealthService({ models, config, clock = () => new Date() }) {
   const today = () => todayInTz(clock(), config.timezone);
@@ -83,11 +83,17 @@ function createHealthService({ models, config, clock = () => new Date() }) {
     },
 
     async getVetOverview(vet) {
-      const t = today();
+      const { date: t, time: nowTime } = nowInTz(clock(), config.timezone);
       const weekEnd = addDaysYmd(t, 6);
       const thirtyDaysAgo = addDaysYmd(t, -29);
-      const overview = await models.bookings.getVetOverview(vet.id, { today: t, weekEnd, thirtyDaysAgo });
-      return { today: t, ...overview };
+      const overview = await models.bookings.getVetOverview(vet.id, { today: t, nowTime, weekEnd, thirtyDaysAgo });
+      // `facility` (cơ sở chính, có thể null) giữ nguyên cho hợp đồng cũ; `facilities` là nơi bác sĩ thật sự làm việc.
+      const [active, pendingLinkCount] = await Promise.all([
+        models.vetFacilities.listActiveByVet(vet.id),
+        models.vetFacilities.countPendingByVet(vet.id)
+      ]);
+      const facilities = active.map((f) => ({ providerId: f.providerId, name: f.name, isActive: f.isActive }));
+      return { today: t, ...overview, facilities, pendingLinkCount };
     },
 
     async listVetBookings(vet, query = {}) {
@@ -128,15 +134,33 @@ function createHealthService({ models, config, clock = () => new Date() }) {
           if (query.record === 'needed') filters.today = today();
         }
       }
+      if (query.awaitingClose !== undefined && query.awaitingClose !== '') {
+        if (String(query.awaitingClose) !== '1') {
+          errors.awaitingClose = 'Giá trị lọc chờ hoàn tất không hợp lệ (chỉ nhận 1).';
+        } else {
+          filters.awaitingClose = true;
+          const now = nowInTz(clock(), config.timezone);
+          filters.today = now.date;
+          filters.nowTime = now.time;
+        }
+      }
       if (Object.keys(errors).length) fail(errors);
       const { page, limit, offset } = parsePagination(query);
       const { rows, total } = await models.bookings.listForVet(vet.id, filters, { offset, limit });
-      return { items: rows, meta: buildMeta({ page, limit, total }) };
+      const items = rows.map((r) => ({
+        ...r,
+        awaitingClose: isAwaitingClose({ status: r.status, date: r.date, time: r.time }, clock, config.timezone)
+      }));
+      return { items, meta: buildMeta({ page, limit, total }) };
     },
 
     async getVetBookingDetail(vet, bookingId) {
       const b = await models.bookings.getForVet(bookingId, vet.id);
       if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
+      const bookingWithFlag = {
+        ...b,
+        awaitingClose: isAwaitingClose({ status: b.status, date: b.date, time: b.time }, clock, config.timezone)
+      };
       const pet = b.petId ? await models.pets.getById(b.petId) : null;
       await models.audit.log({
         actorUserId: vet.id,
@@ -147,7 +171,7 @@ function createHealthService({ models, config, clock = () => new Date() }) {
       });
       if (!pet) {
         return {
-          booking: b,
+          booking: bookingWithFlag,
           pet: null,
           petDeleted: true,
           weights: [],
@@ -165,7 +189,7 @@ function createHealthService({ models, config, clock = () => new Date() }) {
       const ev = evaluateVaccinations(vacc, today());
       const { photo: _omitPhoto, ...petBasic } = pet;
       return {
-        booking: b,
+        booking: bookingWithFlag,
         pet: petBasic,
         petDeleted: false,
         weights,
@@ -187,10 +211,16 @@ function createHealthService({ models, config, clock = () => new Date() }) {
         if (b.status !== 'confirmed' && b.status !== 'completed') {
           throw conflict('Chỉ ghi bệnh án khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
         }
+        if (minutesUntil(b.date, b.time, clock, config.timezone) > 0) {
+          throw conflict('Chưa đến giờ hẹn, chưa thể ghi bệnh án.', {}, 'too_early');
+        }
         const pet = b.petId ? await models.pets.getById(b.petId) : null;
         if (!pet) {
           throw conflict('Hồ sơ thú cưng đã bị xóa, không thể ghi bệnh án.', {}, 'pet_deleted');
         }
+        // Ngày tái khám so với NGÀY KHÁM của lịch (b.date): lỗi ném TRƯỚC mọi thao tác ghi.
+        const nextErr = checkNextVisitRange(value.nextVisitDate, b.date);
+        if (nextErr) fail({ nextVisitDate: nextErr });
         const existing = await models.health.getMedicalRecordByBooking(b.id, tx);
         if (existing) {
           throw conflict('Lịch hẹn này đã có bệnh án.', {}, 'already_recorded');
@@ -204,7 +234,8 @@ function createHealthService({ models, config, clock = () => new Date() }) {
           subjective: value.subjective,
           objective: value.objective,
           assessment: value.assessment,
-          plan: value.plan
+          plan: value.plan,
+          nextVisitDate: value.nextVisitDate
         }, tx);
         await models.audit.log({
           actorUserId: vet.id,
@@ -225,6 +256,9 @@ function createHealthService({ models, config, clock = () => new Date() }) {
       if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
       if (b.status !== 'confirmed' && b.status !== 'completed') {
         throw conflict('Chỉ ghi tiêm chủng khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
+      }
+      if (minutesUntil(b.date, b.time, clock, config.timezone) > 0) {
+        throw conflict('Chưa đến giờ hẹn, chưa thể ghi tiêm chủng.', {}, 'too_early');
       }
       const pet = b.petId ? await models.pets.getById(b.petId) : null;
       if (!pet) {

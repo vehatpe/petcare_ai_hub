@@ -143,13 +143,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function recordsSection(d) {
     const items = d.medicalRecords.map((r) => `
-      <li class="mr-item">
+      <li>
         <p class="mr-head"><strong>${esc(Fmt.dateLong(r.visitDate))}</strong>${r.vetName ? ` · ${esc(r.vetName)}` : ''}</p>
         <dl class="mr-soap">
           <div><dt>Triệu chứng ghi nhận</dt><dd>${esc(r.subjective || '')}</dd></div>
           <div><dt>Khám lâm sàng</dt><dd>${esc(r.objective || '')}</dd></div>
           <div><dt>Đánh giá</dt><dd>${esc(r.assessment || '')}</dd></div>
           <div><dt>Hướng xử trí</dt><dd>${esc(r.plan || '')}</dd></div>
+          ${r.nextVisitDate ? `<div><dt>Ngày tái khám</dt><dd>${esc(Fmt.dateLong(r.nextVisitDate))}</dd></div>` : ''}
         </dl>
       </li>`).join('');
     const mrTotal = (d.medicalRecordsMeta && d.medicalRecordsMeta.total) ?? d.medicalRecords.length;

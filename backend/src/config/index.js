@@ -47,6 +47,7 @@ function loadConfig(env = process.env) {
   }
 
   const profileMax = strictInt(env, 'PROFILE_RATE_LIMIT_MAX', 20, 1, 1000);
+  const notificationMax = strictInt(env, 'NOTIFICATION_RATE_LIMIT_MAX', 600, 1, 10000);
   const profileWindowMs = strictInt(env, 'PROFILE_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000, 1000, 86400000);
 
   const storageDriver = String(env.STORAGE_DRIVER || 'local').trim().toLowerCase();
@@ -113,6 +114,8 @@ function loadConfig(env = process.env) {
     nodeEnv,
     port: int(env.PORT, 3000),
     timezone: env.APP_TIMEZONE || 'Asia/Ho_Chi_Minh',
+    vetLicenseExpiringDays: parseBoundedInt(env.VET_LICENSE_EXPIRING_DAYS, 30, 1, 365, 'VET_LICENSE_EXPIRING_DAYS'),
+    vetScheduleNoticeDays: parseBoundedInt(env.VET_SCHEDULE_NOTICE_DAYS, 7, 1, 60, 'VET_SCHEDULE_NOTICE_DAYS'),
     bookingCancelWindowHours,
     // Dev convenience: allow VS Code Live Server (5500/5501) when CORS_ORIGIN is not set. Never in production.
     corsOrigin: env.CORS_ORIGIN || (nodeEnv === 'production' ? '' : 'http://localhost:5500,http://127.0.0.1:5500,http://localhost:5501,http://127.0.0.1:5501'),
@@ -127,6 +130,7 @@ function loadConfig(env = process.env) {
       meMax: int(env.ME_RATE_LIMIT_MAX, 300),
       aiMax: int(env.AI_RATE_LIMIT_MAX, 20),
       uploadMax: int(env.UPLOAD_RATE_LIMIT_MAX, 30),
+      notificationMax,
       profileMax,
       profileWindowMs
     },

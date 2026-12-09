@@ -32,6 +32,7 @@
         <a href="services.html" class="nav-link">Dịch vụ Thú cưng</a>
         <a href="providers.html" class="nav-link">Cơ sở & Phòng khám</a>
         <a href="admin-partners.html" class="nav-link active">Duyệt đối tác</a>
+        <a href="admin-providers.html" class="nav-link">Chuỗi chi nhánh</a>
       </nav>
       <div class="header-actions">
         <div class="header-account" data-auth-slot="header"></div>
@@ -46,20 +47,25 @@
     <section class="page-header-banner">
       <div class="container">
         <h1 class="page-title">Duyệt đối tác dịch vụ</h1>
-        <p class="page-subtitle">Danh sách cơ sở dịch vụ đăng ký mới đang chờ phê duyệt vào hệ thống.</p>
+        <p class="page-subtitle">Danh sách cơ sở dịch vụ và bác sĩ thú y đăng ký mới đang chờ phê duyệt vào hệ thống.</p>
       </div>
     </section>
 
-    <div class="container" style="padding-bottom: 72px;">
+    <div class="container u-pb-page">
       <section class="dash-section" aria-labelledby="partnersHeading">
         <div class="dash-section-head">
-          <h2 id="partnersHeading">Đối tác chờ duyệt (<span id="partnerTotal">0</span>)</h2>
+          <h2 id="partnersHeading"><span id="partnerHeadingLabel">Đối tác chờ duyệt</span> (<span id="partnerTotal">0</span>)</h2>
           <button type="button" class="btn btn-outline btn-sm" id="refreshBtn">Làm mới</button>
+        </div>
+
+        <div class="filter-tabs" id="roleTabs" role="tablist" aria-label="Loại hồ sơ chờ duyệt">
+          <button type="button" class="btn btn-sm btn-primary" role="tab" aria-selected="true" data-role="provider">Đối tác</button>
+          <button type="button" class="btn btn-sm btn-outline" role="tab" aria-selected="false" data-role="vet">Bác sĩ</button>
         </div>
 
         <div id="partnerListContainer"></div>
 
-        <div class="load-more-wrap" id="loadMoreWrap" style="text-align: center; margin-top: 24px;" hidden>
+        <div class="u-center-mt" id="loadMoreWrap" hidden>
           <button type="button" class="btn btn-outline" id="loadMoreBtn">Tải thêm</button>
         </div>
       </section>
@@ -76,7 +82,7 @@
             </div>
             <span>PetCare AI Hub</span>
           </div>
-          <p class="footer-tagline">Nền tảng quản trị và kết nối y tế thú cưng tiêu chuẩn cao.</p>
+          <p>Nền tảng quản trị và kết nối y tế thú cưng tiêu chuẩn cao.</p>
         </div>
         <div class="footer-col">
           <h5>Tài khoản</h5>
@@ -87,6 +93,7 @@
           <ul class="footer-links">
             <li><a href="admin-partners.html">Duyệt đối tác</a></li>
             <li><a href="admin-users.html">Quản lý tài khoản</a></li>
+            <li><a href="admin-providers.html">Chuỗi chi nhánh</a></li>
             <li><a href="../index.html">Trang chủ</a></li>
           </ul>
         </div>
@@ -112,6 +119,7 @@
   <script src="../js/services/auth.service.js"></script>
   <script src="../js/services/catalog.service.js"></script>
   <script src="../js/components/auth-gate.js"></script>
+  <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/admin-partners.js"></script>
 </body>

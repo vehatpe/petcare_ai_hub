@@ -94,7 +94,17 @@ function openPage(app, { token, user }, handler) {
   }
   return {
     el: (id) => document.getElementById(id), calls, ctx,
-    async boot() { for (const fn of dl) fn({}); await new Promise((r) => setTimeout(r, 60)); }
+    async boot() {
+      await Promise.all(dl.map((fn) => fn({})));
+      // Chờ có điều kiện thay vì ngủ cố định: máy chậm/đang bận vẫn render kịp.
+      const end = Date.now() + 5000;
+      while (Date.now() < end) {
+        const h = document.getElementById('userListContainer')._html;
+        if (h && !h.includes('panel-loading')) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
   };
 }
 

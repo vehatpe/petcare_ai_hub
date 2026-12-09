@@ -54,6 +54,9 @@ test('Vet Bookings API: access control, detail audit, medical record & vaccinati
   assert.equal((await call('PATCH', `/bookings/${b1.id}/confirm`, { token: prov.token })).status, 200);
   assert.equal((await call('PATCH', `/bookings/${b1.id}/vet`, { token: prov.token, body: { vetId: vet1.user.id } })).status, 200);
   assert.equal((await call('PATCH', `/bookings/${b3.id}/vet`, { token: prov.token, body: { vetId: vet1.user.id } })).status, 200);
+  // Đưa b1 về quá khứ so với đồng hồ giả để test ghi bệnh án/tiêm chủng không bị chặn too_early
+  const b1Row = state.bookings.find((x) => x.id === b1.id);
+  if (b1Row) b1Row.date = '2026-06-14';
 
   await t.test('access control: customer/provider/admin -> 403; other vet -> 404', async () => {
     for (const tk of [custToken, prov.token, admin.token]) {
@@ -93,7 +96,7 @@ test('Vet Bookings API: access control, detail audit, medical record & vaccinati
     // confirmed -> 201, visitDate lấy từ booking (2026-06-16), bỏ qua 2020-01-01
     const r1 = await call('POST', `/vet/bookings/${b1.id}/medical-record`, { token: vet1.token, body: mrBody });
     assert.equal(r1.status, 201);
-    assert.equal(r1.data.visitDate, '2026-06-16');
+    assert.equal(r1.data.visitDate, '2026-06-14');
 
     // lần 2 -> 409 already_recorded
     const rDup = await call('POST', `/vet/bookings/${b1.id}/medical-record`, { token: vet1.token, body: mrBody });
@@ -140,6 +143,8 @@ test('Vet Bookings API: access control, detail audit, medical record & vaccinati
     const b4 = b4Res.data;
     assert.equal((await call('PATCH', `/bookings/${b4.id}/confirm`, { token: prov.token })).status, 200);
     assert.equal((await call('PATCH', `/bookings/${b4.id}/vet`, { token: prov.token, body: { vetId: vet1.user.id } })).status, 200);
+    const b4Row = state.bookings.find((x) => x.id === b4.id);
+    if (b4Row) b4Row.date = '2026-06-14';
 
     const origLog = app.models.audit.log;
     app.models.audit.log = async () => { throw new Error('audit_boom'); };

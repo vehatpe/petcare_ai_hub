@@ -1,5 +1,5 @@
 'use strict';
-const { isValidYmd } = require('./time');
+const { isValidYmd, addDays, nowInTz } = require('./time');
 const { SPECIES_IDS } = require('./species');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -71,7 +71,14 @@ function passwordOk(v) {
   return s.length >= 8 && /[A-Za-zÀ-ỹ]/.test(s) && /\d/.test(s);
 }
 
-function validateRegister(input) {
+function maxLicenseYmd(todayYmd) {
+  const year = Number(todayYmd.slice(0, 4)) + 15;
+  const rest = todayYmd.slice(4);
+  if (rest === '-02-29') return `${year}-02-28`;
+  return `${year}${rest}`;
+}
+
+function validateRegister(input, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date } = {}) {
   const role = input.role;
   const value = {
     role,
@@ -86,7 +93,7 @@ function validateRegister(input) {
     taxCode: null
   };
   const errors = {};
-  if (role !== 'customer' && role !== 'provider') errors.role = 'Chỉ có thể đăng ký tài khoản chủ nuôi hoặc đối tác. Tài khoản bác sĩ/quản trị do hệ thống cấp.';
+  if (role !== 'customer' && role !== 'provider' && role !== 'vet') errors.role = 'Chỉ có thể đăng ký tài khoản chủ nuôi, đối tác hoặc bác sĩ độc lập. Tài khoản quản trị do hệ thống cấp.';
   const nameErr = fullNameError(value.fullName);
   if (nameErr) errors.fullName = nameErr;
   if (!EMAIL_RE.test(value.email) || value.email.length > 254) errors.email = 'Email chưa đúng định dạng, ví dụ: ten@gmail.com.';
@@ -103,6 +110,34 @@ function validateRegister(input) {
     const legal = parseLegalInfo(input, errors);
     value.licenseNo = legal.licenseNo;
     value.taxCode = legal.taxCode;
+  } else if (role === 'vet') {
+    // Bác sĩ độc lập: không có thông tin cơ sở/thuế (từ chối rõ ràng thay vì bỏ qua)
+    value.orgName = '';
+    value.orgType = '';
+    if (str(input.orgName).trim()) errors.orgName = 'Bác sĩ độc lập không khai báo tên cơ sở.';
+    if (str(input.orgType).trim()) errors.orgType = 'Bác sĩ độc lập không khai báo loại hình cơ sở.';
+    if (input.taxCode !== undefined && input.taxCode !== null && str(input.taxCode).trim() !== '') {
+      errors.taxCode = 'Mã số thuế chỉ áp dụng cho tài khoản đối tác.';
+    }
+    const lic = parseLegalField('licenseNo', input.licenseNo, errors);
+    if (!errors.licenseNo) {
+      if (!lic) errors.licenseNo = 'Vui lòng nhập số giấy phép hành nghề.';
+      else value.licenseNo = lic;
+    }
+    if (!value.orgArea) errors.orgArea = 'Vui lòng nhập khu vực hoạt động.';
+    else if (value.orgArea.length > 100) errors.orgArea = 'Khu vực tối đa 100 ký tự.';
+    const exp = str(input.licenseExpiresOn).trim();
+    if (!exp) {
+      errors.licenseExpiresOn = 'Vui lòng nhập ngày hết hạn chứng chỉ hành nghề.';
+    } else if (!isValidYmd(exp)) {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề không hợp lệ (YYYY-MM-DD).';
+    } else if (exp <= todayYmd) {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề phải sau ngày hôm nay.';
+    } else if (exp > maxLicenseYmd(todayYmd)) {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề không được vượt quá 15 năm kể từ hôm nay.';
+    } else {
+      value.licenseExpiresOn = exp;
+    }
   } else {
     if (input.licenseNo !== undefined && input.licenseNo !== null && str(input.licenseNo).trim() !== '') {
       errors.licenseNo = 'Thông tin pháp lý chỉ áp dụng cho tài khoản đối tác.';
@@ -110,28 +145,36 @@ function validateRegister(input) {
     if (input.taxCode !== undefined && input.taxCode !== null && str(input.taxCode).trim() !== '') {
       errors.taxCode = 'Mã số thuế chỉ áp dụng cho tài khoản đối tác.';
     }
+    if (input.licenseExpiresOn !== undefined && input.licenseExpiresOn !== null && str(input.licenseExpiresOn).trim() !== '') {
+      errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề chỉ áp dụng cho tài khoản bác sĩ.';
+    }
   }
   return { errors, value };
 }
 
 const PROFILE_FIELDS = ['fullName', 'phone'];
+const VET_PROFILE_FIELDS = ['fullName', 'phone', 'orgArea', 'specialty', 'qualifications', 'experienceYears', 'bio', 'licenseExpiresOn'];
 
 /**
- * Cập nhật hồ sơ của chính mình: chỉ `fullName` và `phone`, cập nhật từng phần.
- * - trường vắng mặt (undefined) → giữ nguyên, không có trong `value`;
- * - null / rỗng / sai kiểu → lỗi (cả hai trường đều bắt buộc, không xóa được);
- * - trường lạ (email, role, …) → lỗi, để giao diện không tưởng là đã lưu;
- * - không có trường hợp lệ nào → errors.body.
+ * Cập nhật hồ sơ của chính mình:
+ * - customer/provider/admin: chỉ `fullName` và `phone`, cập nhật từng phần.
+ * - vet: thêm `orgArea`, `specialty`, `qualifications`, `experienceYears`, `bio`, `licenseExpiresOn` (xin gia hạn);
+ *   `orgLicenseNo` bị khóa (422).
  */
-function validateProfileUpdate(input) {
+function validateProfileUpdate(input, { role = 'customer', todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date, currentExpiresOn = null } = {}) {
   const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const errors = {};
   const value = {};
   // defineProperty: khóa lạ như "__proto__" vẫn phải thành lỗi thật, không bị nuốt im lặng
   const setError = (key, message) => Object.defineProperty(errors, key, { value: message, enumerable: true, writable: true, configurable: true });
 
+  const allowed = role === 'vet' ? VET_PROFILE_FIELDS : PROFILE_FIELDS;
   for (const key of Object.keys(src)) {
-    if (!PROFILE_FIELDS.includes(key)) setError(key, 'Trường này không thể thay đổi tại đây.');
+    if (role === 'vet' && key === 'orgLicenseNo') {
+      setError('orgLicenseNo', 'Số CCHN đã khóa; liên hệ quản trị viên để chỉnh sửa.');
+    } else if (!allowed.includes(key)) {
+      setError(key, 'Trường này không thể thay đổi tại đây.');
+    }
   }
 
   if (src.fullName !== undefined) {
@@ -144,6 +187,52 @@ function validateProfileUpdate(input) {
     const phone = typeof src.phone === 'string' ? normalizePhone(src.phone) : null;
     if (!phone) setError('phone', PHONE_ERROR);
     else value.phone = phone;
+  }
+
+  if (role === 'vet') {
+    const optStr = (key, maxLen, label) => {
+      if (src[key] === undefined) return;
+      if (src[key] === null) { value[key] = null; return; }
+      if (typeof src[key] !== 'string') { setError(key, `${label} không hợp lệ.`); return; }
+      const trimmed = src[key].trim();
+      if (!trimmed) { value[key] = null; return; }
+      if (trimmed.length > maxLen) { setError(key, `${label} tối đa ${maxLen} ký tự.`); return; }
+      value[key] = trimmed;
+    };
+    optStr('orgArea', 100, 'Khu vực');
+    optStr('specialty', 120, 'Chuyên khoa');
+    optStr('qualifications', 500, 'Bằng cấp / chứng chỉ');
+    optStr('bio', 1000, 'Giới thiệu');
+
+    if (src.experienceYears !== undefined) {
+      if (src.experienceYears === null || src.experienceYears === '') {
+        value.experienceYears = null;
+      } else if (typeof src.experienceYears === 'boolean') {
+        setError('experienceYears', 'Số năm kinh nghiệm phải là số nguyên từ 0 đến 60.');
+      } else {
+        const n = Number(src.experienceYears);
+        if (!Number.isInteger(n) || n < 0 || n > 60) {
+          setError('experienceYears', 'Số năm kinh nghiệm phải là số nguyên từ 0 đến 60.');
+        } else {
+          value.experienceYears = n;
+        }
+      }
+    }
+
+    if (src.licenseExpiresOn !== undefined) {
+      const exp = typeof src.licenseExpiresOn === 'string' ? src.licenseExpiresOn.trim() : '';
+      if (!exp || !isValidYmd(exp)) {
+        setError('licenseExpiresOn', 'Ngày hết hạn chứng chỉ hành nghề không hợp lệ (YYYY-MM-DD).');
+      } else if (exp <= todayYmd) {
+        setError('licenseExpiresOn', 'Ngày hết hạn mới phải sau ngày hôm nay.');
+      } else if (currentExpiresOn && exp <= currentExpiresOn) {
+        setError('licenseExpiresOn', 'Ngày hết hạn mới phải sau ngày hết hạn hiện tại.');
+      } else if (exp > maxLicenseYmd(todayYmd)) {
+        setError('licenseExpiresOn', 'Ngày hết hạn mới không được vượt quá 15 năm kể từ hôm nay.');
+      } else {
+        value.pendingLicenseExpiresOn = exp;
+      }
+    }
   }
 
   if (Object.keys(errors).length === 0 && Object.keys(value).length === 0) {
@@ -278,7 +367,54 @@ function validateMedicalRecord(input, today) {
     if (!isUuid(input.bookingId)) errors.bookingId = 'Mã lịch hẹn không hợp lệ.';
     else value.bookingId = input.bookingId.toLowerCase();
   }
+  // Ngày tái khám (tùy chọn): kiểm ĐỊNH DẠNG ở đây; khoảng hợp lệ so với ngày khám của lịch do checkNextVisitRange.
+  value.nextVisitDate = null;
+  if (input.nextVisitDate !== undefined && input.nextVisitDate !== null && input.nextVisitDate !== '') {
+    if (typeof input.nextVisitDate !== 'string' || !isValidYmd(input.nextVisitDate)) {
+      errors.nextVisitDate = NEXT_VISIT_FORMAT_ERROR;
+    } else {
+      value.nextVisitDate = input.nextVisitDate;
+    }
+  }
   return { errors, value };
+}
+
+const NEXT_VISIT_MAX_DAYS = 366;
+const NEXT_VISIT_FORMAT_ERROR = 'Ngày tái khám không hợp lệ (YYYY-MM-DD).';
+const NEXT_VISIT_RANGE_ERROR = 'Ngày tái khám phải từ ngày khám và tối đa 366 ngày sau ngày khám.';
+
+/** Trả chuỗi lỗi nếu `nextVisitDate` (YYYY-MM-DD hợp lệ) nằm ngoài [visitDate, visitDate + 366 ngày]; ngược lại null. */
+function checkNextVisitRange(nextVisitDate, visitDate) {
+  if (!nextVisitDate) return null;
+  if (nextVisitDate < visitDate || nextVisitDate > addDays(visitDate, NEXT_VISIT_MAX_DAYS)) return NEXT_VISIT_RANGE_ERROR;
+  return null;
+}
+
+const HEALTH_CATEGORIES = ['grooming', 'hotel'];
+const HEALTH_DECL_ERROR = 'Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này.';
+const HEALTH_NOTES_MAX = 500;
+
+/**
+ * Khai báo sức khỏe khi đặt lịch. grooming/hotel: `healthDeclaration` bắt buộc đúng `true`; `healthNotes` tùy chọn (≤ 500).
+ * medical/emergency: bỏ qua cả hai trường (không báo lỗi dù có gửi). Không lọc nội dung ghi chú (giao diện tự escape).
+ */
+function validateHealthDeclaration(input, category) {
+  const empty = { healthDeclaration: false, healthNotes: null };
+  if (!HEALTH_CATEGORIES.includes(category)) return { errors: {}, value: empty };
+  const errors = {};
+  if (!input || input.healthDeclaration !== true) errors.healthDeclaration = HEALTH_DECL_ERROR;
+  let healthNotes = null;
+  const raw = input ? input.healthNotes : undefined;
+  if (raw !== undefined && raw !== null) {
+    if (typeof raw !== 'string') errors.healthNotes = 'Ghi chú sức khỏe không hợp lệ.';
+    else {
+      const trimmed = raw.trim();
+      if (trimmed.length > HEALTH_NOTES_MAX) errors.healthNotes = `Ghi chú sức khỏe tối đa ${HEALTH_NOTES_MAX} ký tự.`;
+      else if (trimmed) healthNotes = trimmed;
+    }
+  }
+  if (Object.keys(errors).length) return { errors, value: empty };
+  return { errors, value: { healthDeclaration: true, healthNotes } };
 }
 
 function validateBooking(input, now) {
@@ -424,6 +560,7 @@ function validateServiceInput(input = {}, isUpdate = false) {
 
 module.exports = {
   EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validatePet,
-  validateWeight, validateVaccination, validateMedicalRecord, validateBooking,
+  validateWeight, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
+  HEALTH_CATEGORIES, NEXT_VISIT_MAX_DAYS,
   SERVICE_CATEGORIES, SERVICE_LIMITS, getServiceOptions, validateServiceInput
 };

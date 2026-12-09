@@ -30,6 +30,8 @@
       <nav class="main-nav" aria-label="Điều hướng chính">
         <a href="../index.html" class="nav-link">Trang chủ</a>
         <a href="vet-bookings.html" class="nav-link active" aria-current="page">Lịch khám của tôi</a>
+        <a href="vet-schedule.html" class="nav-link">Lịch làm việc</a>
+        <a href="vet-facilities.html" class="nav-link">Cơ sở liên kết</a>
       </nav>
       <div class="header-actions">
         <div class="header-account" data-auth-slot="header"></div>
@@ -40,7 +42,7 @@
     </div>
   </header>
 
-  <main class="container page-shell">
+  <main class="container">
     <div class="page-head">
       <div>
         <span class="eyebrow">Bác sĩ thú y</span>
@@ -48,8 +50,10 @@
         <p class="text-muted">Danh sách lịch hẹn được phân công cho bạn.</p>
       </div>
       <div class="page-head-actions">
-        <button type="button" class="btn btn-outline btn-sm" id="quickTodayBtn" data-action="filter-today">Hôm nay</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="quickAllBtn" data-action="filter-all">Tất cả</button>
+        <button type="button" class="btn btn-outline btn-sm" id="quickAwaitingCloseBtn" data-action="filter-awaiting-close" aria-pressed="false">Chờ hoàn tất</button>
+        <button type="button" class="btn btn-outline btn-sm" id="quickTodayBtn" data-action="filter-today" aria-pressed="false">Hôm nay</button>
+        <button type="button" class="btn btn-primary btn-sm" id="quickUpcomingBtn" data-action="filter-upcoming" aria-pressed="true">Sắp tới</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="quickAllBtn" data-action="filter-all" aria-pressed="false">Tất cả</button>
       </div>
     </div>
 
@@ -96,13 +100,14 @@
     </section>
 
     <section class="panel" aria-label="Danh sách lịch khám">
+      <p class="form-hint list-info" id="vetListInfo" role="status" aria-live="polite" hidden></p>
       <div class="panel-body" id="vetBookingsList"></div>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="container footer-inner">
-      <p class="footer-copy">© PetCare AI Hub</p>
+    <div class="container">
+      <p>© PetCare AI Hub</p>
       <ul class="footer-links" data-auth-slot="footer-account"></ul>
     </div>
   </footer>
@@ -115,7 +120,9 @@
   <script src="../js/config/api.config.js"></script>
   <script src="../js/services/auth.service.js"></script>
   <script src="../js/services/booking.service.js"></script>
+  <script src="../js/services/pet.service.js"></script>
   <script src="../js/components/auth-gate.js"></script>
+  <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/vet-bookings.js"></script>
 </body>

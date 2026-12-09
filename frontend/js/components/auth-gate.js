@@ -66,7 +66,7 @@
       return `
         <div class="gate-panel" role="region" aria-label="${Fmt.esc(title)}">
           <h2 class="gate-panel-title">${Fmt.esc(title)}</h2>
-          <p class="gate-panel-text">${Fmt.esc(text)}</p>
+          <p>${Fmt.esc(text)}</p>
           <div class="gate-panel-actions">
             ${actionsHtml}
           </div>

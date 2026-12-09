@@ -19,7 +19,18 @@ const EXPECTED_HASHES = {
   'database/migrations/008_Photos_Cloud.sql': '8af8c70347449af7827b59a26b9481caa2e5f022c514c977e9ae41ac1a94badf',
   'database/migrations/009_Providers_LicenseDoc.sql': 'ab8ca57ba8a8278f80a85e7756dae03257671d28736dba82c778ef4f7913719d',
   'database/migrations/010_Chat_History.sql': '401489b8da5393649ae78b4c1e22b92fe1fa84523ca9c40dc10c0a7bceddc107',
-  'database/migrations/011_Knowledge_Review.sql': 'c788bc35ca9ca5ceacfb6827a8f1ca01a45871e1d508596b084d9f644490008c'
+  'database/migrations/011_Knowledge_Review.sql': 'c788bc35ca9ca5ceacfb6827a8f1ca01a45871e1d508596b084d9f644490008c',
+  'database/migrations/012_Provider_Schedules.sql': 'ad0cef5a4f99b14c6606ea39f74d958a9189a36678bfdfa2c482b879f64a59d4',
+  'database/migrations/013_Reviews.sql': '3913235b6090ea7926956ba89aa7798ebce57f1aa46dd6190ebd74850e37d369',
+  'database/migrations/014_Date_Overrides.sql': 'e278b41b37a232527d3ec0c6c73ebe24e9fb8efcc285c8e39291109281f1ee63',
+  'database/migrations/015_Vet_Chain_Foundation.sql': '7e01cc22f8258b3a0eaf6c58477a007d003842cff81cdb0831f01fc488161bba',
+  'database/migrations/016_Vet_Schedule_Mode.sql': '826f606d8c056db729335e400eacba631c523b466e9378e821658ea8206aafe5',
+  'database/migrations/017_Booking_Transfers.sql': '98d3c3e51932a0d19fbcbb99043e635f2bf912d10591950374d0b429d1086724',
+  'database/migrations/018_Independent_Vet.sql': '502252212cc988333bf3fd390c7d2f0c4532d0bee34aa5df413c0cc2f413012b',
+  'database/migrations/019_Health_Screening_And_NextVisit.sql': '55017e191ed9b4043d550b8ab284b283a01bcd64d91e8edd12f6373965037d99',
+  'database/migrations/020_Vet_Professional_Profile.sql': '808d13d2f4d34af64326779012352af6404ec09566141af59870f3b36e979b33',
+  'database/migrations/021_Vet_Documents.sql': '2bb329c845a6eea6b97f8e1292ab944ecb4b002a20e6c308dfa09ec4421e8d1a',
+  'database/migrations/022_Notifications.sql': '482d2fdca3cc859ee8066e2b31522423065e22315f31d0e196574e796bf1f013'
 };
 
 function computeChecksum(filePath) {
@@ -27,7 +38,7 @@ function computeChecksum(filePath) {
   return crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
 }
 
-test('Applied migrations 001-011 are immutable (SHA-256 matches)', () => {
+test('Applied migrations 001-022 are immutable (SHA-256 matches)', () => {
   for (const [relPath, expected] of Object.entries(EXPECTED_HASHES)) {
     const absPath = path.join(ROOT, relPath);
     assert.ok(fs.existsSync(absPath), `Missing migration file: ${relPath}`);

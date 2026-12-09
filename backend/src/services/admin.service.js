@@ -1,6 +1,12 @@
 'use strict';
-const { notFound, conflict, validation, forbidden, AppError } = require('../utils/errors');
+const { notFound, conflict, validation, forbidden, AppError, DuplicateError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
+const { nowInTz, isValidYmd } = require('../utils/time');
+const { parseLegalField } = require('../utils/validators');
+const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
+const { createVetDocumentService } = require('./vet-document.service');
+const { createSafeNotifier } = require('../utils/safe-notifier');
+const { NOTIFICATION_TYPES: NT, formatDate } = require('../utils/notification-types');
 
 /**
  * Tạo slug từ orgName:
@@ -37,14 +43,18 @@ function makeCandidateId(baseSlug, suffixNum, maxLen = 50) {
   return `${trimmedBase}${suffix}`;
 }
 
+const CHAIN_FILTERS = ['all', 'root', 'branch', 'standalone', 'parent'];
+
 const MIME_TO_EXT = {
   'application/pdf': 'pdf',
   'image/png': 'png',
   'image/jpeg': 'jpg'
 };
 
-function createAdminService({ models, config, storageService, clock = () => new Date() }) {
+function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null }) {
+  const notifier = createSafeNotifier({ models, notificationService });
   const adminModel = models.admin;
+  const vetDocs = vetDocumentService || createVetDocumentService({ models, storageService, clock, logger });
 
   return {
     async getProviderLicenseDocument(adminUser, providerId) {
@@ -69,13 +79,37 @@ function createAdminService({ models, config, storageService, clock = () => new 
 
     async listUsers(query = {}) {
       const { page, limit } = parsePagination(query);
-      return adminModel.listUsers({
+      const role = query.role ? String(query.role).trim() : undefined;
+      const licenseRenewal = query.licenseRenewal !== undefined ? String(query.licenseRenewal).trim() : undefined;
+      if (licenseRenewal !== undefined) {
+        if (licenseRenewal !== 'pending') {
+          throw validation('Giá trị licenseRenewal không hợp lệ.', { licenseRenewal: 'Chỉ hỗ trợ licenseRenewal=pending.' });
+        }
+        if (role !== 'vet') {
+          throw validation('Bộ lọc licenseRenewal chỉ áp dụng khi role=vet.', { licenseRenewal: 'Chỉ áp dụng cho vai trò bác sĩ (role=vet).' });
+        }
+      }
+      const res = await adminModel.listUsers({
         status: query.status ? String(query.status).trim() : undefined,
-        role: query.role ? String(query.role).trim() : undefined,
+        role,
         q: query.q ? String(query.q).trim() : undefined,
+        licenseRenewal,
         page,
         limit
       });
+      const todayYmd = nowInTz(clock(), config.timezone).date;
+      // Giấy tờ của bác sĩ: MỘT truy vấn theo lô, chỉ { type, updatedAt } (không lộ khóa tệp).
+      const docMap = await models.vetDocuments.listTypesByVets(res.users.filter((u) => u.role === 'vet').map((u) => u.id));
+      res.users = res.users.map((u) => (
+        u.role === 'vet'
+          ? {
+            ...u,
+            licenseStatus: licenseStatus(u.licenseExpiresOn, todayYmd, config.vetLicenseExpiringDays),
+            documents: docMap.get(u.id) || []
+          }
+          : u
+      ));
+      return res;
     },
 
     async approve(adminId, userId, { area } = {}) {
@@ -83,16 +117,46 @@ function createAdminService({ models, config, storageService, clock = () => new 
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần duyệt.');
 
-        if (user.role !== 'provider') {
-          throw new AppError(400, 'invalid_role', 'Chỉ có thể phê duyệt tài khoản đối tác (provider).');
+        if (user.role !== 'provider' && user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ có thể phê duyệt tài khoản đối tác (provider) hoặc bác sĩ độc lập (vet).');
         }
 
         if (user.status === 'active') {
-          throw conflict('Tài khoản đối tác này đã được duyệt trước đó.');
+          throw conflict('Tài khoản này đã được duyệt trước đó.');
         }
 
         if (user.status !== 'pending') {
           throw conflict('Chỉ có thể phê duyệt tài khoản đang ở trạng thái chờ duyệt (pending).');
+        }
+
+        if (user.role === 'vet') {
+          if (user.providerId) {
+            throw conflict('Bác sĩ này đã thuộc một cơ sở nên không thuộc luồng duyệt bác sĩ độc lập.');
+          }
+          const todayYmd = nowInTz(clock(), config.timezone).date;
+          if (isExpiredAt(user.orgLicenseExpiresOn, todayYmd)) {
+            throw new AppError(422, 'license_expired', 'Chứng chỉ hành nghề của bác sĩ đã hết hạn. Vui lòng từ chối để bác sĩ đăng ký lại.');
+          }
+          if (user.orgLicenseNo && await adminModel.findActiveVetByLicenseNo(tx, user.orgLicenseNo, userId)) {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+          }
+          const vetApprovedAt = clock().toISOString();
+          try {
+            await adminModel.updateUserApproval(tx, { userId, providerId: null, approvedBy: adminId, approvedAt: vetApprovedAt });
+          } catch (e) {
+            if (e instanceof DuplicateError && e.field === 'licenseNo') {
+              throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+            }
+            throw e;
+          }
+          await adminModel.logAudit(tx, {
+            actorUserId: adminId,
+            action: 'approve_vet',
+            targetType: 'user',
+            targetId: userId,
+            detail: null
+          });
+          return { id: userId, role: 'vet', status: 'active', providerId: null, approvedBy: adminId, approvedAt: vetApprovedAt };
         }
 
         const orgArea = (area !== undefined && area !== null && String(area).trim())
@@ -176,7 +240,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
         throw validation('Lý do từ chối tối đa 200 ký tự.', { reason: 'Lý do từ chối tối đa 200 ký tự.' });
       }
 
-      return adminModel.transaction(async (tx) => {
+      let rejectedVet = false;
+      const result = await adminModel.transaction(async (tx) => {
+        rejectedVet = false;
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần từ chối.');
 
@@ -195,18 +261,28 @@ function createAdminService({ models, config, storageService, clock = () => new 
 
         await adminModel.logAudit(tx, {
           actorUserId: adminId,
-          action: 'reject_user',
+          action: user.role === 'vet' ? 'reject_vet' : 'reject_user',
           targetType: 'user',
           targetId: userId,
           detail: JSON.stringify({ reason: rejectReason })
         });
 
+        rejectedVet = user.role === 'vet';
         return {
           id: userId,
           status: 'rejected',
           rejectReason
         };
       });
+      if (rejectedVet) {
+        // Phòng hờ: hồ sơ bị từ chối không giữ giấy tờ. Việc tệp lỗi không làm hỏng quyết định đã commit.
+        try {
+          await vetDocs.purgeVetDocuments(userId);
+        } catch (_) {
+          logger?.warn?.('vet_docs_purge_failed');
+        }
+      }
+      return result;
     },
 
     async disable(adminId, userId) {
@@ -260,12 +336,15 @@ function createAdminService({ models, config, storageService, clock = () => new 
         }
 
         if (user.role === 'vet') {
-          if (!user.providerId) {
-            throw conflict('Bác sĩ chưa được gán vào cơ sở đối tác nào.');
+          if (user.orgLicenseNo && await adminModel.findActiveVetByLicenseNo(tx, user.orgLicenseNo, userId)) {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
           }
-          const providerActive = await adminModel.isProviderActive(tx, user.providerId);
-          if (!providerActive) {
-            throw conflict('Cơ sở của bác sĩ này đang bị khóa; hãy mở khóa cơ sở trước.');
+          // Bác sĩ độc lập (ProviderId NULL) không phụ thuộc cơ sở nào.
+          if (user.providerId) {
+            const providerActive = await adminModel.isProviderActive(tx, user.providerId);
+            if (!providerActive) {
+              throw conflict('Cơ sở của bác sĩ này đang bị khóa; hãy mở khóa cơ sở trước.');
+            }
           }
         }
 
@@ -297,6 +376,232 @@ function createAdminService({ models, config, storageService, clock = () => new 
         ...counts,
         rag: { requireApproved: Boolean(config.rag.requireApproved) }
       };
+    },
+
+    async setProviderParent(actorUser, id, input = {}) {
+      if (!input || !Object.prototype.hasOwnProperty.call(input, 'parentProviderId')) {
+        throw validation('Thiếu thông tin cơ sở cha.', { parentProviderId: 'Vui lòng truyền parentProviderId (chuỗi hoặc null).' });
+      }
+      const rawParent = input.parentProviderId;
+      if (rawParent !== null && (typeof rawParent !== 'string' || !rawParent.trim())) {
+        throw validation('Mã cơ sở cha không hợp lệ.', { parentProviderId: 'Mã cơ sở cha không hợp lệ.' });
+      }
+      const parentProviderId = rawParent === null ? null : rawParent.trim();
+
+      const target = await adminModel.getProviderChainInfo(id);
+      if (!target) throw notFound('Không tìm thấy cơ sở.');
+      if (target.isSample) throw conflict('Cơ sở mẫu không tham gia chuỗi chi nhánh.', undefined, 'sample_provider');
+
+      if (parentProviderId !== null) {
+        if (parentProviderId === id) {
+          throw validation('Cơ sở không thể tự làm chi nhánh của chính mình.', { parentProviderId: 'Không thể tự trỏ làm cơ sở cha.' });
+        }
+        const parent = await adminModel.getProviderChainInfo(parentProviderId);
+        if (!parent) {
+          throw validation('Cơ sở cha không tồn tại.', { parentProviderId: 'Cơ sở cha không tồn tại.' });
+        }
+        if (parent.isSample) {
+          throw conflict('Cơ sở mẫu không tham gia chuỗi chi nhánh.', undefined, 'sample_provider');
+        }
+        if (parent.parentProviderId) {
+          throw conflict('Chuỗi chi nhánh chỉ hỗ trợ tối đa 2 cấp.', undefined, 'chain_depth');
+        }
+        const ownBranches = await adminModel.listProviderBranches(id);
+        if (ownBranches.length > 0) {
+          throw conflict('Cơ sở đang có chi nhánh con, không thể trở thành chi nhánh của cơ sở khác.', undefined, 'chain_has_branches');
+        }
+      }
+
+      await models.transaction(async (tx) => {
+        await adminModel.setProviderParent(id, parentProviderId, tx);
+        await models.audit.log({
+          actorUserId: actorUser.id,
+          action: 'provider_set_parent',
+          targetType: 'provider',
+          targetId: id,
+          detail: JSON.stringify({ parentProviderId })
+        }, tx);
+      });
+
+      const branches = await adminModel.listProviderBranches(id);
+      return {
+        providerId: id,
+        parentProviderId,
+        branches: branches.map((b) => ({ providerId: b.providerId, name: b.name }))
+      };
+    },
+
+    async listProviders(query = {}) {
+      const { page, limit } = parsePagination(query);
+      const errors = {};
+      let chain = 'all';
+      if (query.chain !== undefined && query.chain !== '') {
+        if (typeof query.chain !== 'string' || !CHAIN_FILTERS.includes(query.chain)) {
+          errors.chain = 'Bộ lọc chuỗi không hợp lệ.';
+        } else {
+          chain = query.chain;
+        }
+      }
+      let q;
+      if (query.q !== undefined && query.q !== '') {
+        if (typeof query.q !== 'string') errors.q = 'Từ khóa tìm kiếm không hợp lệ.';
+        else if (query.q.trim().length > 100) errors.q = 'Từ khóa tìm kiếm tối đa 100 ký tự.';
+        else q = query.q.trim() || undefined;
+      }
+      if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại bộ lọc.', errors);
+      return adminModel.listProviders({ q, chain, page, limit });
+    },
+
+    async listProviderBranches(id) {
+      const target = await adminModel.getProviderChainInfo(id);
+      if (!target) throw notFound('Không tìm thấy cơ sở.');
+      return adminModel.listProviderBranches(id);
+    },
+
+    async approveLicenseRenewal(adminId, userId, input = {}) {
+      const expiresOn = input && typeof input.expiresOn === 'string' ? input.expiresOn.trim() : '';
+      if (!expiresOn || !isValidYmd(expiresOn)) {
+        throw validation('Ngày hết hạn xác nhận không hợp lệ (YYYY-MM-DD).', { expiresOn: 'Ngày hết hạn không hợp lệ.' });
+      }
+      let replacedKey = null;
+      const result = await adminModel.transaction(async (tx) => {
+        replacedKey = null;
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ áp dụng cho tài khoản bác sĩ.');
+        }
+        if (!user.pendingLicenseExpiresOn) {
+          throw conflict('Bác sĩ không có yêu cầu gia hạn chứng chỉ hành nghề đang chờ.', undefined, 'no_pending_renewal');
+        }
+        if (user.pendingLicenseExpiresOn !== expiresOn) {
+          throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'renewal_changed');
+        }
+        const ok = await adminModel.approveLicenseRenewal(tx, userId, expiresOn);
+        if (!ok) {
+          throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'renewal_changed');
+        }
+        // Tệp CCHN mới thay tệp CCHN cũ trong CÙNG transaction (yêu cầu cũ tạo trước migration 021 không có tệp).
+        const promoted = await vetDocs.promoteRenewalTx(tx, userId, clock().toISOString());
+        replacedKey = promoted.replacedKey;
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'vet_license_renew_ok',
+          targetType: 'user',
+          targetId: userId,
+          detail: null
+        });
+        return { id: userId, licenseExpiresOn: expiresOn, pendingLicenseExpiresOn: null };
+      });
+      await vetDocs.removeFilesQuietly([replacedKey]);
+      await notifier.send([userId], {
+        type: NT.VETDOC_RENEWAL_APPROVED,
+        params: { expiresText: formatDate(expiresOn) },
+        dedupeKey: `vetdoc:${userId}:renewal_approved:${Math.floor(clock().getTime() / 1000)}`
+      }, { actorUserId: adminId });
+      return result;
+    },
+
+    async rejectLicenseRenewal(adminId, userId) {
+      let removedKey = null;
+      const result = await adminModel.transaction(async (tx) => {
+        removedKey = null;
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ áp dụng cho tài khoản bác sĩ.');
+        }
+        if (!user.pendingLicenseExpiresOn) {
+          throw conflict('Bác sĩ không có yêu cầu gia hạn chứng chỉ hành nghề đang chờ.', undefined, 'no_pending_renewal');
+        }
+        const ok = await adminModel.rejectLicenseRenewal(tx, userId);
+        if (!ok) {
+          throw conflict('Yêu cầu gia hạn đã thay đổi. Vui lòng tải lại dữ liệu.', undefined, 'no_pending_renewal');
+        }
+        const dropped = await vetDocs.dropRenewalTx(tx, userId);
+        removedKey = dropped.removedKey;
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'vet_license_renew_no',
+          targetType: 'user',
+          targetId: userId,
+          detail: null
+        });
+        return { id: userId, pendingLicenseExpiresOn: null };
+      });
+      await vetDocs.removeFilesQuietly([removedKey]);
+      await notifier.send([userId], {
+        type: NT.VETDOC_RENEWAL_REJECTED,
+        dedupeKey: `vetdoc:${userId}:renewal_rejected:${Math.floor(clock().getTime() / 1000)}`
+      }, { actorUserId: adminId });
+      return result;
+    },
+
+    async updateVetLicense(adminId, userId, input = {}) {
+      const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+      const errors = {};
+      const patch = {};
+      const changedFields = [];
+      const todayYmd = nowInTz(clock(), config.timezone).date;
+      const maxYmd = `${Number(todayYmd.slice(0, 4)) + 15}${todayYmd.slice(4) === '-02-29' ? '-02-28' : todayYmd.slice(4)}`;
+
+      if (src.licenseNo !== undefined) {
+        const lic = parseLegalField('licenseNo', src.licenseNo, errors);
+        if (!errors.licenseNo) {
+          if (!lic) errors.licenseNo = 'Số chứng chỉ hành nghề không được để trống.';
+          else { patch.licenseNo = lic; changedFields.push('licenseNo'); }
+        }
+      }
+      if (src.licenseExpiresOn !== undefined) {
+        const exp = typeof src.licenseExpiresOn === 'string' ? src.licenseExpiresOn.trim() : '';
+        if (!exp || !isValidYmd(exp)) {
+          errors.licenseExpiresOn = 'Ngày hết hạn chứng chỉ hành nghề không hợp lệ (YYYY-MM-DD).';
+        } else if (exp > maxYmd) {
+          errors.licenseExpiresOn = 'Ngày hết hạn không được vượt quá 15 năm kể từ hôm nay.';
+        } else {
+          patch.licenseExpiresOn = exp;
+          changedFields.push('licenseExpiresOn');
+        }
+      }
+      if (!Object.keys(errors).length && !changedFields.length) {
+        errors.body = 'Vui lòng cung cấp ít nhất một trường cần cập nhật (licenseNo hoặc licenseExpiresOn).';
+      }
+      if (Object.keys(errors).length) {
+        throw validation(errors.body || 'Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
+      }
+
+      return adminModel.transaction(async (tx) => {
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role !== 'vet') {
+          throw new AppError(400, 'invalid_role', 'Chỉ áp dụng cho tài khoản bác sĩ.');
+        }
+        if (patch.licenseNo !== undefined && user.status === 'active') {
+          if (await adminModel.findActiveVetByLicenseNo(tx, patch.licenseNo, userId)) {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+          }
+        }
+        try {
+          await adminModel.updateVetLicense(tx, userId, patch);
+        } catch (e) {
+          if (e instanceof DuplicateError && e.field === 'licenseNo') {
+            throw conflict('Số chứng chỉ hành nghề này đang được một bác sĩ hoạt động khác sử dụng.', { licenseNo: 'Số chứng chỉ hành nghề đã tồn tại.' }, 'license_duplicate');
+          }
+          throw e;
+        }
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'vet_license_fix',
+          targetType: 'user',
+          targetId: userId,
+          detail: JSON.stringify({ fields: changedFields })
+        });
+        return {
+          id: userId,
+          licenseNo: patch.licenseNo ?? user.orgLicenseNo,
+          licenseExpiresOn: patch.licenseExpiresOn ?? user.orgLicenseExpiresOn
+        };
+      });
     }
   };
 }

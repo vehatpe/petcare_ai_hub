@@ -66,7 +66,8 @@ test('Provider Nav: contains all 5 items and excludes Booking and AI assistant',
   assert.ok(mainNavHtml.includes('provider-dashboard.html'));
   assert.ok(mainNavHtml.includes('Dịch vụ của tôi'), 'Must have Dịch vụ của tôi');
   assert.ok(mainNavHtml.includes('Hồ sơ cơ sở'), 'Must have Hồ sơ cơ sở');
-  assert.ok(mainNavHtml.includes('Quản lý bác sĩ'), 'Must have Quản lý bác sĩ');
+  assert.ok(mainNavHtml.includes('Liên kết bác sĩ'), 'Must have Liên kết bác sĩ');
+  assert.equal(mainNavHtml.includes('Quản lý bác sĩ'), false, 'H1: trang Quản lý bác sĩ đã bỏ');
 
   // Must NOT contain customer / general booking / ai assistant links
   assert.equal(mainNavHtml.includes('Đặt lịch hẹn'), false, 'Provider nav must not include Đặt lịch hẹn');
@@ -117,7 +118,7 @@ for (const role of ['customer', 'vet', 'admin', 'provider']) {
     const all = navHtml + slots.header.innerHTML;
     if (role === 'provider') {
       assert.ok(/provider-dashboard\.html/.test(navHtml), 'nav có Tổng quan');
-      assert.match(slots.header.innerHTML, /provider-dashboard\.html[^<]*<|provider-dashboard\.html">Bảng điều khiển/, 'popover có Bảng điều khiển → dashboard');
+      assert.ok(!/provider-dashboard\.html/.test(slots.header.innerHTML), 'H1: menu avatar không còn Bảng điều khiển (đã có "Tổng quan" ở menu chính)');
     } else {
       assert.ok(!/provider-dashboard\.html/.test(all), `${role} không có link tới provider-dashboard.html`);
     }

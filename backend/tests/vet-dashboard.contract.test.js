@@ -65,7 +65,8 @@ function runPage(htmlName, { user, search = '', overviewData, overviewError, boo
   const ids = [
     'vetDashSubtitle', 'vetLockBanner', 'vetOverviewContainer',
     'vetBookingsList', 'vetFilterForm', 'statusFilter', 'recordFilter',
-    'fromDateFilter', 'toDateFilter', 'searchFilter', 'quickTodayBtn', 'quickAllBtn'
+    'fromDateFilter', 'toDateFilter', 'searchFilter', 'quickTodayBtn', 'quickAllBtn',
+    'quickUpcomingBtn', 'quickAwaitingCloseBtn', 'vetListInfo'
   ];
   for (const id of ids) elements.set(id, makeEl(id));
   elements.get('vetLockBanner').hidden = true; // HTML khai báo hidden sẵn
@@ -73,6 +74,7 @@ function runPage(htmlName, { user, search = '', overviewData, overviewError, boo
   const headerSlot = makeEl('headerSlot');
   const footerSlot = makeEl('footerSlot');
   const docListeners = [];
+  const clickListeners = [];
   const apiCalls = [];
 
   const storage = new Map();
@@ -90,11 +92,14 @@ function runPage(htmlName, { user, search = '', overviewData, overviewError, boo
     },
     querySelectorAll: () => [],
     createElement: (tag) => makeEl('dyn', tag),
-    addEventListener: (ev, fn) => { if (ev === 'DOMContentLoaded') docListeners.push(fn); }
+    addEventListener: (ev, fn) => {
+      if (ev === 'DOMContentLoaded') docListeners.push(fn);
+      if (ev === 'click') clickListeners.push(fn);
+    }
   };
 
   const ctx = vm.createContext({
-    window: null, document, console, URLSearchParams, Intl, Date, Set, Map, JSON, Promise, setTimeout, clearTimeout,
+    window: null, document, console, URL, URLSearchParams, Intl, Date, Set, Map, JSON, Promise, setTimeout, clearTimeout,
     encodeURIComponent, decodeURIComponent,
     location: { pathname: `/pages/${htmlName}`, search, href: `http://localhost:3000/pages/${htmlName}${search}`, replace: () => {} },
     localStorage: {
@@ -122,7 +127,13 @@ function runPage(htmlName, { user, search = '', overviewData, overviewError, boo
 
   for (const s of scripts) vm.runInContext(fs.readFileSync(s, 'utf8'), ctx, { filename: s });
   for (const fn of docListeners) fn();
-  return { elements, navEl, apiCalls };
+  const click = (action) => {
+    const btn = makeEl('btn', 'button');
+    btn.dataset.action = action;
+    btn.closest = (sel) => (sel === '[data-action]' ? btn : null);
+    for (const fn of clickListeners) { try { fn({ type: 'click', target: btn }); } catch (_) { /* listener khác của header */ } }
+  };
+  return { elements, navEl, apiCalls, click };
 }
 
 test('S33 Contract: vet-dashboard renders stats, empty states, XSS escape, lock banner & guards', async () => {
@@ -160,7 +171,7 @@ test('S33 Contract: vet-dashboard renders stats, empty states, XSS escape, lock 
   };
   const rEmpty = runPage('vet-dashboard.html', { user: { id: 'v1', role: 'vet', fullName: 'BS. Minh' }, overviewData: emptyOv });
   await new Promise((res) => setTimeout(res, 20));
-  assert.match(rEmpty.elements.get('vetDashSubtitle').textContent, /Chưa gắn cơ sở/);
+  assert.match(rEmpty.elements.get('vetDashSubtitle').textContent, /Chưa liên kết cơ sở nào/); // V0: đổi từ "Chưa gắn cơ sở"
   assert.match(rEmpty.elements.get('vetOverviewContainer').innerHTML, /Hôm nay chưa có lịch khám nào/);
   assert.match(rEmpty.elements.get('vetOverviewContainer').innerHTML, /Không có hồ sơ nào đang chờ/);
 
@@ -219,4 +230,93 @@ test('S33.1 Contract: vet-bookings?record=needed chọn đúng bộ lọc, ô ng
   assert.equal(calls.length, 1);
   assert.match(calls[0], /record=needed/);
   assert.ok(!/[?&](from|to)=/.test(calls[0]), 'không gửi from/to');
+});
+
+/* ---------- FIX-UX1 Lỗi 2: mặc định "Sắp tới" thay vì chỉ hôm nay ---------- */
+const todayVn = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const bookingCalls = (r) => r.apiCalls.filter((u) => u.includes('/vet/bookings'));
+
+test('FIX-UX1 L2: vào trang không tham số → từ hôm nay, KHÔNG giới hạn "đến ngày", nút Sắp tới được chọn', async () => {
+  const today = todayVn();
+  const r = runPage('vet-bookings.html', { user: { id: 'v1', role: 'vet' } });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r.elements.get('fromDateFilter').value, today);
+  assert.equal(r.elements.get('toDateFilter').value, '');
+  const calls = bookingCalls(r);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], new RegExp(`[?&]from=${today}`));
+  assert.ok(!/[?&]to=/.test(calls[0]), 'không gửi to=');
+  assert.equal(r.elements.get('quickUpcomingBtn').getAttribute('aria-pressed'), 'true');
+  assert.equal(r.elements.get('quickTodayBtn').getAttribute('aria-pressed'), 'false');
+  assert.equal(r.elements.get('quickAllBtn').getAttribute('aria-pressed'), 'false');
+  assert.match(r.elements.get('vetListInfo').textContent, /^Đang hiển thị 0 lịch từ /);
+  assert.equal(r.elements.get('vetListInfo').hidden, false);
+});
+
+test('FIX-UX1 L2: bấm Hôm nay → từ=đến=hôm nay; Sắp tới → bỏ "đến"; Tất cả → bỏ cả hai', async () => {
+  const today = todayVn();
+  const r = runPage('vet-bookings.html', { user: { id: 'v1', role: 'vet' } });
+  await new Promise((res) => setTimeout(res, 20));
+  r.click('filter-today');
+  await new Promise((res) => setTimeout(res, 20));
+  let last = bookingCalls(r).at(-1);
+  assert.match(last, new RegExp(`[?&]from=${today}`));
+  assert.match(last, new RegExp(`[?&]to=${today}`));
+  assert.equal(r.elements.get('quickTodayBtn').getAttribute('aria-pressed'), 'true');
+  assert.equal(r.elements.get('quickUpcomingBtn').getAttribute('aria-pressed'), 'false');
+  assert.match(r.elements.get('vetListInfo').textContent, /^Đang hiển thị 0 lịch ngày /);
+
+  r.click('filter-upcoming');
+  await new Promise((res) => setTimeout(res, 20));
+  last = bookingCalls(r).at(-1);
+  assert.ok(!/[?&]to=/.test(last));
+  assert.equal(r.elements.get('quickUpcomingBtn').getAttribute('aria-pressed'), 'true');
+
+  r.click('filter-all');
+  await new Promise((res) => setTimeout(res, 20));
+  last = bookingCalls(r).at(-1);
+  assert.ok(!/[?&](from|to)=/.test(last));
+  assert.equal(r.elements.get('quickAllBtn').getAttribute('aria-pressed'), 'true');
+  assert.match(r.elements.get('vetListInfo').textContent, /ở mọi thời điểm$/);
+});
+
+test('FIX-UX1 L2: tham số URL cũ (from/to, date, status, record, awaitingClose) vẫn đúng; ?view=upcoming = mặc định mới', async () => {
+  const today = todayVn();
+  const a = runPage('vet-bookings.html', { user: { id: 'v1', role: 'vet' }, search: '?from=2026-12-10&to=2026-12-10' });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(a.elements.get('fromDateFilter').value, '2026-12-10');
+  assert.equal(a.elements.get('toDateFilter').value, '2026-12-10');
+  assert.equal(a.elements.get('quickTodayBtn').getAttribute('aria-pressed'), 'false');
+  assert.match(bookingCalls(a)[0], /from=2026-12-10/);
+  assert.match(bookingCalls(a)[0], /to=2026-12-10/);
+
+  const b = runPage('vet-bookings.html', { user: { id: 'v1', role: 'vet' }, search: '?date=2026-12-11' });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(b.elements.get('fromDateFilter').value, '2026-12-11');
+  assert.equal(b.elements.get('toDateFilter').value, '2026-12-11');
+
+  const c = runPage('vet-bookings.html', { user: { id: 'v1', role: 'vet' }, search: '?awaitingClose=1' });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(c.elements.get('fromDateFilter').value, '');
+  assert.match(bookingCalls(c)[0], /awaitingClose=1/);
+  assert.ok(!/[?&]from=/.test(bookingCalls(c)[0]));
+  assert.equal(c.elements.get('quickAwaitingCloseBtn').getAttribute('aria-pressed'), 'true');
+  assert.equal(c.elements.get('quickUpcomingBtn').getAttribute('aria-pressed'), 'false');
+
+  const d = runPage('vet-bookings.html', { user: { id: 'v1', role: 'vet' }, search: '?view=upcoming' });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(d.elements.get('fromDateFilter').value, today);
+  assert.equal(d.elements.get('toDateFilter').value, '');
+});
+
+test('FIX-UX1 L2: vet-dashboard "Xem danh sách" mở chế độ Sắp tới (không còn bộ lọc chỉ-hôm-nay)', async () => {
+  const ov = {
+    today: '2026-12-01', vet: { name: 'BS. Minh' }, facility: { id: 'p1', name: 'PK', isActive: true },
+    bookings: { today: { pending: 0, confirmed: 0, completed: 0, cancelled: 0, no_show: 0, total: 0 }, upcoming7Days: 0, needsRecord: 0 },
+    records: { total: 0, last30Days: 0 }, upcoming: []
+  };
+  const r = runPage('vet-dashboard.html', { user: { id: 'v1', role: 'vet' }, overviewData: ov });
+  await new Promise((res) => setTimeout(res, 20));
+  const html = r.elements.get('vetOverviewContainer').innerHTML;
+  assert.match(html, /href="vet-bookings\.html\?view=upcoming"[^>]*>Xem danh sách/);
 });

@@ -6,11 +6,12 @@ function createDashboardService({ models, config, clock = () => new Date() }) {
   return {
     async customer(ownerId) {
       const now = nowInTz(clock(), config.timezone);
-      const [pets, bookingCounts, nextBooking, vaccRows] = await Promise.all([
+      const [pets, bookingCounts, nextBooking, vaccRows, nextVisits] = await Promise.all([
         models.pets.listByOwner(ownerId),
         models.bookings.countsByOwner(ownerId, { today: now.date, time: now.time }),
         models.bookings.nextUpcomingByOwner(ownerId, { today: now.date, time: now.time }),
-        models.health.listVaccinationsForOwner(ownerId)
+        models.health.listVaccinationsForOwner(ownerId),
+        models.health.listNextVisitsByOwner(ownerId, { today: now.date, limit: 5 })
       ]);
 
       // Evaluate per pet (the latest-dose rule applies within one pet's record).
@@ -29,7 +30,8 @@ function createDashboardService({ models, config, clock = () => new Date() }) {
       return {
         petCount: pets.length,
         bookings: { total: bookingCounts.total, upcomingCount: bookingCounts.upcomingCount, next: nextBooking || null },
-        vaccines: { dueSoonCount, overdueCount, nextDue }
+        vaccines: { dueSoonCount, overdueCount, nextDue },
+        nextVisits
       };
     }
   };

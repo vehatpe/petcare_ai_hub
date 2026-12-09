@@ -60,6 +60,8 @@
     }
   };
 
+  const VET_PROFILE_KEYS = ['licenseExpiresOn', 'orgArea', 'specialty', 'experienceYears', 'qualifications', 'bio'];
+
   /** Turns an ApiError into an AuthError the forms already know how to display. */
   function toAuthError(err) {
     if (err instanceof ApiError) {
@@ -107,7 +109,7 @@
 
     async register(input) {
       const data = {
-        role: input.role === 'provider' ? 'provider' : 'customer',
+        role: ['provider', 'vet'].includes(input.role) ? input.role : 'customer',
         fullName: String(input.fullName || '').trim().replace(/\s+/g, ' '),
         email: String(input.email || '').trim().toLowerCase(),
         phone: normalizePhone(input.phone),
@@ -125,6 +127,13 @@
       if (!data.phone) errors.phone = 'Số điện thoại Việt Nam gồm 10 số, ví dụ: 0912 345 678.';
       const pw = validators.passwordChecks(data.password);
       if (!pw.length || !pw.mix) errors.password = 'Mật khẩu cần ít nhất 8 ký tự, gồm cả chữ và số.';
+      if (data.role === 'vet') {
+        if (!data.licenseNo) errors.licenseNo = 'Vui lòng nhập số chứng chỉ hành nghề.';
+        else if (data.licenseNo.length > 50) errors.licenseNo = 'Số chứng chỉ hành nghề tối đa 50 ký tự.';
+        else if (!/^[A-Za-z0-9\s/.\-]+$/.test(data.licenseNo)) errors.licenseNo = 'Số chứng chỉ chỉ gồm chữ, số, khoảng trắng và các ký tự / - .';
+        if (!data.orgArea) errors.orgArea = 'Vui lòng nhập khu vực hoạt động.';
+        else if (data.orgArea.length > 100) errors.orgArea = 'Khu vực tối đa 100 ký tự.';
+      }
       if (data.role === 'provider') {
         if (data.orgName.length < 2) errors.orgName = 'Vui lòng nhập tên cơ sở.';
         if (!PROVIDER_TYPES.includes(data.orgType)) errors.orgType = 'Vui lòng chọn loại hình cơ sở.';
@@ -142,6 +151,13 @@
       }
       if (Object.keys(errors).length) {
         throw new AuthError('validation', 'Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
+      }
+
+      // Bác sĩ độc lập: server trả 422 nếu có orgName/orgType/taxCode, nên không gửi các trường này.
+      if (data.role === 'vet') {
+        delete data.orgName;
+        delete data.orgType;
+        delete data.taxCode;
       }
 
       try {
@@ -195,6 +211,10 @@
         if (!phone) errors.phone = 'Số điện thoại Việt Nam gồm 10 số, ví dụ: 0912 345 678.';
         else body.phone = phone;
       }
+      // Hồ sơ chuyên môn của bác sĩ (và ngày gia hạn CCHN): chuyển nguyên giá trị, máy chủ là nơi kiểm cuối cùng.
+      VET_PROFILE_KEYS.forEach((key) => {
+        if (src[key] !== undefined) body[key] = src[key];
+      });
 
       if (Object.keys(errors).length) {
         throw new AuthError('validation', 'Vui lòng kiểm tra lại các trường được đánh dấu.', errors);

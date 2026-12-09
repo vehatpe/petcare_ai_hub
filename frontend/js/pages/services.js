@@ -35,6 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <h3 class="ledger-title">${esc(s.name)}</h3>
           ${s.description ? `<p class="ledger-desc">${esc(s.description)}</p>` : ''}
           <p class="ledger-provider">${esc(Catalog.providerLabel(s))}</p>
+          <p class="ledger-provider-rating">${Rating.summary(s.providerRatingAvg, s.providerRatingCount)} <span class="form-hint">(điểm của cơ sở)</span></p>
           ${emergency ? '<p class="ledger-warn">Đặt lịch không phải kênh khẩn cấp. Nếu bé đang nguy kịch, hãy đưa bé đến cơ sở thú y gần nhất ngay.</p>' : ''}
         </div>
         <div class="ledger-price"><strong>${esc(Fmt.vnd(s.priceVnd))}</strong><span>/ ${esc(s.unit)}</span></div>

@@ -159,6 +159,7 @@
       renderSummary(user);
       renderForm(user);
       renderOrg(user);
+      if (window.AccountVetProfile) window.AccountVetProfile.render(user);
     }
 
     /* ---------- Load ---------- */
