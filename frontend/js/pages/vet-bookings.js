@@ -45,7 +45,7 @@
     }
     function readUrlFilters() {
       const q = new URLSearchParams(window.location.search);
-      const out = { status: '', record: '', from: '', to: '', awaitingClose: false, any: false };
+      const out = { status: '', record: '', from: '', to: '', awaitingClose: false, any: false, legacyExplicit: false };
       const st = q.get('status');
       if (st && VALID_STATUSES.has(st)) { out.status = st; out.any = true; }
       const rec = q.get('record');
@@ -62,18 +62,25 @@
         out.from = date;
         out.to = date;
         out.any = true;
+        // Tham số "date" đơn lẻ (link cũ) không được coi là bấm nút "Hôm nay"/"Sắp tới".
+        out.legacyExplicit = true;
       } else {
-        if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
-        if (isRealYmd(q.get('to'))) { out.to = q.get('to'); out.any = true; }
+        if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; out.legacyExplicit = true; }
+        if (isRealYmd(q.get('to'))) { out.to = q.get('to'); out.any = true; out.legacyExplicit = true; }
       }
       return out;
     }
 
     let searchTimer = null;
     let awaitingCloseFilter = false;
+    // true khi bộ lọc hiện tại đến từ tham số URL cũ (from/to/date) chứ không phải
+    // từ việc bấm nút nhanh "Hôm nay"/"Sắp tới"/"Tất cả" — trùng ngày với hôm nay
+    // chỉ là ngẫu nhiên nên không được tô sáng nút tương ứng.
+    let legacyExplicitRange = false;
     const today = todayVnIso();
     const urlFilters = readUrlFilters();
     if (urlFilters.any) {
+      legacyExplicitRange = Boolean(urlFilters.legacyExplicit);
       if (statusEl) statusEl.value = urlFilters.status;
       if (recordEl) recordEl.value = urlFilters.record;
       awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
@@ -95,9 +102,9 @@
     function updateQuickButtons() {
       const t = todayVnIso();
       const noDates = !fromEl.value && !toEl.value;
-      const isToday = !awaitingCloseFilter && fromEl.value === t && toEl.value === t;
-      const isUpcoming = !awaitingCloseFilter && fromEl.value === t && !toEl.value;
-      const isAll = !awaitingCloseFilter && noDates;
+      const isToday = !awaitingCloseFilter && !legacyExplicitRange && fromEl.value === t && toEl.value === t;
+      const isUpcoming = !awaitingCloseFilter && !legacyExplicitRange && fromEl.value === t && !toEl.value;
+      const isAll = !awaitingCloseFilter && !legacyExplicitRange && noDates;
       setPressed(todayBtn, isToday, 'btn-outline');
       setPressed(upcomingBtn, isUpcoming, 'btn-outline');
       setPressed(allBtn, isAll, 'btn-ghost');
@@ -242,18 +249,21 @@
       } else if (action === 'filter-today') {
         const t = todayVnIso();
         awaitingCloseFilter = false;
+        legacyExplicitRange = false;
         clearAwaitingParam();
         fromEl.value = t;
         toEl.value = t;
         loadBookings();
       } else if (action === 'filter-upcoming') {
         awaitingCloseFilter = false;
+        legacyExplicitRange = false;
         clearAwaitingParam();
         fromEl.value = todayVnIso();
         toEl.value = '';
         loadBookings();
       } else if (action === 'filter-all') {
         awaitingCloseFilter = false;
+        legacyExplicitRange = false;
         clearAwaitingParam();
         fromEl.value = '';
         toEl.value = '';

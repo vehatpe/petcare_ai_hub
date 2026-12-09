@@ -394,12 +394,23 @@ async function run() {
     const cf1 = await api('PATCH', `/bookings/${fl1.id}/confirm`, { token: tokenPA });
     const cf2 = await api('PATCH', `/bookings/${fl2.id}/confirm`, { token: tokenPA });
     // Đưa 2 lịch đã xác nhận về "sát giờ hẹn" (hôm nay, giờ hiện tại) để kích hoạt cửa sổ hủy.
+    // Cùng một petId nên không được đặt cùng giờ cho cả hai booking (đụng UX_Bookings_Pet_Slot);
+    // lệch nhau vài phút để vẫn "sát giờ hẹn" nhưng không trùng slot.
+    function addMinutesToTime(hm, minutes) {
+      const [h, m] = hm.split(':').map(Number);
+      const total = (h * 60 + m + minutes + 24 * 60) % (24 * 60);
+      return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+    }
     const nowParts = nowInTz(new Date(), config.timezone);
-    for (const id of [fl1.id, fl2.id]) {
+    const nearSlots = [
+      { id: fl1.id, date: nowParts.date, time: nowParts.time },
+      { id: fl2.id, date: nowParts.date, time: addMinutesToTime(nowParts.time, 1) }
+    ];
+    for (const slot of nearSlots) {
       await pool.request()
-        .input('id', sql.UniqueIdentifier, id)
-        .input('d', sql.VarChar(10), nowParts.date)
-        .input('t', sql.VarChar(5), nowParts.time)
+        .input('id', sql.UniqueIdentifier, slot.id)
+        .input('d', sql.VarChar(10), slot.date)
+        .input('t', sql.VarChar(5), slot.time)
         .query('UPDATE dbo.Bookings SET BookingDate = CAST(@d AS DATE), BookingTime = @t WHERE BookingId = @id');
     }
     // Việc 4: confirmed + dịch vụ y tế + chưa có bác sĩ => awaitingVet (truy vấn SQL thật + bộ lọc + summary)
