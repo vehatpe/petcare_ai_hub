@@ -235,6 +235,25 @@
     remove: (path, opts) => request('DELETE', path, opts),
     upload: (path, formData, opts = {}) => request(opts.method || 'POST', path, { ...opts, formData }),
     download,
-    openBlob
+    openBlob,
+    /**
+     * Thông báo trong ứng dụng (F6-D). Mỗi hàm trả thẳng `payload.data`:
+     *  list -> { items, nextCursor }, unreadCount -> { count },
+     *  markRead -> { id, isRead, unreadCount }, markAllRead -> { updated, unreadCount }.
+     */
+    notifications: {
+      list({ limit, before, unread } = {}) {
+        return request('GET', '/notifications', { query: { limit, before, unread: unread ? '1' : undefined } });
+      },
+      unreadCount() {
+        return request('GET', '/notifications/unread-count');
+      },
+      markRead(id) {
+        return request('POST', `/notifications/${encodeURIComponent(String(id))}/read`, { body: {} });
+      },
+      markAllRead() {
+        return request('POST', '/notifications/read-all', { body: {} });
+      }
+    }
   };
 })();
