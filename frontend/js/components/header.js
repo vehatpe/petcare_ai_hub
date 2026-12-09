@@ -113,6 +113,7 @@
       : '';
     return `
       ${cta}
+      ${bellEnabled(user) ? bellMarkup() : ''}
       <div class="account-menu">
         <button type="button" class="account-trigger" id="accountTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="accountPopover">
           ${avatarMarkup(user)}
@@ -233,6 +234,7 @@
     document.querySelectorAll('[data-auth-slot="header"]').forEach((slot) => {
       slot.innerHTML = user ? userMarkup(user) : guestMarkup();
     });
+    syncNotifications(user);
     applyAuthVisibility(user);
     renderFooterAuth(user);
     renderDrawerAuth(user);
@@ -530,6 +532,227 @@
       <a href="${url('change-password.html')}" class="btn btn-outline">Đổi mật khẩu</a>
       <button type="button" class="btn btn-outline" data-action="logout">Đăng xuất</button>`;
   }
+
+  /* ---------- Notification bell (F6-D) ----------
+   * One bell for every signed-in role. The data/polling lives in NotificationService (loaded before this file);
+   * when that script is missing the header still renders, just without the bell. */
+  const NAV_WAIT_MS = 1500; // longest we wait for "mark read" before leaving the page
+  let notifUserId = null; // user the service is currently running for
+  let notifOpen = false;
+
+  const notifApi = () => (typeof NotificationService !== 'undefined' ? NotificationService : null);
+
+  // No bell while the account is forced to change its password: every API call would be refused (403).
+  function bellEnabled(user) {
+    return Boolean(user && !user.mustChangePassword && notifApi());
+  }
+
+  const bellLabel = (count) => `Thông báo, ${count} chưa đọc`;
+  const badgeText = (count) => (count > 99 ? '99+' : String(count));
+
+  function bellMarkup() {
+    const st = notifApi().getState();
+    return `<div class="notif">
+        <button type="button" class="notif-bell" id="notifTrigger" aria-haspopup="true" aria-expanded="false" aria-controls="notifPanel" aria-label="${esc(bellLabel(st.count))}">
+          <svg class="notif-bell-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+          <span class="notif-badge" id="notifBadge" aria-hidden="true"${st.count > 0 ? '' : ' hidden'}>${esc(badgeText(st.count))}</span>
+        </button>
+        <div class="notif-panel" id="notifPanel" role="region" aria-labelledby="notifPanelTitle" hidden></div>
+      </div>`;
+  }
+
+  function skeletonMarkup() {
+    const row = `<li class="notif-skeleton" aria-hidden="true"><span class="notif-skeleton-line notif-skeleton-line--title"></span><span class="notif-skeleton-line"></span></li>`;
+    return `<p class="sr-only" role="status">Đang tải thông báo…</p><ul class="notif-list">${row}${row}${row}</ul>`;
+  }
+
+  function errorMarkup(message) {
+    return `<div class="notif-error" role="alert">
+        <p class="notif-error-text">${esc(message)}</p>
+        <button type="button" class="btn btn-outline btn-sm" data-notif-action="retry">Thử lại</button>
+      </div>`;
+  }
+
+  function itemMarkup(item, now) {
+    const unread = !item.isRead;
+    const when = notifApi().formatRelative(item.createdAt, now);
+    return `<li class="notif-li"><button type="button" class="notif-item${unread ? ' notif-item--unread' : ''}" data-notif-id="${esc(item.id)}">
+        <span class="notif-dot" aria-hidden="true"></span>
+        <span class="notif-text">
+          <span class="notif-item-title">${unread ? '<span class="sr-only">Chưa đọc: </span>' : ''}${esc(item.title)}</span>
+          ${item.body ? `<span class="notif-item-body">${esc(item.body)}</span>` : ''}
+          ${when ? `<time class="notif-time" datetime="${esc(item.createdAt)}">${esc(when)}</time>` : ''}
+        </span>
+      </button></li>`;
+  }
+
+  function notifBodyMarkup(st) {
+    if (!st.items.length) {
+      if (st.error) return errorMarkup(st.error);
+      if (!st.loaded) return skeletonMarkup();
+      return `<div class="notif-empty">
+        <p class="notif-empty-title">Chưa có thông báo nào</p>
+        <p class="notif-empty-text">Khi có cập nhật về lịch hẹn hoặc tài khoản, bạn sẽ thấy ở đây.</p>
+      </div>`;
+    }
+    const now = new Date();
+    const more = st.nextCursor
+      ? `<button type="button" class="btn btn-outline btn-sm notif-more" data-notif-action="more"${st.loading ? ' disabled' : ''}>${st.loading ? 'Đang tải…' : 'Xem thêm'}</button>`
+      : '';
+    return `<ul class="notif-list">${st.items.map((it) => itemMarkup(it, now)).join('')}</ul>${st.error ? errorMarkup(st.error) : ''}${more}`;
+  }
+
+  function paintBadge(st) {
+    const trigger = document.getElementById('notifTrigger');
+    const badge = document.getElementById('notifBadge');
+    if (trigger) trigger.setAttribute('aria-label', bellLabel(st.count));
+    if (badge) {
+      badge.textContent = badgeText(st.count);
+      badge.hidden = st.count <= 0;
+    }
+  }
+
+  function focusKeyOf(el) {
+    if (!el || typeof el.getAttribute !== 'function') return null;
+    return el.getAttribute('data-notif-id') || el.getAttribute('data-notif-action') || null;
+  }
+
+  function paintPanel(st) {
+    const panel = document.getElementById('notifPanel');
+    if (!panel) return;
+    // Repainting replaces the nodes: remember the focused entry and the list scroll so neither jumps.
+    const active = document.activeElement;
+    const hadFocus = Boolean(active && typeof active.closest === 'function' && active.closest('#notifPanel'));
+    const focusKey = hadFocus ? focusKeyOf(active) : null;
+    const prevBody = panel.querySelector('.notif-body');
+    const prevScroll = prevBody ? prevBody.scrollTop : 0;
+
+    panel.innerHTML = `
+      <div class="notif-head">
+        <h2 class="notif-title" id="notifPanelTitle" tabindex="-1">Thông báo</h2>
+        <button type="button" class="notif-markall" data-notif-action="markall"${st.count > 0 ? '' : ' hidden'}>Đánh dấu tất cả đã đọc</button>
+      </div>
+      ${st.actionError ? `<p class="notif-notice" role="alert">${esc(st.actionError)}</p>` : ''}
+      <div class="notif-body" aria-busy="${st.loading ? 'true' : 'false'}">${notifBodyMarkup(st)}</div>`;
+
+    const body = panel.querySelector('.notif-body');
+    if (body && prevScroll) body.scrollTop = prevScroll;
+    if (!hadFocus) return;
+    let target = null;
+    if (focusKey) {
+      target = panel.querySelectorAll('[data-notif-id], [data-notif-action]').find((el) => focusKeyOf(el) === focusKey && !el.hidden && !el.disabled) || null;
+    }
+    if (!target) target = panel.querySelector('#notifPanelTitle');
+    if (target) target.focus();
+  }
+
+  function onNotifState(st) {
+    paintBadge(st);
+    if (notifOpen) paintPanel(st);
+  }
+
+  function setNotifOpen(open, returnFocus) {
+    const trigger = document.getElementById('notifTrigger');
+    const panel = document.getElementById('notifPanel');
+    if (!trigger || !panel) {
+      notifOpen = false;
+      return;
+    }
+    notifOpen = open;
+    panel.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const api = notifApi();
+      paintPanel(api.getState());
+      api.loadPage(true); // opening never marks anything as read
+      api.refreshCount();
+    } else if (returnFocus) {
+      trigger.focus();
+    }
+  }
+
+  /** Starts/stops the service when the signed-in user changes; the previous user's data is cleared first. */
+  function syncNotifications(user) {
+    const api = notifApi();
+    const wanted = bellEnabled(user) ? user.id : null;
+    if (wanted === notifUserId) {
+      notifOpen = false; // the slot was just repainted (panel closed)
+      return;
+    }
+    notifOpen = false;
+    if (api) api.stop();
+    notifUserId = wanted;
+    if (wanted) api.start();
+  }
+
+  function waitAtMost(promise, ms) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      const done = () => { clearTimeout(timer); resolve(); };
+      promise.then(done, done);
+    });
+  }
+
+  function goTo(link) {
+    window.location.href = link.startsWith('/') ? link : url(link);
+  }
+
+  async function activateNotification(id) {
+    const api = notifApi();
+    const item = api && api.getState().items.find((it) => it.id === id);
+    if (!item) return;
+    const canGo = api.isInternalLink(item.linkUrl);
+    // Wait (briefly) for the server so leaving the page cannot cancel the request; a failure is reverted by the service.
+    if (!item.isRead) await waitAtMost(api.markRead(id), NAV_WAIT_MS);
+    if (!canGo) return;
+    setNotifOpen(false, false);
+    goTo(item.linkUrl);
+  }
+
+  function runNotifAction(action) {
+    const api = notifApi();
+    if (!api) return;
+    if (action === 'markall') api.markAllRead();
+    else if (action === 'more') api.loadPage(false);
+    else if (action === 'retry') api.loadPage(true);
+  }
+
+  if (notifApi()) notifApi().subscribe(onNotifState);
+
+  document.addEventListener('click', (e) => {
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    if (target.closest('#notifTrigger')) {
+      setNotifOpen(!notifOpen, false);
+      return;
+    }
+    const action = target.closest('[data-notif-action]');
+    if (action) {
+      runNotifAction(action.getAttribute('data-notif-action'));
+      return;
+    }
+    const entry = target.closest('[data-notif-id]');
+    if (entry) {
+      activateNotification(entry.getAttribute('data-notif-id'));
+      return;
+    }
+    if (notifOpen && !target.closest('.notif')) setNotifOpen(false, false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (!notifOpen || e.key !== 'Escape') return;
+    e.preventDefault();
+    setNotifOpen(false, true);
+  });
+
+  // Tab (or a click) that moves focus out of the open panel closes it; the panel never traps focus.
+  document.addEventListener('focusout', (e) => {
+    if (!notifOpen) return;
+    const next = e.relatedTarget;
+    if (!next || typeof next.closest !== 'function') return;
+    if (next.closest('.notif')) return;
+    setNotifOpen(false, false);
+  });
 
   /* ---------- Logout (header + drawer) ---------- */
   document.addEventListener('click', (e) => {

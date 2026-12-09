@@ -217,7 +217,7 @@ const SHELL = `
  * scripts: [đường dẫn tương đối frontend], shell: html thay cho SHELL }.
  * Ngữ cảnh vm CHÍNH LÀ window (giống trình duyệt), nên script dùng được biến toàn cục Fmt/Api/AuthService.
  */
-function openHeaderPage({ file = 'booking.html', session = null, scripts, shell = SHELL, fireEvents = true } = {}) {
+function openHeaderPage({ file = 'booking.html', session = null, scripts, shell = SHELL, fireEvents = true, fetchImpl, timers } = {}) {
   const store = new Map();
   if (session) store.set('petcare_session', JSON.stringify(session));
   const makeStorage = () => ({
@@ -229,6 +229,8 @@ function openHeaderPage({ file = 'booking.html', session = null, scripts, shell 
   const docListeners = new Map();
   const doc = {
     activeElement: null,
+    visibilityState: 'visible',
+    hidden: false,
     addEventListener(type, fn) {
       if (!docListeners.has(type)) docListeners.set(type, []);
       docListeners.get(type).push(fn);
@@ -258,8 +260,12 @@ function openHeaderPage({ file = 'booking.html', session = null, scripts, shell 
     dispatchEvent(ev) { for (const fn of winListeners.get(ev.type) || []) fn(ev); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
-    fetch: async () => { throw new TypeError('offline'); },
-    URL, URLSearchParams, Intl, Date, JSON, Promise, Set, Map, setTimeout, clearTimeout, console
+    // `fetchImpl` / `timers` (tùy chọn): test chuông thông báo nối fetch tới app thật và điều khiển đồng hồ polling.
+    fetch: fetchImpl || (async () => { throw new TypeError('offline'); }),
+    URL, URLSearchParams, Intl, Date, JSON, Promise, Set, Map,
+    setTimeout: timers ? timers.setTimeout : setTimeout,
+    clearTimeout: timers ? timers.clearTimeout : clearTimeout,
+    console
   };
   win.window = win;
   vm.createContext(win);
