@@ -391,7 +391,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     const posts = page.getCalls('POST', '/transfer-branch');
     assert.equal(posts.length, 1);
     assert.deepEqual(posts[0].body, { serviceId: 'x-sv-b1', date: d(5), time: '18:00', preferredVetId: vetB.id });
-    assert.ok(cardOf(page, b.code).includes('Bác sĩ khách chọn: BS Hai'));
+    assert.ok(cardOf(page, b.code).includes('Bác sĩ đề nghị: BS Hai'));
   });
 
   // ---------- (f) lỗi ----------

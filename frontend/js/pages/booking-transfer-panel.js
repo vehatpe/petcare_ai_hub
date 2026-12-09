@@ -5,9 +5,12 @@
  * client không tự suy luật chuỗi/tương đương/khả dụng. Mỗi lúc chỉ MỘT bảng mở.
  *
  * Dùng bởi dashboard-customer.js:
- *   const transfer = BookingTransferPanel.create({ listEl, getItems, replaceItem, rerender, reloadList, onTransferred });
- *   transfer.button(b)   -> HTML nút "Chuyển chi nhánh" (chỉ lịch pending/confirmed)
+ *   const transfer = BookingTransferPanel.create({ listEl, getItems, replaceItem, rerender, patchItem, reloadList, onTransferred });
+ *   transfer.button(b)   -> HTML nút "Chuyển chi nhánh" (chỉ lịch pending/confirmed; ẩn bằng `hidden` khi bảng của lịch này đang mở)
  *   transfer.section(b)  -> HTML bảng đang mở của lịch này ('' nếu không mở)
+ *   rerender(ids)        -> trang chỉ vá PHẦN BẢNG của các lịch trong `ids` (không dựng lại thẻ/danh sách)
+ *   patchItem(id)        -> trang thay đúng thẻ của lịch `id` (sau khi chuyển thành công)
+ *   transfer.isOpenFor(id) / transfer.dismiss(id)
  *
  * Exposed as window.BookingTransferPanel
  */
@@ -65,7 +68,7 @@
     return diff > 0 ? `+${moneyPlain(diff)}` : `−${moneyPlain(diff)}`;
   }
 
-  function create({ listEl, getItems, replaceItem, rerender, reloadList, onTransferred }) {
+  function create({ listEl, getItems, replaceItem, rerender, patchItem, reloadList, onTransferred }) {
     let st = null;          // trạng thái bảng đang mở (hoặc null)
     let optionsToken = 0;   // chống phản hồi lệch thứ tự
     let slotsToken = 0;
@@ -105,9 +108,11 @@
       }
     }
 
-    function paint(focusKey) {
+    /** Vẽ lại CHỈ phần bảng của các lịch `ids` (mặc định: lịch đang mở). */
+    function paint(focusKey, ids) {
       const key = focusKey !== undefined ? focusKey : activeKey();
-      rerender();
+      const targets = ids || (st ? [st.bookingId] : []);
+      rerender(targets);
       restoreFocus(key);
     }
 
@@ -116,7 +121,7 @@
       if (!st) return;
       const cur = st;
       const token = ++optionsToken;
-      if (!keepSelection) { cur.phase = 'loading'; cur.error = ''; paint('title'); }
+      if (!keepSelection) { cur.phase = 'loading'; cur.error = ''; paint('title', [cur.bookingId]); }
       try {
         const data = await BookingTransferService.options(cur.bookingId);
         if (token !== optionsToken || st !== cur) return;
@@ -200,6 +205,7 @@
     /* ---------- Mở / đóng ---------- */
     function open(bookingId) {
       if (st && st.bookingId === bookingId) return; // đã mở: không gọi lại API
+      const prevId = st ? st.bookingId : null;
       st = {
         bookingId, phase: 'loading', opts: null, optionsError: '',
         branchId: null, serviceId: null, date: '', time: null, vetId: null,
@@ -207,6 +213,8 @@
         busy: false, error: '', notice: '', fieldErrors: {}
       };
       slotsToken += 1; vetsToken += 1;
+      // Mỗi lúc chỉ MỘT bảng mở: đóng phần bảng của lịch trước (không đụng thẻ khác).
+      if (prevId) paint(null, [prevId]);
       loadOptions();
     }
 
@@ -214,7 +222,14 @@
       const id = focusBookingId || (st && st.bookingId);
       st = null;
       optionsToken += 1; slotsToken += 1; vetsToken += 1;
-      paint(id ? `open:${id}` : null);
+      paint(id ? `open:${id}` : null, id ? [id] : []);
+    }
+
+    /** Lịch `id` đã đổi trạng thái ở nơi khác (vd. vừa hủy): bỏ bảng của nó mà không vẽ gì (trang sẽ vá thẻ). */
+    function dismiss(id) {
+      if (!st || String(st.bookingId) !== String(id)) return;
+      st = null;
+      optionsToken += 1; slotsToken += 1; vetsToken += 1;
     }
 
     /** 404: lịch hoặc dịch vụ không còn -> thông báo, đóng bảng, tải lại danh sách từ trang đầu. */
@@ -277,7 +292,10 @@
         replaceItem(dto);
         st = null;
         optionsToken += 1; slotsToken += 1; vetsToken += 1;
-        paint(`open:${cur.bookingId}`);
+        // Thẻ đã đổi nội dung (cơ sở/dịch vụ/giờ): thay đúng thẻ này, các thẻ khác đứng yên.
+        if (typeof patchItem === 'function') patchItem(cur.bookingId);
+        else rerender([cur.bookingId]);
+        restoreFocus(`open:${cur.bookingId}`);
         Toast.show({
           title: 'Đã chuyển lịch',
           message: `Đã chuyển lịch sang ${toName}. Chi nhánh sẽ xác nhận lại lịch của bạn.`,
@@ -372,8 +390,8 @@
     /* ---------- Giao diện ---------- */
     function button(b) {
       if (!PAGE_STATUSES.includes(b.status)) return '';
-      if (st && st.bookingId === b.id) return '';
-      return `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-open" data-booking-id="${esc(b.id)}" data-xfer-key="open:${esc(b.id)}">Chuyển chi nhánh</button>`;
+      const hidden = st && st.bookingId === b.id ? ' hidden' : '';
+      return `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-open" data-booking-id="${esc(b.id)}" data-xfer-key="open:${esc(b.id)}"${hidden}>Chuyển chi nhánh</button>`;
     }
 
     const fieldError = (msg) => (msg ? `<p class="form-error xfer-error" role="alert">${esc(msg)}</p>` : '');
@@ -515,7 +533,7 @@
       </div>`;
     }
 
-    return { button, section, isOpen: () => Boolean(st) };
+    return { button, section, dismiss, isOpen: () => Boolean(st), isOpenFor: (id) => Boolean(st) && String(st.bookingId) === String(id) };
   }
 
   window.BookingTransferPanel = { create, reasonMessage, priceDiffText };

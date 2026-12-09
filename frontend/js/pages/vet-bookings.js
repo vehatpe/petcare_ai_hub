@@ -22,6 +22,9 @@
     const searchEl = document.getElementById('searchFilter');
     const todayBtn = document.getElementById('quickTodayBtn');
     const allBtn = document.getElementById('quickAllBtn');
+    const upcomingBtn = document.getElementById('quickUpcomingBtn');
+    const awaitingBtn = document.getElementById('quickAwaitingCloseBtn');
+    const infoEl = document.getElementById('vetListInfo');
 
     function todayVnIso() {
       return new Intl.DateTimeFormat('en-CA', {
@@ -48,8 +51,14 @@
       const rec = q.get('record');
       if (rec && VALID_RECORDS.has(rec)) { out.record = rec; out.any = true; }
       if (q.get('awaitingClose') === '1') { out.awaitingClose = true; out.any = true; }
+      const view = q.get('view');
       const date = q.get('date');
-      if (isRealYmd(date)) {
+      if (view === 'upcoming') {
+        out.from = todayVnIso();
+        out.any = true;
+      } else if (view === 'all') {
+        out.any = true;
+      } else if (isRealYmd(date)) {
         out.from = date;
         out.to = date;
         out.any = true;
@@ -71,18 +80,47 @@
       fromEl.value = urlFilters.from;
       toEl.value = urlFilters.to;
     } else {
+      // Mặc định: mọi lịch sắp tới (từ hôm nay, không giới hạn "đến ngày").
       fromEl.value = today;
-      toEl.value = today;
+      toEl.value = '';
+    }
+
+    function setPressed(btn, on, offClass) {
+      if (!btn) return;
+      btn.classList.toggle('btn-primary', on);
+      btn.classList.toggle(offClass, !on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
 
     function updateQuickButtons() {
       const t = todayVnIso();
-      const isToday = fromEl.value === t && toEl.value === t;
-      todayBtn.classList.toggle('btn-primary', isToday);
-      todayBtn.classList.toggle('btn-outline', !isToday);
-      const isAll = !fromEl.value && !toEl.value;
-      allBtn.classList.toggle('btn-primary', isAll);
-      allBtn.classList.toggle('btn-ghost', !isAll);
+      const noDates = !fromEl.value && !toEl.value;
+      const isToday = !awaitingCloseFilter && fromEl.value === t && toEl.value === t;
+      const isUpcoming = !awaitingCloseFilter && fromEl.value === t && !toEl.value;
+      const isAll = !awaitingCloseFilter && noDates;
+      setPressed(todayBtn, isToday, 'btn-outline');
+      setPressed(upcomingBtn, isUpcoming, 'btn-outline');
+      setPressed(allBtn, isAll, 'btn-ghost');
+      setPressed(awaitingBtn, awaitingCloseFilter, 'btn-outline');
+    }
+
+    function ymdLabel(ymd) {
+      return window.Fmt && Fmt.dateShort ? Fmt.dateShort(ymd) : ymd;
+    }
+
+    function updateInfo(total) {
+      if (!infoEl) return;
+      const n = Number(total) || 0;
+      const from = fromEl.value;
+      const to = toEl.value;
+      let range;
+      if (from && to && from === to) range = `ngày ${ymdLabel(from)}`;
+      else if (from && to) range = `từ ${ymdLabel(from)} đến ${ymdLabel(to)}`;
+      else if (from) range = `từ ${ymdLabel(from)}`;
+      else if (to) range = `đến ${ymdLabel(to)}`;
+      else range = 'ở mọi thời điểm';
+      infoEl.textContent = `Đang hiển thị ${n} lịch ${range}`;
+      infoEl.hidden = false;
     }
 
     function buildQuery() {
@@ -141,6 +179,7 @@
       const { data, meta } = payload && !Array.isArray(payload) ? payload : { data: payload, meta: null };
       const items = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
       currentMeta = meta || { page: currentPage, limit: 20, total: items.length, totalPages: 1 };
+      updateInfo(currentMeta.total);
       if (!items.length) {
         listEl.innerHTML = `
           <div class="empty-state">
@@ -178,6 +217,13 @@
       searchTimer = setTimeout(() => loadBookings(1), 300);
     });
 
+    function clearAwaitingParam() {
+      const u = new URL(window.location.href);
+      if (!u.searchParams.has('awaitingClose')) return;
+      u.searchParams.delete('awaitingClose');
+      if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
+    }
+
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
@@ -195,16 +241,22 @@
         loadBookings(1);
       } else if (action === 'filter-today') {
         const t = todayVnIso();
+        awaitingCloseFilter = false;
+        clearAwaitingParam();
         fromEl.value = t;
         toEl.value = t;
         loadBookings();
+      } else if (action === 'filter-upcoming') {
+        awaitingCloseFilter = false;
+        clearAwaitingParam();
+        fromEl.value = todayVnIso();
+        toEl.value = '';
+        loadBookings();
       } else if (action === 'filter-all') {
         awaitingCloseFilter = false;
+        clearAwaitingParam();
         fromEl.value = '';
         toEl.value = '';
-        const u = new URL(window.location.href);
-        u.searchParams.delete('awaitingClose');
-        if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
         loadBookings();
       }
     });

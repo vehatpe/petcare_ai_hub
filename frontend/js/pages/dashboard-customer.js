@@ -203,7 +203,8 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>`;
   }
 
-  function bookingItem(b) {
+  function bookingItem(b, noReveal) {
+    const skipReveal = noReveal === undefined ? bookingsRevealed : noReveal;
     const d = Fmt.parseDate(b.date);
     const status = BookingService.STATUS[b.status] || BookingService.STATUS.pending;
     const cancelled = b.status === 'cancelled';
@@ -225,7 +226,7 @@ document.addEventListener('DOMContentLoaded', () => {
       : '';
 
     const prefVetNote = b.preferredVet && !b.vet
-      ? `<p class="booking-meta">Bác sĩ khách chọn: ${esc(b.preferredVet.fullName || 'Không rõ tên')}</p>`
+      ? `<p class="booking-meta">Bác sĩ đề nghị: ${esc(b.preferredVet.fullName || 'Không rõ tên')}</p>`
       : '';
 
     let actionHtml = '';
@@ -242,7 +243,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     return `
-      <li class="booking-item${cancelled ? ' is-cancelled' : ''}">
+      <li class="booking-item${cancelled ? ' is-cancelled' : ''}" data-booking-id="${esc(b.id)}"${skipReveal ? ' data-no-reveal' : ''}>
         <div class="booking-date" aria-hidden="true"><strong>${day}</strong><span>${month}</span></div>
         <div>
           <p class="booking-title">${esc(b.serviceName)}</p>
@@ -257,13 +258,15 @@ document.addEventListener('DOMContentLoaded', () => {
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
             ${actionHtml}
           </div>
-          ${transferPanel.section(b)}
+          <div data-xfer-host="${esc(b.id)}">${transferPanel.section(b)}</div>
           ${renderReviewSection(b)}
         </div>
       </li>`;
   }
 
   let bookingState = { items: [], page: 1, total: 0, loadingMore: false };
+  // Hiệu ứng hiện dần (stagger) chỉ chạy ở lần dựng danh sách đầu tiên; mọi lần dựng/vá sau đó gắn data-no-reveal.
+  let bookingsRevealed = false;
 
   /* ---------- Chuyển chi nhánh (bảng nội tuyến; luật do máy chủ quyết) ---------- */
   const transferPanel = window.BookingTransferPanel.create({
@@ -274,11 +277,99 @@ document.addEventListener('DOMContentLoaded', () => {
       const i = bookingState.items.findIndex((x) => x.id === dto.id);
       if (i >= 0) bookingState.items[i] = dto;
     },
-    rerender: () => renderBookings(),
+    // Mở/đóng/đổi lựa chọn trong bảng: chỉ vá PHẦN BẢNG của thẻ đó (không dựng lại thẻ, không dựng lại danh sách).
+    rerender: (ids) => patchTransferPanels(ids),
+    // Chuyển thành công: thay đúng thẻ của lịch đó.
+    patchItem: (id) => { patchBookingItem(id); },
     reloadList: () => loadBookings(),
-    // "Lịch hẹn tiếp theo" ở dải đầu trang có thể vừa đổi cơ sở/dịch vụ/giờ.
-    onTransferred: () => loadToday()
+    // "Lịch hẹn tiếp theo" ở dải đầu trang có thể vừa đổi cơ sở/dịch vụ/giờ (làm mới êm, giữ nội dung cũ khi tải).
+    onTransferred: () => refreshToday()
   });
+
+  /* ---------- Vá từng thẻ lịch (khóa data-booking-id) ---------- */
+  function findBookingLi(id) {
+    if (typeof bookingListEl.querySelectorAll !== 'function') return null;
+    const nodes = bookingListEl.querySelectorAll('li[data-booking-id]');
+    for (const n of nodes) if (n.getAttribute('data-booking-id') === String(id)) return n;
+    return null;
+  }
+
+  const findBookingItem = (id) => bookingState.items.find((x) => String(x.id) === String(id)) || null;
+
+  /** Thay đúng thẻ `id` bằng bản mới; không tìm thấy thẻ trong DOM → dựng lại danh sách (đường lùi an toàn). */
+  function patchBookingItem(id) {
+    const b = findBookingItem(id);
+    const li = findBookingLi(id);
+    if (!b || !li) { renderBookings(); return false; }
+    const tpl = document.createElement('template');
+    tpl.innerHTML = bookingItem(b, true).trim();
+    const next = tpl.content && tpl.content.firstElementChild;
+    if (!next) { renderBookings(); return false; }
+    li.replaceWith(next);
+    return true;
+  }
+
+  /** Chỉ chạm vào phần bảng chuyển chi nhánh (và nút mở) của các thẻ trong `ids`. */
+  function patchTransferPanels(ids) {
+    const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    for (const id of list) {
+      const b = findBookingItem(id);
+      const li = findBookingLi(id);
+      const host = li && typeof li.querySelector === 'function' ? li.querySelector('[data-xfer-host]') : null;
+      if (!b || !li || !host) { renderBookings(); return; }
+      host.innerHTML = transferPanel.section(b);
+      const openBtn = li.querySelector('[data-action="xfer-open"]');
+      if (openBtn) openBtn.hidden = transferPanel.isOpenFor(id);
+    }
+  }
+
+  /** Trả focus sau khi vá thẻ: tìm lại nút theo selector; không còn thì focus chính thẻ (tabindex -1). */
+  function focusCard(id, selector) {
+    const li = findBookingLi(id);
+    if (!li) return;
+    let target = null;
+    if (selector && typeof li.querySelector === 'function') target = li.querySelector(selector);
+    if (!target) { li.setAttribute('tabindex', '-1'); target = li; }
+    if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+  }
+
+  /** Giữ nguyên vị trí cuộn quanh một lần cập nhật DOM (CSS bật scroll-behavior: smooth nên dùng 'instant'). */
+  function keepScroll(fn) {
+    const y = typeof window.scrollY === 'number' ? window.scrollY : null;
+    const out = fn();
+    if (y !== null && window.scrollY !== y && typeof window.scrollTo === 'function') {
+      window.scrollTo({ left: 0, top: y, behavior: 'instant' });
+    }
+    return out;
+  }
+
+  /** Gộp phản hồi của máy chủ (hoặc thay đổi cục bộ) vào item đang giữ. */
+  function applyBookingUpdate(id, dto, localFallback) {
+    const i = bookingState.items.findIndex((x) => String(x.id) === String(id));
+    if (i < 0) return;
+    const old = bookingState.items[i];
+    bookingState.items[i] = dto && typeof dto === 'object' && String(dto.id) === String(id)
+      ? Object.assign({}, old, dto)
+      : Object.assign({}, old, localFallback);
+  }
+
+  /** Tải lại trang đầu của danh sách mà KHÔNG xóa nội dung đang hiển thị (không chớp), giữ vị trí cuộn. */
+  async function refreshBookings() {
+    try {
+      const res = await BookingService.list({ scope: 'all', page: 1, limit: 20 });
+      bookingState = { items: res.items || [], page: 1, total: (res.meta && res.meta.total) ?? 0, loadingMore: false };
+      keepScroll(() => renderBookings());
+    } catch (err) {
+      Toast.show({ title: 'Chưa làm mới được danh sách', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });
+    }
+  }
+
+  /** "Lịch hẹn tiếp theo": giữ nội dung cũ trong lúc tải lại (không xóa rồi hiện "Đang tổng hợp…"). */
+  async function refreshToday() {
+    try {
+      renderToday(await DashboardService.customer());
+    } catch (_) { /* giữ nội dung cũ; lần tải sau sẽ cập nhật */ }
+  }
 
   function renderBookings() {
     const list = bookingState.items;
@@ -295,10 +386,24 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const hasMore = list.length < bookingState.total;
-    const moreHtml = hasMore
+    bookingListEl.innerHTML = `<ul class="booking-list" data-reveal-group>${list.map((b) => bookingItem(b)).join('')}</ul><div data-bookings-more>${moreMarkup()}</div>`;
+    bookingsRevealed = true;
+  }
+
+  function moreMarkup() {
+    const list = bookingState.items;
+    return list.length < bookingState.total
       ? `<div class="pager"><span class="pager-info">Đã hiển thị ${esc(String(list.length))} / ${esc(String(bookingState.total))}</span><button type="button" class="btn btn-outline btn-sm" data-action="load-more-bookings">Tải thêm lịch hẹn</button></div>`
       : '';
-    bookingListEl.innerHTML = `<ul class="booking-list" data-reveal-group>${list.map(bookingItem).join('')}</ul>${moreHtml}`;
+  }
+
+  /** "Tải thêm": nối thêm thẻ mới vào danh sách đang có (các thẻ cũ đứng yên, không chạy lại hiệu ứng). */
+  function appendBookings(fresh) {
+    const ul = typeof bookingListEl.querySelector === 'function' ? bookingListEl.querySelector('ul.booking-list') : null;
+    const more = typeof bookingListEl.querySelector === 'function' ? bookingListEl.querySelector('[data-bookings-more]') : null;
+    if (!ul || !more || typeof ul.insertAdjacentHTML !== 'function') { renderBookings(); return; }
+    ul.insertAdjacentHTML('beforeend', fresh.map((b) => bookingItem(b, true)).join(''));
+    more.innerHTML = moreMarkup();
   }
 
   function openCancelModal(bookingId) {
@@ -387,10 +492,11 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const nextPage = bookingState.page + 1;
         const res = await BookingService.list({ scope: 'all', page: nextPage, limit: 20 });
-        bookingState.items = bookingState.items.concat(res.items || []);
+        const fresh = res.items || [];
+        bookingState.items = bookingState.items.concat(fresh);
         bookingState.page = nextPage;
         bookingState.total = (res.meta && res.meta.total) ?? bookingState.total;
-        renderBookings();
+        keepScroll(() => appendBookings(fresh));
       } catch (err) {
         Toast.show({ title: 'Chưa tải thêm được', message: err.message || 'Không tải thêm được lịch hẹn.', type: 'danger' });
         moreBtn.disabled = false;
@@ -411,14 +517,16 @@ document.addEventListener('DOMContentLoaded', () => {
         error: '',
         fieldErrors: {},
       };
-      renderBookings();
+      patchBookingItem(openReviewBtn.dataset.bookingId);
       return;
     }
 
     const cancelReviewBtn = e.target.closest('[data-action="cancel-review"]');
     if (cancelReviewBtn) {
+      const cancelledId = cancelReviewBtn.dataset.bookingId || reviewFormState.bookingId;
       reviewFormState.bookingId = null;
-      renderBookings();
+      patchBookingItem(cancelledId);
+      focusCard(cancelledId, '[data-action="open-review"]');
       return;
     }
 
@@ -429,7 +537,7 @@ document.addEventListener('DOMContentLoaded', () => {
       reviewFormState.busy = true;
       reviewFormState.error = '';
       reviewFormState.fieldErrors = {};
-      renderBookings();
+      patchBookingItem(bookingId);
       const body = { rating: reviewFormState.rating };
       const trimmed = reviewFormState.comment.trim();
       if (trimmed) body.comment = trimmed;
@@ -442,13 +550,13 @@ document.addEventListener('DOMContentLoaded', () => {
           target.canReview = false;
         }
         reviewFormState.bookingId = null;
-        renderBookings();
+        patchBookingItem(bookingId);
       } catch (err) {
         reviewFormState.busy = false;
         if (err && err.status === 422) {
           reviewFormState.fieldErrors = err.errors || {};
           reviewFormState.error = err.errors ? '' : (err.message || 'Dữ liệu không hợp lệ.');
-          renderBookings();
+          patchBookingItem(bookingId);
         } else if (
           err &&
           ((err.status === 409 && ['already_reviewed', 'review_window_closed', 'not_completed', 'not_reviewable'].includes(err.code)) ||
@@ -456,10 +564,10 @@ document.addEventListener('DOMContentLoaded', () => {
         ) {
           Toast.error(err.message || 'Không thể đánh giá lịch hẹn này.');
           reviewFormState.bookingId = null;
-          loadAll();
+          refreshBookings();
         } else {
           reviewFormState.error = (err && err.message) || 'Không thể gửi đánh giá.';
-          renderBookings();
+          patchBookingItem(bookingId);
         }
       }
       return;
@@ -467,16 +575,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const btn = e.target.closest('[data-cancel-booking]');
     if (!btn) return;
-    const reason = await openCancelModal(btn.dataset.cancelBooking);
+    const cancelId = btn.dataset.cancelBooking;
+    const reason = await openCancelModal(cancelId);
     if (reason === null) return;
     btn.disabled = true;
     try {
-      await BookingService.cancel(btn.dataset.cancelBooking, reason);
+      const dto = await BookingService.cancel(cancelId, reason);
       Toast.show({ title: 'Đã hủy lịch hẹn', message: 'Lịch hẹn đã được đánh dấu là đã hủy.', type: 'success' });
-      loadAll();
+      applyBookingUpdate(cancelId, dto, { status: 'cancelled', cancelledBy: 'customer', cancelReason: reason || null });
+      transferPanel.dismiss(cancelId);
+      patchBookingItem(cancelId);
+      focusCard(cancelId, null); // nút "Hủy lịch" không còn: đưa focus về chính thẻ
+      refreshToday();
     } catch (err) {
       Toast.show({ title: 'Chưa hủy được lịch', message: err.message, type: 'danger' });
-      loadAll();
+      refreshBookings(); // trạng thái có thể đã đổi ở nơi khác: làm mới êm, không xóa danh sách
     }
   });
 
@@ -486,7 +599,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (reviewFormState.fieldErrors && reviewFormState.fieldErrors.rating) {
       delete reviewFormState.fieldErrors.rating;
     }
-    renderBookings();
+    if (reviewFormState.bookingId) patchBookingItem(reviewFormState.bookingId);
   });
 
   bookingListEl.addEventListener('input', (e) => {

@@ -137,7 +137,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ? `<p class="pet-summary"><strong>Khách chọn bác sĩ:</strong> ${esc(pref.fullName || 'Không rõ tên')}</p>`
       : '';
     const prefNote = otherVet
-      ? '<p class="booking-meta">Đã gán bác sĩ khác với bác sĩ khách chọn.</p>'
+      ? '<p class="booking-meta">Đã gán bác sĩ khác với bác sĩ khách đề nghị.</p>'
       : '';
     const from = b.transferredFrom || null;
     const needsReconfirm = Boolean(from) && b.status === 'pending';
@@ -464,7 +464,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const confirmed = await Api.patch(`/bookings/${encodeURIComponent(id)}/confirm`, {});
         const autoVet = confirmed && confirmed.vet && confirmed.vet.name && !(booking && booking.vet) ? confirmed.vet.name : '';
         if (autoVet) {
-          Toast.show({ title: `Đã xác nhận và gán bác sĩ ${autoVet}`, message: 'Bác sĩ khách chọn đã được gán cho lịch hẹn.', type: 'success' });
+          Toast.show({ title: `Đã xác nhận và gán bác sĩ ${autoVet}`, message: 'Đã gán đúng bác sĩ khách đề nghị cho lịch hẹn.', type: 'success' });
         } else {
           Toast.show({ title: 'Đã xác nhận', message: 'Lịch hẹn đã được xác nhận.', type: 'success' });
         }

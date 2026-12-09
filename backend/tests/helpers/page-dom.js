@@ -19,18 +19,48 @@ function scriptsOf(htmlPath) {
   return out;
 }
 
+const escText = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escAttr = (v) => escText(v).replace(/"/g, '&quot;');
+const VOID_TAGS = new Set(['input', 'br', 'img']);
+
+/** Chuỗi hóa một nút tạo bằng createElement (chỉ dùng cho nút có `_tag`). */
+function serializeNode(n) {
+  const attrs = Object.keys(n.attributes).map((k) => ` ${k}="${escAttr(n.attributes[k])}"`).join('')
+    + (n.hidden ? ' hidden' : '') + (n.disabled ? ' disabled' : '');
+  if (VOID_TAGS.has(n._tag)) return `<${n._tag}${attrs}>`;
+  const inner = n._tree ? n._kids.map(serializeNode).join('') : escText(n._text);
+  return `<${n._tag}${attrs}>${inner}</${n._tag}>`;
+}
+
+// Móc do openPage gắn: đăng ký id mới vào getElementById, và theo dõi focus (activeElement).
+const hooks = { registry: null, onFocus: null, onBlur: null };
+
 function makeEl(id) {
   const listeners = new Map();
   const subs = new Map();
+  let disabled = false;
   const el = {
-    id, hidden: false, disabled: false, open: false, dataset: {}, className: '', value: '', checked: false, attributes: {},
-    removed: false, _html: '', _text: '', _subs: subs,
+    id, hidden: false, open: false, dataset: {}, className: '', value: '', checked: false, attributes: {},
+    removed: false, _html: '', _text: '', _subs: subs, _isEl: true, _kids: [], _tree: false, parentNode: null,
+    get disabled() { return disabled; },
+    set disabled(v) { disabled = Boolean(v); if (disabled && hooks.onBlur) hooks.onBlur(el); },
     style: { setProperty() {} },
-    get innerHTML() { return this._html; },
-    set innerHTML(v) { this._html = String(v ?? ''); this._text = this._html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); },
-    get textContent() { return this._text; },
-    set textContent(v) { this._text = String(v ?? ''); this._html = this._text; },
-    setAttribute(k, v) { this.attributes[k] = String(v); },
+    get innerHTML() { return this._tree ? this._kids.map(serializeNode).join('') : this._html; },
+    set innerHTML(v) {
+      this._kids.forEach((k) => { k.parentNode = null; });
+      this._kids = []; this._tree = false;
+      this._html = String(v ?? ''); this._text = this._html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    },
+    get textContent() { return this._tree ? this._kids.map((k) => k.textContent).join('') : this._text; },
+    set textContent(v) {
+      this._kids.forEach((k) => { k.parentNode = null; });
+      this._kids = []; this._tree = false;
+      this._text = String(v ?? ''); this._html = this._text;
+    },
+    setAttribute(k, v) {
+      this.attributes[k] = String(v);
+      if (k === 'id') { this.id = String(v); if (hooks.registry) hooks.registry.set(String(v), this); }
+    },
     getAttribute(k) {
       if (this.attributes[k] !== undefined) return this.attributes[k];
       if (k.startsWith('data-')) {
@@ -79,7 +109,26 @@ function makeEl(id) {
       const wanted = [...sel.matchAll(/\[data-action="([^"]+)"\]/g)].map((m) => m[1]);
       return wanted.includes(el.dataset.action) ? el : null;
     },
-    focus() {}, click() { this.clicks = (this.clicks || 0) + 1; }, remove() { this.removed = true; }, appendChild(c) { return c; }
+    focus() { if (hooks.onFocus) hooks.onFocus(el); },
+    click() { this.clicks = (this.clicks || 0) + 1; },
+    remove() {
+      this.removed = true;
+      if (this.parentNode) {
+        const i = this.parentNode._kids.indexOf(this);
+        if (i !== -1) this.parentNode._kids.splice(i, 1);
+        this.parentNode = null;
+      }
+    },
+    appendChild(c) { return this.insertBefore(c, null); },
+    insertBefore(c, ref) {
+      if (!c || !c._isEl) return c;
+      if (c.parentNode) { const j = c.parentNode._kids.indexOf(c); if (j !== -1) c.parentNode._kids.splice(j, 1); }
+      if (!this._tree) { this._kids = []; this._tree = true; }
+      const at = ref ? this._kids.indexOf(ref) : -1;
+      if (at === -1) this._kids.push(c); else this._kids.splice(at, 0, c);
+      c.parentNode = this;
+      return c;
+    }
   };
   return el;
 }
@@ -114,7 +163,7 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
       appendChild(c) { kids.push(c); if (c && c.id === 'dialog') dialogs.push(c); return c; }
     },
     getElementById(id) { if (!elements.has(id)) elements.set(id, makeEl(id)); return elements.get(id); },
-    createElement(tag) { const e = makeEl(tag); created.push(e); return e; },
+    createElement(tag) { const e = makeEl(tag); e._tag = tag; created.push(e); return e; },
     querySelector() { return null; },
     querySelectorAll() { return []; },
     addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
@@ -130,7 +179,14 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
     }
     : Date;
 
+  const scrollCalls = [];
+  hooks.registry = elements;
+  hooks.onFocus = (e) => { document.activeElement = e; };
+  hooks.onBlur = (e) => { if (document.activeElement === e) document.activeElement = null; };
+
   const windowObj = {
+    scrollY: 0,
+    scrollTo: (...a) => { scrollCalls.push(a); },
     location: { hostname: '127.0.0.1', port, protocol: 'http:', origin, pathname: `/pages/${html}`, search, href: `${origin}/pages/${html}${search}` },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -211,7 +267,7 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
   const modals = () => kids.filter((k) => !k.removed && k._html.includes('data-modal-confirm'));
 
   return {
-    el, fire, click, settle, calls, openedTabs, store, dialogs, toastTitles, toastMessages, modals,
+    el, fire, click, settle, calls, openedTabs, scrollCalls, win: windowObj, document, store, dialogs, toastTitles, toastMessages, modals,
     getCalls: (method, part) => calls.filter((c) => (!method || c.method === method) && (!part || c.url.includes(part)))
   };
 }

@@ -336,7 +336,7 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     assert.match(listHtml, /Chưa có bệnh án/);
     assert.match(listHtml, /Chó/, 'vet-bookings phải hiển thị loài tiếng Việt');
     assert.ok(!/\bdog\b/.test(listHtml), 'vet-bookings không được hiển thị "dog" thô');
-    assert.ok(requestedUrls.some((u) => u.includes('/vet/bookings?from=') && u.includes('to=')));
+    assert.ok(requestedUrls.some((u) => u.includes('/vet/bookings?from=') && !/[?&]to=/.test(u)), 'lần tải đầu: từ hôm nay, không giới hạn "đến ngày"');
 
     // 2. vet-booking.html real scripts (confirmed, no medical record yet)
     const dom2 = createDom('vet');

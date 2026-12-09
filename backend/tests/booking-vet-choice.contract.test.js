@@ -127,7 +127,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     }
   });
 
-  await t.test('(f) có chọn bác sĩ → body có preferredVetId; thẻ khách hiện "Bác sĩ khách chọn"', async () => {
+  await t.test('(f) có chọn bác sĩ → body có preferredVetId; thẻ khách hiện "Bác sĩ đề nghị"', async () => {
     const c = await newCust();
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d);
@@ -135,7 +135,10 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     pick(page, 'time', '09:30');
     next(page);
     assert.equal(page.el('summaryVetRow').hidden, false);
-    assert.equal(page.el('summaryVet').textContent, 'BS Hai (khách chọn; cơ sở sẽ xác nhận)');
+    assert.equal(page.el('summaryVet').textContent, 'BS Hai');
+    assert.equal(page.el('summaryVetHint').hidden, false);
+    const bookingHtml = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../frontend/pages/booking.html'), 'utf8');
+    assert.match(bookingHtml, /<p class="form-hint" id="summaryVetHint" hidden>Cơ sở sẽ xác nhận bác sĩ phụ trách khi duyệt lịch\.<\/p>/);
     next(page);
     await page.settle(400);
     const posts = page.getCalls('POST', '/bookings');
@@ -143,7 +146,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     assert.equal(posts[0].body.preferredVetId, vetB.id);
 
     const dash = await openPage(app, { html: 'customer-dashboard.html', session: c.session, now: NOW });
-    assert.ok(dash.el('bookingList').innerHTML.includes('Bác sĩ khách chọn: BS Hai'), dash.el('bookingList').innerHTML.slice(0, 400));
+    assert.ok(dash.el('bookingList').innerHTML.includes('Bác sĩ đề nghị: BS Hai'), dash.el('bookingList').innerHTML.slice(0, 400));
   });
 
   await t.test('(f) không chọn bác sĩ → body KHÔNG có preferredVetId; xác nhận ghi "Cơ sở sắp xếp"', async () => {
@@ -153,6 +156,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     pick(page, 'time', '16:30');
     next(page);
     assert.equal(page.el('summaryVet').textContent, 'Cơ sở sắp xếp');
+    assert.equal(page.el('summaryVetHint').hidden, true, 'không chọn bác sĩ → không hiện dòng phụ');
     next(page);
     await page.settle(400);
     const posts = page.getCalls('POST', '/bookings');
@@ -301,7 +305,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
 
     const dash = await openPage(app, { html: 'customer-dashboard.html', session: cXss.session, now: NOW });
     const list = dash.el('bookingList').innerHTML;
-    assert.ok(list.includes('Bác sĩ khách chọn:') && !list.includes('<img src=x') && list.includes('&lt;img'), 'thẻ khách');
+    assert.ok(list.includes('Bác sĩ đề nghị:') && !list.includes('<img src=x') && list.includes('&lt;img'), 'thẻ khách');
 
     const prov = await openProv();
     const ph = prov.el('providerBookingList').innerHTML;

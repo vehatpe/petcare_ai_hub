@@ -97,59 +97,189 @@
     return false;
   }
 
+  /** Chỉ cập nhật dữ liệu; việc vẽ lại do nơi gọi làm đúng MỘT lần ở cuối thao tác (refreshDocsUi). */
   async function afterDocChange(type, updatedAt) {
     const ok = await reloadProfile();
     if (!ok) patchLocalDoc(type, updatedAt);
-    renderDocs();
-    renderRenewal();
     if (el && el._refreshButtons) el._refreshButtons();
+  }
+
+  /* ---------- Giữ vị trí cuộn và focus ---------- */
+
+  /** Chạy fn (đồng bộ); nếu trang bị nhảy cuộn thì đưa về đúng vị trí cũ (không smooth, dù CSS bật scroll-behavior). */
+  function keepScroll(fn) {
+    const y = typeof window.scrollY === 'number' ? window.scrollY : null;
+    const out = fn();
+    if (y !== null && window.scrollY !== y && typeof window.scrollTo === 'function') {
+      window.scrollTo({ left: 0, top: y, behavior: 'instant' });
+    }
+    return out;
+  }
+
+  function focusedId() {
+    const a = document.activeElement;
+    return a && a.id ? a.id : '';
+  }
+
+  /** Chỉ trả focus khi nó bị mất (nút bị khóa lúc bận); không giành focus nếu người dùng đã chuyển sang chỗ khác. */
+  function restoreFocus(id, type) {
+    const a = document.activeElement;
+    if (a && a !== document.body) return;
+    let target = id ? document.getElementById(id) : null;
+    if (target && target.disabled) target = null;
+    if (!target && type && rowRefs[type]) {
+      target = rowRefs[type].li;
+      if (target.setAttribute) target.setAttribute('tabindex', '-1');
+    }
+    if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  }
+
+  /* ---------- Dòng giấy tờ: dựng một lần, sau đó chỉ vá phần đổi ---------- */
+
+  const rowRefs = {};
+  let rowsBuilt = false;
+  let statusHtml = null;
+
+  function mk(tag, attrs, text) {
+    const n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach((k) => n.setAttribute(k, attrs[k]));
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function setText(node, v) { if (node && node.textContent !== v) node.textContent = v; }
+  function setAttr(node, k, v) { if (node && node.getAttribute(k) !== v) node.setAttribute(k, v); }
+  function setDisabled(node, on) { if (node && Boolean(node.disabled) !== on) node.disabled = on; }
+
+  function buildRow(type) {
+    const svc = VDS();
+    const required = svc.REQUIRED_TYPES.indexOf(type) !== -1;
+    const label = svc.labelOf(type);
+    const li = mk('li', { class: 'vdoc-row', 'data-doc-type': type });
+    const head = mk('div', { class: 'vdoc-row-head' });
+    head.appendChild(mk('strong', { class: 'vdoc-name' }, label));
+    head.appendChild(mk('span', { class: required ? 'badge badge-warning' : 'badge badge-muted' }, required ? 'Bắt buộc' : 'Tùy chọn'));
+    const meta = mk('p', { class: 'vdoc-meta', id: `vdocMeta-${type}` });
+    const actions = mk('div', { class: 'vdoc-actions' });
+    const pick = mk('button', { type: 'button', class: 'btn btn-outline btn-sm', id: `vdocPick-${type}`, 'data-action': 'doc-pick', 'data-doc-type': type });
+    const input = mk('input', { type: 'file', class: 'vdoc-file', id: `vdocInput-${type}`, 'data-doc-input': type, accept: svc.ACCEPT, 'aria-label': `Chọn tệp: ${label}` });
+    input.hidden = true;
+    actions.appendChild(pick);
+    actions.appendChild(input);
+    li.appendChild(head);
+    li.appendChild(meta);
+    li.appendChild(actions);
+    return { li, meta, actions, pick, input, view: null, del: null, hint: null, err: null, required };
+  }
+
+  function rowButton(type, action, id) {
+    return mk('button', { type: 'button', class: action === 'doc-delete' ? 'btn btn-outline-danger btn-sm' : 'btn btn-outline btn-sm', id, 'data-action': action, 'data-doc-type': type });
+  }
+
+  function patchRow(type, doc, busyRow) {
+    const svc = VDS();
+    const r = rowRefs[type];
+    const label = svc.labelOf(type);
+    const err = rowErrors[type] || '';
+    const describedBy = `vdocMeta-${type}${err ? ` vdocErr-${type}` : ''}`;
+
+    setText(r.meta, doc ? `Đã tải ngày ${window.Fmt.dateTime(doc.updatedAt)}` : 'Chưa tải tệp');
+
+    const pickText = doc ? 'Thay tệp' : 'Tải lên';
+    setText(r.pick, pickText);
+    setAttr(r.pick, 'aria-label', `${pickText}: ${label}`);
+    setAttr(r.pick, 'aria-describedby', describedBy);
+    setDisabled(r.pick, busyRow);
+
+    if (doc && !r.view) {
+      r.view = rowButton(type, 'doc-view', `vdocView-${type}`);
+      r.actions.insertBefore(r.view, r.del || null);
+    } else if (!doc && r.view) {
+      r.view.remove();
+      r.view = null;
+    }
+    if (r.view) {
+      setText(r.view, 'Xem');
+      setAttr(r.view, 'aria-label', `Xem: ${label}`);
+      setAttr(r.view, 'aria-describedby', describedBy);
+      setDisabled(r.view, busyRow);
+    }
+
+    const wantDel = Boolean(doc) && type === 'other';
+    if (wantDel && !r.del) {
+      r.del = rowButton(type, 'doc-delete', `vdocDel-${type}`);
+      r.actions.appendChild(r.del);
+    } else if (!wantDel && r.del) {
+      r.del.remove();
+      r.del = null;
+    }
+    if (r.del) {
+      setText(r.del, 'Xóa');
+      setAttr(r.del, 'aria-label', `Xóa: ${label}`);
+      setAttr(r.del, 'aria-describedby', describedBy);
+      setDisabled(r.del, busyRow);
+    }
+
+    const wantHint = r.required && Boolean(doc);
+    if (wantHint && !r.hint) {
+      r.hint = mk('p', { class: 'form-hint vdoc-hint' }, REQUIRED_NOTE);
+      r.li.insertBefore(r.hint, r.err || null);
+    } else if (!wantHint && r.hint) {
+      r.hint.remove();
+      r.hint = null;
+    }
+
+    if (err && !r.err) {
+      r.err = mk('p', { class: 'field-error vdoc-error', id: `vdocErr-${type}`, role: 'alert' });
+      r.li.appendChild(r.err);
+    } else if (!err && r.err) {
+      r.err.remove();
+      r.err = null;
+    }
+    if (r.err) setText(r.err, err);
   }
 
   function renderDocs() {
     if (!el || !el.docs || !el.docsBody || !el.docsStatus) return;
-    const vp = (serverUser && serverUser.vetProfile) || {};
-    const svc = VDS();
-    const docs = docsList();
-    const missing = Array.isArray(vp.missing) ? vp.missing : [];
+    keepScroll(() => {
+      const vp = (serverUser && serverUser.vetProfile) || {};
+      const svc = VDS();
+      const docs = docsList();
+      const missing = Array.isArray(vp.missing) ? vp.missing : [];
 
-    if (vp.profileComplete === true) {
-      el.docsStatus.innerHTML = '<p class="vdoc-status-ok"><strong>Hồ sơ đã đủ để gửi yêu cầu liên kết</strong></p>';
-    } else if (missing.length) {
-      el.docsStatus.innerHTML = '<p class="vdoc-status-missing"><strong>Hồ sơ chưa đầy đủ. Còn thiếu:</strong></p>'
-        + '<ul class="vdoc-missing-list">'
-        + missing.map((k) => `<li>${esc(svc.missingLabel(k))}${svc.isProfileFieldKey(k) ? ' <a class="vdoc-missing-link" href="#vetProfileCard">Điền ở Hồ sơ chuyên môn</a>' : ''}</li>`).join('')
-        + '</ul>';
-    } else {
-      el.docsStatus.innerHTML = '';
-    }
+      let html = '';
+      if (vp.profileComplete === true) {
+        html = '<p class="vdoc-status-ok"><strong>Hồ sơ đã đủ để gửi yêu cầu liên kết</strong></p>';
+      } else if (missing.length) {
+        html = '<p class="vdoc-status-missing"><strong>Hồ sơ chưa đầy đủ. Còn thiếu:</strong></p>'
+          + '<ul class="vdoc-missing-list">'
+          + missing.map((k) => `<li>${esc(svc.missingLabel(k))}${svc.isProfileFieldKey(k) ? ' <a class="vdoc-missing-link" href="#vetProfileCard">Điền ở Hồ sơ chuyên môn</a>' : ''}</li>`).join('')
+          + '</ul>';
+      }
+      if (html !== statusHtml) {
+        statusHtml = html;
+        el.docsStatus.innerHTML = html;
+      }
 
-    el.docsBody.innerHTML = ROW_TYPES.map((type) => {
-      const doc = svc.docOf(docs, type);
-      const required = svc.REQUIRED_TYPES.indexOf(type) !== -1;
-      const busyRow = busy || docBusy.has(type);
-      const dis = busyRow ? ' disabled' : '';
-      const err = rowErrors[type] || '';
-      const describedBy = `vdocMeta-${type}${err ? ` vdocErr-${type}` : ''}`;
-      const meta = doc ? `Đã tải ngày ${esc(window.Fmt.dateTime(doc.updatedAt))}` : 'Chưa tải tệp';
-      const label = esc(svc.labelOf(type));
-      const attrs = `data-doc-type="${esc(type)}" aria-describedby="${describedBy}"`;
-      return `
-        <li class="vdoc-row" data-doc-type="${esc(type)}">
-          <div class="vdoc-row-head">
-            <strong class="vdoc-name">${label}</strong>
-            <span class="badge ${required ? 'badge-warning' : 'badge-muted'}">${required ? 'Bắt buộc' : 'Tùy chọn'}</span>
-          </div>
-          <p class="vdoc-meta" id="vdocMeta-${esc(type)}">${meta}</p>
-          <div class="vdoc-actions">
-            <button type="button" class="btn btn-outline btn-sm" data-action="doc-pick" ${attrs} aria-label="${doc ? 'Thay tệp' : 'Tải lên'}: ${label}"${dis}>${doc ? 'Thay tệp' : 'Tải lên'}</button>
-            <input type="file" class="vdoc-file" id="vdocInput-${esc(type)}" data-doc-input="${esc(type)}" accept="${esc(svc.ACCEPT)}" aria-label="Chọn tệp: ${label}" hidden>
-            ${doc ? `<button type="button" class="btn btn-outline btn-sm" data-action="doc-view" ${attrs} aria-label="Xem: ${label}"${dis}>Xem</button>` : ''}
-            ${doc && type === 'other' ? `<button type="button" class="btn btn-outline-danger btn-sm" data-action="doc-delete" ${attrs} aria-label="Xóa: ${label}"${dis}>Xóa</button>` : ''}
-          </div>
-          ${required && doc ? `<p class="form-hint vdoc-hint">${REQUIRED_NOTE}</p>` : ''}
-          ${err ? `<p class="field-error vdoc-error" id="vdocErr-${esc(type)}" role="alert">${esc(err)}</p>` : ''}
-        </li>`;
-    }).join('');
+      if (!rowsBuilt) {
+        el.docsBody.innerHTML = '';
+        ROW_TYPES.forEach((type) => {
+          rowRefs[type] = buildRow(type);
+          el.docsBody.appendChild(rowRefs[type].li);
+        });
+        rowsBuilt = true;
+      }
+      ROW_TYPES.forEach((type) => {
+        patchRow(type, svc.docOf(docs, type), busy || docBusy.has(type));
+      });
+    });
+  }
+
+  /** Một lần cập nhật gộp cho khu giấy tờ + gia hạn. */
+  function refreshDocsUi() {
+    keepScroll(() => {
+      renderDocs();
+      renderRenewal();
+    });
   }
 
   function renderRenewal() {
@@ -174,7 +304,7 @@
     } else {
       text = 'Chọn tệp CCHN mới (PDF, PNG hoặc JPG, tối đa 5 MB), nhập ngày hết hạn mới rồi bấm “Lưu hồ sơ chuyên môn”.';
     }
-    el.renewalState.textContent = renewalNotice ? `${renewalNotice} ${text}` : text;
+    setText(el.renewalState, renewalNotice ? `${renewalNotice} ${text}` : text);
   }
 
   function pickDoc(type) {
@@ -188,6 +318,7 @@
     const svc = VDS();
     const invalid = svc.validateFile(file);
     if (invalid) { setRowError(type, invalid); return false; }
+    const focusId = focusedId();
     docBusy.add(type);
     try {
       if (svc.hasDoc(docsList(), type)) {
@@ -201,7 +332,7 @@
         if (!ok) return false;
       }
       rowErrors[type] = '';
-      renderDocs();
+      refreshDocsUi(); // lần cập nhật 1/2: đánh dấu bận
       setLive(`Đang tải lên ${svc.labelOf(type)}…`);
       const res = await svc.upload(type, file);
       await afterDocChange(type, res && res.updatedAt);
@@ -215,16 +346,18 @@
       return false;
     } finally {
       docBusy.delete(type);
-      renderDocs();
+      refreshDocsUi(); // lần cập nhật 2/2: kết quả
+      restoreFocus(focusId, type);
     }
   }
 
   async function viewDoc(type) {
     if (docBusy.has(type)) return;
     const svc = VDS();
+    const focusId = focusedId();
     docBusy.add(type);
     rowErrors[type] = '';
-    renderDocs();
+    refreshDocsUi();
     try {
       await svc.openDocument(() => svc.view(type));
     } catch (err) {
@@ -233,13 +366,15 @@
         : svc.describeError(err, 'Không mở được tệp.');
     } finally {
       docBusy.delete(type);
-      renderDocs();
+      refreshDocsUi();
+      restoreFocus(focusId, type);
     }
   }
 
   async function deleteDoc(type) {
     if (type !== 'other' || docBusy.has(type)) return;
     const svc = VDS();
+    const focusId = focusedId();
     docBusy.add(type);
     try {
       const ok = await window.Dialog.confirm({
@@ -250,7 +385,7 @@
       });
       if (!ok) return;
       rowErrors[type] = '';
-      renderDocs();
+      refreshDocsUi();
       await svc.remove(type);
       await afterDocChange(type, null);
       setLive(`Đã xóa ${svc.labelOf(type)}.`);
@@ -261,7 +396,8 @@
       setLive(msg);
     } finally {
       docBusy.delete(type);
-      renderDocs();
+      refreshDocsUi();
+      restoreFocus(focusId, type);
     }
   }
 
@@ -285,10 +421,10 @@
       window.Toast.success('Đã xóa tệp gia hạn.');
     } catch (err) {
       el._setRenewalError(svc.describeError(err, 'Không xóa được tệp gia hạn.'));
-      if (err && err.status === 409 && await reloadProfile()) { renderDocs(); }
+      if (err && err.status === 409) await reloadProfile();
     } finally {
       docBusy.delete('license_renewal');
-      renderRenewal();
+      refreshDocsUi();
     }
   }
 
