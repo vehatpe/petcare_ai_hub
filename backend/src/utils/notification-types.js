@@ -27,6 +27,8 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_TRANSFERRED: 'booking.transferred',
   BOOKING_VET_ASSIGNED: 'booking.vet_assigned',
   BOOKING_VET_UNASSIGNED: 'booking.vet_unassigned',
+  // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
+  BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // F6-C: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
   VETLINK_REQUESTED: 'vetlink.requested',
   VETLINK_APPROVED: 'vetlink.approved',
@@ -303,6 +305,27 @@ const F6C_DEFINITIONS = {
   })
 };
 
+/** R1: khách có lịch tại cơ sở vừa bị khóa. KHÔNG nêu lý do khóa; dẫn tới trang lịch của khách. */
+const FACILITY_SUSPENDED_DEF = Object.freeze({
+  testOnly: false,
+  allowed: Object.freeze(['audience', 'providerId', 'providerName', 'whenList', 'moreCount']),
+  build(p) {
+    if (reqAudience(p) !== 'customer') throw new Error('invalid_param:audience');
+    const providerName = reqName(p, 'providerName');
+    const list = reqWhenList(p, 'whenList').join(', ');
+    const more = optCount(p, 'moreCount');
+    const tail = more > 0 ? ` và ${more} lịch khác` : '';
+    const providerId = optId(p, 'providerId');
+    return {
+      title: 'Cơ sở tạm ngừng hoạt động',
+      body: `${providerName} đã tạm ngừng hoạt động. Lịch hẹn của bạn (${list}${tail}) có thể không được thực hiện; bạn có thể hủy lịch bất kỳ lúc nào.`,
+      linkUrl: 'customer-dashboard.html#bookingList',
+      entityType: providerId ? 'provider' : null,
+      entityId: providerId
+    };
+  }
+});
+
 function reqAudience2(params) {
   const v = params.audience;
   if (v !== 'vet' && v !== 'provider') throw new Error('invalid_param:audience');
@@ -377,8 +400,8 @@ const DEFINITIONS = Object.freeze({
   [NOTIFICATION_TYPES.BOOKING_VET_UNASSIGNED]: bookingDef({
     title: 'Lịch hẹn không còn giao cho bạn',
     link: () => ({ list: true })
-  })
-,
+  }),
+  [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,
   ...F6C_DEFINITIONS
 });
 

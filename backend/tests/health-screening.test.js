@@ -144,7 +144,7 @@ test('F-6: needsReassign dùng MỘT truy vấn gộp (EXISTS), không N+1', asy
       calls.push({ text, params });
       if (/COUNT\(\*\) AS total/.test(text)) return [{ total: 50 }];
       if (/GROUP BY b\.Status/.test(text)) return [];
-      if (/COUNT\(\*\) AS n/.test(text)) return [{ n: 25 }];
+      if (/ AS n\b/.test(text)) return [{ n: 25 }];
       return rows;
     }
   };

@@ -12,7 +12,8 @@ const BOOKING_ID = '3f2a9c1e-6b7d-4e58-9a10-2c4d5e6f7a8b';
 const bookingParams = (audience, extra = {}) => ({
   audience, bookingId: BOOKING_ID, serviceName: 'Khám tổng quát', providerName: 'Phòng khám A', petName: 'Bơ', whenText: '15/06/2026 09:30', ...extra
 });
-const BOOKING_TYPES = Object.values(NOTIFICATION_TYPES).filter((t) => t.startsWith('booking.'));
+// 8 loại F6-B có bookingId; `booking.facility_suspended` (R1) gom theo khách nên có bộ tham số riêng bên dưới.
+const BOOKING_TYPES = Object.values(NOTIFICATION_TYPES).filter((t) => t.startsWith('booking.') && t !== NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED);
 const sampleParams = {
   [NOTIFICATION_TYPES.SYSTEM_TEST]: {},
   [NOTIFICATION_TYPES.SYSTEM_TEST_BOOKING]: {
@@ -27,6 +28,7 @@ const sampleParams = {
   'vetdoc.renewal_approved': { expiresText: '15/06/2030' },
   'vetdoc.renewal_rejected': {},
   'vetdoc.practice_license_replaced': { vetName: 'BS Minh', vetId: BOOKING_ID },
+  'booking.facility_suspended': { audience: 'customer', providerId: 'pc-1', providerName: 'Phòng khám A', whenList: ['15/06/2026 09:30'], moreCount: 0 },
   'schedule.absence_affected': { audience: 'customer', absenceId: BOOKING_ID, providerName: 'Phòng khám A', whenList: ['15/06/2026 09:30', '16/06/2026 10:00'], moreCount: 2 },
   ...Object.fromEntries(BOOKING_TYPES.map((t) => [t, bookingParams('customer', t === NOTIFICATION_TYPES.BOOKING_TRANSFERRED ? { fromProviderName: 'Chi nhánh Một', toProviderName: 'Chi nhánh Hai' } : {})]))
 };
@@ -188,4 +190,21 @@ test('con trỏ phân trang: mã hóa/giải mã khứ hồi và từ chối d�
     Buffer.from(`2026-06-10|${cur.id}`).toString('base64url')]) {
     assert.equal(decodeCursor(bad), null, String(bad));
   }
+});
+
+test('R1 booking.facility_suspended: nêu tên cơ sở + tối đa 3 mốc + "và N lịch khác", KHÔNG nêu lý do, dẫn tới trang lịch của khách', () => {
+  const out = build('booking.facility_suspended', {
+    audience: 'customer', providerId: 'pc-1', providerName: 'Phòng khám A',
+    whenList: ['15/06/2026 09:30', '16/06/2026 10:00', '17/06/2026 11:00'], moreCount: 2
+  });
+  assert.equal(out.title, 'Cơ sở tạm ngừng hoạt động');
+  assert.match(out.body, /^Phòng khám A đã tạm ngừng hoạt động\. Lịch hẹn của bạn \(15\/06\/2026 09:30, 16\/06\/2026 10:00, 17\/06\/2026 11:00 và 2 lịch khác\)/);
+  assert.doesNotMatch(out.body, /lý do/i);
+  assert.equal(out.linkUrl, 'customer-dashboard.html#bookingList');
+  assert.equal(out.entityType, 'provider');
+  assert.equal(out.entityId, 'pc-1');
+  assert.throws(() => build('booking.facility_suspended', { audience: 'provider', providerName: 'A', whenList: ['15/06/2026 09:30'] }), /invalid_param:audience/);
+  assert.throws(() => build('booking.facility_suspended', { audience: 'customer', providerName: 'A', whenList: [] }), /invalid_param:whenList/);
+  assert.throws(() => build('booking.facility_suspended', { audience: 'customer', providerName: 'A', whenList: ['15/06/2026 09:30'], reason: 'x' }), /param_not_allowed:reason/);
+  assert.ok('booking.facility_suspended'.length <= 50);
 });
