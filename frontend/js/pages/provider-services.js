@@ -54,38 +54,38 @@ document.addEventListener('DOMContentLoaded', () => {
     const catName = CATEGORY_NAMES[s.category] || s.category;
     const statusBadge = s.isActive
       ? '<span class="badge badge-mint">Đang hiển thị</span>'
-      : '<span class="badge" style="background: var(--color-surface-muted); color: var(--text-secondary);">Đã ẩn</span>';
+      : '<span class="badge psvc-badge-off">Đã ẩn</span>';
 
     const actionButtons = isLocked
       ? `<button type="button" class="btn btn-outline btn-sm" disabled>Sửa</button>`
       : `
         <button type="button" class="btn btn-outline btn-sm" data-action="edit" data-id="${esc(s.id)}">Sửa</button>
         ${s.isActive
-          ? `<button type="button" class="btn btn-outline btn-sm" data-action="toggle-status" data-id="${esc(s.id)}" data-active="1" style="color: var(--color-danger-text);">Ẩn</button>`
+          ? `<button type="button" class="btn btn-outline btn-sm u-text-danger" data-action="toggle-status" data-id="${esc(s.id)}" data-active="1">Ẩn</button>`
           : `<button type="button" class="btn btn-primary btn-sm" data-action="toggle-status" data-id="${esc(s.id)}" data-active="0">Hiện</button>`
         }`;
 
     return `
-      <li class="pet-row" data-service-id="${esc(s.id)}" style="${!s.isActive ? 'opacity: 0.75; background: #fafafa;' : ''}">
-        <div class="pet-avatar" aria-hidden="true" style="font-size: 1.125rem; font-weight: 700; background: ${s.isActive ? 'var(--color-surface-soft-mint)' : '#eee'}; color: var(--color-dark-forest);">
+      <li class="pet-row${s.isActive ? '' : ' psvc-row-off'}" data-service-id="${esc(s.id)}">
+        <div class="pet-avatar psvc-avatar${s.isActive ? '' : ' psvc-avatar-off'}" aria-hidden="true">
           ${esc(Fmt.initials(s.name))}
         </div>
         <div class="pet-main">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
-            <h3 class="pet-name" style="margin: 0;">${esc(s.name)}</h3>
+          <div class="u-flex-title">
+            <h3 class="pet-name u-m-0">${esc(s.name)}</h3>
             ${statusBadge}
           </div>
-          <p class="pet-summary" style="margin-bottom: 4px;">
+          <p class="pet-summary u-mb-1">
             <strong>Danh mục:</strong> <span class="badge badge-mint">${esc(catName)}</span>
             ${s.categoryLabel ? ` · <span>${esc(s.categoryLabel)}</span>` : ''}
           </p>
-          <p class="pet-summary" style="margin-bottom: 4px;">
-            <strong>Giá niêm yết:</strong> <span style="font-weight: 700; color: var(--color-dark-forest);">${Fmt.vnd(s.priceVnd)}</span> / ${esc(s.unit)} ·
+          <p class="pet-summary u-mb-1">
+            <strong>Giá niêm yết:</strong> <span class="psvc-price">${Fmt.vnd(s.priceVnd)}</span> / ${esc(s.unit)} ·
             <strong>Sức chứa:</strong> ${esc(s.slotCapacity)} bé / khung giờ
           </p>
-          ${s.description ? `<p class="pet-summary" style="font-size: 0.8125rem; color: var(--text-secondary); margin: 0;">${esc(s.description)}</p>` : ''}
+          ${s.description ? `<p class="pet-summary u-hint-flat">${esc(s.description)}</p>` : ''}
         </div>
-        <div class="pet-actions" style="align-items: center; gap: 8px;">
+        <div class="pet-actions psvc-actions">
           ${actionButtons}
         </div>
       </li>`;
@@ -96,9 +96,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (services.length === 0) {
       listEl.innerHTML = `
-        <div class="empty-state" style="text-align: center; padding: 48px 16px;">
-          <h3 style="font-size: 1.125rem; margin-bottom: 8px;">Cơ sở chưa có dịch vụ nào</h3>
-          <p style="color: var(--text-secondary); margin-bottom: 20px;">Hãy thêm dịch vụ đầu tiên để khách hàng có thể tìm kiếm và đặt lịch tại cơ sở của bạn.</p>
+        <div class="empty-state psvc-empty">
+          <h3 class="psvc-empty-title">Cơ sở chưa có dịch vụ nào</h3>
+          <p class="psvc-empty-text">Hãy thêm dịch vụ đầu tiên để khách hàng có thể tìm kiếm và đặt lịch tại cơ sở của bạn.</p>
           <button type="button" class="btn btn-primary" data-action="add-first" ${isLocked ? 'disabled' : ''}>+ Thêm dịch vụ đầu tiên</button>
         </div>`;
       loadMoreWrap.hidden = true;
@@ -106,7 +106,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     listEl.innerHTML = `
-      <ul class="pet-list" style="list-style: none; padding: 0; margin: 0;">
+      <ul class="pet-list u-list-reset">
         ${services.map(serviceRow).join('')}
       </ul>`;
 
@@ -199,15 +199,15 @@ document.addEventListener('DOMContentLoaded', () => {
     `).join('');
 
     dlg.innerHTML = `
-      <div class="pc-dialog-body" style="padding: 24px;">
-        <h2 id="serviceDlgTitle" style="margin-bottom: 8px;">${isEdit ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ mới'}</h2>
-        <p style="font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 20px;">
+      <div class="pc-dialog-body u-p-5">
+        <h2 class="u-mb-2" id="serviceDlgTitle">${isEdit ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ mới'}</h2>
+        <p class="psvc-dlg-sub">
           ${isEdit ? 'Cập nhật thông tin chi tiết dịch vụ của bạn.' : 'Khai báo dịch vụ, đơn giá niêm yết và số lượt có thể phục vụ trong mỗi khung giờ.'}
         </p>
 
         <form id="serviceModalForm" novalidate>
           <div class="form-group">
-            <label class="form-label" for="svcName">Tên dịch vụ <span class="text-danger">*</span></label>
+            <label class="form-label" for="svcName">Tên dịch vụ <span>*</span></label>
             <input class="form-control" id="svcName" name="name" type="text" maxlength="200" required
               value="${esc(service?.name || '')}" placeholder="Ví dụ: Khám tổng quát & tư vấn dinh dưỡng" aria-describedby="svcName-error">
             <p class="field-error" id="svcName-error" hidden></p>
@@ -215,7 +215,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label" for="svcCategory">Danh mục dịch vụ <span class="text-danger">*</span></label>
+              <label class="form-label" for="svcCategory">Danh mục dịch vụ <span>*</span></label>
               <select class="form-control" id="svcCategory" name="category" aria-describedby="svcCategory-error">
                 ${catOptionsHtml}
               </select>
@@ -233,14 +233,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label" for="svcPrice">Giá dịch vụ (VND) <span class="text-danger">*</span></label>
+              <label class="form-label" for="svcPrice">Giá dịch vụ (VND) <span>*</span></label>
               <input class="form-control" id="svcPrice" name="priceVnd" type="number" min="0" max="100000000" step="1000" required
                 value="${service ? esc(service.priceVnd) : ''}" placeholder="Ví dụ: 150000" aria-describedby="svcPrice-error">
               <p class="field-error" id="svcPrice-error" hidden></p>
             </div>
 
             <div class="form-group">
-              <label class="form-label" for="svcUnit">Đơn vị tính <span class="text-danger">*</span></label>
+              <label class="form-label" for="svcUnit">Đơn vị tính <span>*</span></label>
               <input class="form-control" id="svcUnit" name="unit" type="text" maxlength="30" required
                 value="${esc(service?.unit || 'lần khám')}" placeholder="Ví dụ: lần khám, ngày, liệu trình" aria-describedby="svcUnit-error">
               <p class="field-error" id="svcUnit-error" hidden></p>
@@ -248,26 +248,26 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="svcCapacity">Sức chứa mỗi khung giờ <span class="text-danger">*</span></label>
+            <label class="form-label" for="svcCapacity">Sức chứa mỗi khung giờ <span>*</span></label>
             <input class="form-control" id="svcCapacity" name="slotCapacity" type="number" min="1" max="50" step="1" required
               value="${service ? esc(service.slotCapacity) : '3'}" placeholder="Số bé có thể tiếp nhận cùng lúc (1-50)" aria-describedby="svcCapacity-hint svcCapacity-error">
-            <p class="field-hint" id="svcCapacity-hint" style="font-size: 0.8125rem; color: var(--text-secondary); margin-top: 4px;">
+            <p class="u-hint-mt" id="svcCapacity-hint">
               Số lượng lịch hẹn tối đa mà cơ sở có thể nhận cho dịch vụ này trong cùng 1 khung giờ.
             </p>
             <p class="field-error" id="svcCapacity-error" hidden></p>
           </div>
 
           <div class="form-group">
-            <div style="display: flex; justify-content: space-between; align-items: baseline;">
+            <div class="u-flex-between-baseline">
               <label class="form-label" for="svcDescription">Mô tả chi tiết dịch vụ</label>
-              <span id="svcDescCount" style="font-size: 0.8125rem; color: var(--text-secondary);">${(service?.description || '').length}/500</span>
+              <span class="u-hint" id="svcDescCount">${(service?.description || '').length}/500</span>
             </div>
-            <textarea class="form-control" id="svcDescription" name="description" rows="3" maxlength="500"
-              placeholder="Quy trình, đối tượng phù hợp, lưu ý trước khi mang bé đến…" aria-describedby="svcDescription-error" style="resize: vertical;">${esc(service?.description || '')}</textarea>
+            <textarea class="form-control u-resize-v" id="svcDescription" name="description" rows="3" maxlength="500"
+              placeholder="Quy trình, đối tượng phù hợp, lưu ý trước khi mang bé đến…" aria-describedby="svcDescription-error">${esc(service?.description || '')}</textarea>
             <p class="field-error" id="svcDescription-error" hidden></p>
           </div>
 
-          <div class="pc-dialog-actions pc-dialog-actions-row" style="margin-top: 24px;">
+          <div class="pc-dialog-actions pc-dialog-actions-row u-mt-5">
             <button type="button" class="btn btn-outline" data-dlg-action="cancel">Hủy</button>
             <button type="submit" class="btn btn-primary" id="saveSvcBtn">${isEdit ? 'Lưu thay đổi' : 'Tạo dịch vụ'}</button>
           </div>
@@ -457,9 +457,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnLabel = activate ? 'Hiển thị lại' : 'Xác nhận ẩn';
 
     dlg.innerHTML = `
-      <div class="pc-dialog-body" style="padding: 24px;">
-        <h2 id="toggleDlgTitle" style="margin-bottom: 8px;">${title}</h2>
-        <p style="margin-bottom: 20px; line-height: 1.5;">${text}</p>
+      <div class="pc-dialog-body u-p-5">
+        <h2 class="u-mb-2" id="toggleDlgTitle">${title}</h2>
+        <p class="psvc-dlg-text">${text}</p>
         <div class="pc-dialog-actions pc-dialog-actions-row">
           <button type="button" class="btn btn-outline" data-action="cancel">Hủy</button>
           <button type="button" class="btn ${btnClass}" data-action="confirm">${btnLabel}</button>

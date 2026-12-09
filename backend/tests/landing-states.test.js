@@ -196,6 +196,7 @@ function setupTestEnvironment({ currentUser = null, petListImpl = async () => []
     dom,
     documentElement,
     context,
+    docListeners,
     AuthService,
     PetService,
     getListCallCount: () => listCallCount,
@@ -392,13 +393,15 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     const envProvider = setupTestEnvironment({ currentUser: { fullName: 'Phòng khám PetCare', role: 'provider' } });
     envProvider.triggerDomContentLoaded();
     const providerHero = envProvider.dom.getElementById('heroActions').innerHTML;
-    assert.match(providerHero, /pages\/provider-vets\.html/);
-    assert.match(providerHero, /Quản lý bác sĩ/);
+    assert.match(providerHero, /pages\/provider-vet-links\.html/, 'H1: nút trỏ tới Liên kết bác sĩ');
+    assert.match(providerHero, /Liên kết bác sĩ/);
+    assert.doesNotMatch(providerHero, /provider-vets\.html|Quản lý bác sĩ/, 'H1: trang Quản lý bác sĩ đã bỏ');
     assert.match(providerHero, /pages\/provider-dashboard\.html/, 'provider hero có nút Tổng quan');
     assert.match(providerHero, /btn-primary[^>]*>Tổng quan</, 'Tổng quan là nút chính');
     assert.match(providerHero, /btn-outline[^>]*>Dịch vụ của tôi</, 'Dịch vụ của tôi chuyển sang outline');
     const providerPcard = envProvider.dom.getElementById('pcardContent').innerHTML;
-    assert.match(providerPcard, /pages\/provider-vets\.html/);
+    assert.match(providerPcard, /pages\/provider-vet-links\.html/);
+    assert.doesNotMatch(providerPcard, /provider-vets\.html/);
     assert.match(providerPcard, /pages\/provider-dashboard\.html/);
     assert.doesNotMatch(providerPcard, /đang được xây dựng|sẽ sớm ra mắt/);
     assert.doesNotMatch(providerPcard, /vai trò provider/);
@@ -412,7 +415,7 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     assert.match(vetHero, /pages\/vet-bookings\.html/);
     assert.match(vetHero, /btn-outline[^>]*>Lịch khám của tôi</);
     assert.doesNotMatch(vetHero, /admin-partners\.html/);
-    assert.doesNotMatch(vetHero, /provider-vets\.html/);
+    assert.doesNotMatch(vetHero, /provider-vet-links\.html/);
     const vetPcard = envVet.dom.getElementById('pcardContent').innerHTML;
     assert.match(vetPcard, /pages\/vet-dashboard\.html/);
     assert.doesNotMatch(vetPcard, /đang được xây dựng|sẽ sớm ra mắt/);
@@ -647,10 +650,11 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       assert.equal(text.includes('Dịch vụ Thú cưng'), false, 'admin nav must not include Dịch vụ Thú cưng');
     });
 
-    await subTest.test('provider -> có Quản lý bác sĩ, không có Đặt lịch hẹn', () => {
+    await subTest.test('provider -> có Liên kết bác sĩ (không còn Quản lý bác sĩ), không có Đặt lịch hẹn', () => {
       const nav = runHeaderInVm({ fullName: 'Clinic Owner', role: 'provider' }, '/pages/booking.html');
       const text = nav.textContent;
-      assert.ok(text.includes('Quản lý bác sĩ'), 'provider nav must include Quản lý bác sĩ');
+      assert.ok(text.includes('Liên kết bác sĩ'), 'provider nav must include Liên kết bác sĩ');
+      assert.equal(text.includes('Quản lý bác sĩ'), false, 'H1: provider nav không còn Quản lý bác sĩ');
       assert.ok(text.includes('Trang chủ'), 'provider nav must include Trang chủ');
       assert.equal(text.includes('Đặt lịch hẹn'), false, 'provider nav must not include Đặt lịch hẹn');
       assert.equal(text.includes('Duyệt đối tác'), false, 'provider nav must not include Duyệt đối tác');
@@ -667,6 +671,41 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       assert.equal(text.includes('Đặt lịch hẹn'), false, 'vet nav must not include Đặt lịch hẹn');
       assert.equal(text.includes('Duyệt đối tác'), false, 'vet nav must not include Duyệt đối tác');
       assert.equal(text.includes('Quản lý bác sĩ'), false, 'vet nav must not include Quản lý bác sĩ');
+      assert.ok(text.includes('Lịch làm việc'), 'vet nav must include Lịch làm việc');
+      assert.ok(text.indexOf('Lịch khám của tôi') < text.indexOf('Lịch làm việc'), 'Lịch khám trước Lịch làm việc');
+      assert.ok(nav.innerHTML.includes('vet-schedule.html'), 'Lịch làm việc trỏ tới vet-schedule.html');
+    });
+
+    await subTest.test('"Lịch làm việc" (bác sĩ) không hiện cho admin/provider/customer/guest', () => {
+      for (const user of [null, { fullName: 'A', role: 'admin' }, { fullName: 'P', role: 'provider' }, { fullName: 'C', role: 'customer' }]) {
+        const nav = runHeaderInVm(user, '/pages/booking.html');
+        assert.equal(nav.textContent.includes('Lịch làm việc'), false, `role ${user ? user.role : 'guest'}`);
+        assert.equal(nav.innerHTML.includes('vet-schedule.html'), false);
+      }
+    });
+
+    await subTest.test('"Cơ sở liên kết" chỉ hiện cho bác sĩ, trỏ tới vet-facilities.html', () => {
+      const vet = runHeaderInVm({ fullName: 'Dr. Vet', role: 'vet' }, '/pages/vet-facilities.html');
+      assert.ok(vet.textContent.includes('Cơ sở liên kết'));
+      assert.ok(vet.innerHTML.includes('vet-facilities.html'));
+      assert.ok(vet.textContent.indexOf('Lịch làm việc') < vet.textContent.indexOf('Cơ sở liên kết'), 'Lịch làm việc trước Cơ sở liên kết');
+      for (const user of [null, { fullName: 'A', role: 'admin' }, { fullName: 'P', role: 'provider' }, { fullName: 'C', role: 'customer' }]) {
+        const nav = runHeaderInVm(user, '/pages/booking.html');
+        assert.equal(nav.textContent.includes('Cơ sở liên kết'), false, `role ${user ? user.role : 'guest'}`);
+        assert.equal(nav.innerHTML.includes('vet-facilities.html'), false);
+      }
+    });
+
+    await subTest.test('"Liên kết bác sĩ" chỉ hiện cho provider (không admin/vet/customer/guest), trỏ tới provider-vet-links.html', () => {
+      const prov = runHeaderInVm({ fullName: 'P', role: 'provider' }, '/pages/provider-vet-links.html');
+      assert.ok(prov.textContent.includes('Liên kết bác sĩ'));
+      assert.ok(prov.innerHTML.includes('provider-vet-links.html'));
+      assert.ok(prov.textContent.indexOf('Hồ sơ cơ sở') < prov.textContent.indexOf('Liên kết bác sĩ'), 'Hồ sơ cơ sở trước Liên kết bác sĩ (cùng nhóm Cơ sở)');
+      for (const user of [null, { fullName: 'A', role: 'admin' }, { fullName: 'V', role: 'vet' }, { fullName: 'C', role: 'customer' }]) {
+        const nav = runHeaderInVm(user, '/pages/booking.html');
+        assert.equal(nav.textContent.includes('Liên kết bác sĩ'), false, `role ${user ? user.role : 'guest'}`);
+        assert.equal(nav.innerHTML.includes('provider-vet-links.html'), false);
+      }
     });
 
     await subTest.test('customer và guest -> giữ nguyên nav mặc định', () => {
@@ -688,7 +727,8 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
 
     await subTest.test('đánh dấu active đúng theo pathname hiện tại', () => {
       const navAdmin = runHeaderInVm({ fullName: 'Admin User', role: 'admin' }, '/pages/admin-partners.html');
-      assert.ok(navAdmin.innerHTML.includes('class="nav-link active" aria-current="page">Duyệt đối tác</a>'), 'admin-partners.html is marked active');
+      assert.ok(navAdmin.innerHTML.includes('class="nav-group-item" aria-current="page">Duyệt đối tác</a>'), 'admin-partners.html: mục con có aria-current');
+      assert.ok(navAdmin.innerHTML.includes('class="nav-group-btn active"'), 'admin-partners.html: nhóm Đối tác active');
 
       const navAdminDash = runHeaderInVm({ fullName: 'Admin User', role: 'admin' }, '/pages/admin-dashboard.html');
       assert.ok(navAdminDash.innerHTML.includes('class="nav-link active" aria-current="page">Tổng quan quản trị</a>'), 'admin-dashboard.html is marked active');
@@ -783,6 +823,9 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
           esc: (s) => String(s ?? ''),
           vnd: (v) => `${v} đ`
         },
+        Rating: {
+          summary: () => ''
+        },
         Catalog: {
           providerLabel: () => 'Phòng khám A',
           sampleNotice: () => ''
@@ -808,12 +851,16 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
       const ctx = vm.createContext({
         window: {
           location: { pathname: '/pages/providers.html', search: '' },
-          addEventListener() {}
+          addEventListener() {},
+          Rating: { summary: () => '' }
         },
         document: doc,
         Fmt: {
           esc: (s) => String(s ?? ''),
           vnd: (v) => `${v} đ`
+        },
+        Rating: {
+          summary: () => ''
         },
         Catalog: {
           TYPE_LABEL: { clinic: 'Phòng khám' },
@@ -999,5 +1046,102 @@ test('Landing page states: loading, error, empty, with pets', async (t) => {
     assert.ok(blockText.includes('#heroSub'), 'Anti-flicker block must include #heroSub');
     assert.ok(blockText.includes('#heroActions'), 'Anti-flicker block must include #heroActions');
     assert.ok(blockText.includes('#pcardContent'), 'Anti-flicker block must include #pcardContent');
+  });
+
+  await t.test('pet switcher: hides nav for 1 pet, cycles 2 pets, persists in sessionStorage, and passes static checks', async (subTest) => {
+    const twoPets = [
+      { id: 'pet-1', name: 'Little Hu', species: 'dog', breed: 'Poodle', ageMonths: 24, weightKg: 4.5, photo: null },
+      { id: 'pet-2', name: 'Mochi', species: 'cat', breed: 'British Shorthair', ageMonths: 18, weightKg: 3.8, photo: null },
+    ];
+
+    function setupWithStorage({ pets, initialStorage = {} }) {
+      const store = new Map(Object.entries(initialStorage));
+      const env = setupTestEnvironment({
+        currentUser: { id: 'u1', role: 'customer', fullName: 'Nguyễn Minh' },
+        petListImpl: async () => pets,
+      });
+      env.context.window.sessionStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+      };
+      return { env, store };
+    }
+
+    await subTest.test('1 pet: pcardNav is hidden', async () => {
+      const { env } = setupWithStorage({ pets: [twoPets[0]] });
+      env.triggerDomContentLoaded();
+      await new Promise((r) => setTimeout(r, 20));
+      const pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('id="pcardNav" hidden'), 'pcardNav must have hidden attribute for 1 pet');
+    });
+
+    await subTest.test('2 pets: cycles forward and backward and syncs both columns', async () => {
+      const { env } = setupWithStorage({ pets: twoPets });
+      env.triggerDomContentLoaded();
+      await new Promise((r) => setTimeout(r, 20));
+
+      let pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      let heroActionsHtml = env.dom.getElementById('heroActions').innerHTML;
+      assert.ok(!pcardHtml.includes('id="pcardNav" hidden'), 'pcardNav must be visible for 2 pets');
+      assert.ok(pcardHtml.includes('1 / 2'), 'Initial counter is 1 / 2');
+      assert.ok(pcardHtml.includes('Little Hu'), 'Initial pet is Little Hu');
+      assert.ok(heroActionsHtml.includes('Đặt lịch cho Little Hu'), 'Hero CTA shows Little Hu');
+
+      const clickHandlers = env.docListeners.get('click') || [];
+      const click = (action) => {
+        for (const fn of clickHandlers) {
+          fn({
+            target: { closest: (sel) => (sel === `[data-action="${action}"]` ? {} : null) },
+            preventDefault: () => {},
+          });
+        }
+      };
+
+      click('next-pet');
+      await new Promise((r) => setTimeout(r, 20));
+      pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      heroActionsHtml = env.dom.getElementById('heroActions').innerHTML;
+      assert.ok(pcardHtml.includes('2 / 2'), 'Counter updates to 2 / 2');
+      assert.ok(pcardHtml.includes('Mochi'), 'Card updates to Mochi');
+      assert.ok(heroActionsHtml.includes('Đặt lịch cho Mochi'), 'Hero CTA updates to Mochi');
+      assert.ok(pcardHtml.includes('pages/health-records.html?pet=pet-2'), 'Health link updates to pet-2');
+
+      click('next-pet');
+      await new Promise((r) => setTimeout(r, 20));
+      pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('1 / 2') && pcardHtml.includes('Little Hu'), 'Wraps forward to 1 / 2');
+
+      click('prev-pet');
+      await new Promise((r) => setTimeout(r, 20));
+      pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('2 / 2') && pcardHtml.includes('Mochi'), 'Wraps backward to 2 / 2');
+    });
+
+    await subTest.test('restores selected pet from sessionStorage on reload', async () => {
+      const { env } = setupWithStorage({
+        pets: twoPets,
+        initialStorage: { petcare_landing_pet_id: 'pet-2' },
+      });
+      env.triggerDomContentLoaded();
+      await new Promise((r) => setTimeout(r, 20));
+      const pcardHtml = env.dom.getElementById('pcardContent').innerHTML;
+      assert.ok(pcardHtml.includes('2 / 2') && pcardHtml.includes('Mochi'), 'Restores Mochi from sessionStorage');
+    });
+
+    await subTest.test('static checks: no res.data, no style="", no onclick, valid CSS vars', () => {
+      const indexHtml = fs.readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+      const landingCss = fs.readFileSync(path.resolve(__dirname, '../../frontend/css/landing.css'), 'utf8');
+      const styleCss = fs.readFileSync(path.resolve(__dirname, '../../frontend/css/style.css'), 'utf8');
+
+      assert.ok(!/res\.data|\.data\?\./.test(landingJsCode), 'landing.js must not use res.data');
+      assert.ok(!/\bonclick\s*=/i.test(landingJsCode) && !/\bonclick\s*=/i.test(indexHtml), 'No inline onclick');
+      assert.ok(!/\sstyle\s*=\s*"/i.test(indexHtml), 'index.html must not have inline style=""');
+
+      const definedVars = new Set([...styleCss.matchAll(/--([a-zA-Z0-9-]+)\s*:/g)].map((m) => `--${m[1]}`));
+      const usedVars = [...landingCss.matchAll(/var\((--[a-zA-Z0-9-]+)\)/g)].map((m) => m[1]);
+      for (const v of usedVars) {
+        assert.ok(definedVars.has(v), `CSS variable ${v} in landing.css must be defined in style.css`);
+      }
+    });
   });
 });

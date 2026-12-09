@@ -30,6 +30,8 @@
       <nav class="main-nav" aria-label="Điều hướng chính">
         <a href="../index.html" class="nav-link">Trang chủ</a>
         <a href="vet-bookings.html" class="nav-link active" aria-current="page">Lịch khám của tôi</a>
+        <a href="vet-schedule.html" class="nav-link">Lịch làm việc</a>
+        <a href="vet-facilities.html" class="nav-link">Cơ sở liên kết</a>
       </nav>
       <div class="header-actions">
         <div class="header-account" data-auth-slot="header"></div>
@@ -40,7 +42,7 @@
     </div>
   </header>
 
-  <main class="container page-shell">
+  <main class="container">
     <div class="page-head">
       <div>
         <span class="eyebrow">Hồ sơ khám bệnh</span>
@@ -55,8 +57,8 @@
   </main>
 
   <footer class="site-footer">
-    <div class="container footer-inner">
-      <p class="footer-copy">© PetCare AI Hub</p>
+    <div class="container">
+      <p>© PetCare AI Hub</p>
       <ul class="footer-links" data-auth-slot="footer-account"></ul>
     </div>
   </footer>
@@ -68,7 +70,9 @@
   <script src="../js/config/api.config.js"></script>
   <script src="../js/services/auth.service.js"></script>
   <script src="../js/services/booking.service.js"></script>
+  <script src="../js/services/pet.service.js"></script>
   <script src="../js/components/auth-gate.js"></script>
+  <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/vet-booking.js"></script>
 </body>

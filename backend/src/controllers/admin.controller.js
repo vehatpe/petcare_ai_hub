@@ -38,5 +38,26 @@ module.exports = ({ adminService }) => ({
       'X-Content-Type-Options': 'nosniff'
     });
     res.send(buffer);
-  })
+  }),
+
+  listProviders: wrap(async (req, res) => {
+    const { items, meta } = await adminService.listProviders(req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, { items }, 'Lấy danh sách cơ sở thành công.', 200, meta);
+  }),
+
+  setProviderParent: wrap(async (req, res) =>
+    ok(res, await adminService.setProviderParent(req.user, req.params.id, req.body), 'Đã cập nhật cơ sở cha.')),
+
+  listProviderBranches: wrap(async (req, res) =>
+    ok(res, await adminService.listProviderBranches(req.params.id))),
+
+  approveLicenseRenewal: wrap(async (req, res) =>
+    ok(res, await adminService.approveLicenseRenewal(req.user.id, req.params.id, req.body), 'Đã xác nhận gia hạn chứng chỉ hành nghề.')),
+
+  rejectLicenseRenewal: wrap(async (req, res) =>
+    ok(res, await adminService.rejectLicenseRenewal(req.user.id, req.params.id), 'Đã từ chối yêu cầu gia hạn chứng chỉ hành nghề.')),
+
+  updateVetLicense: wrap(async (req, res) =>
+    ok(res, await adminService.updateVetLicense(req.user.id, req.params.id, req.body), 'Đã cập nhật thông tin chứng chỉ hành nghề.'))
 });

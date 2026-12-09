@@ -1,0 +1,38 @@
+
+/* V1-FE: Vet card in booking flow */
+.vprof-vet-card {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.vprof-vet-avatar,
+.vprof-vet-initials {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-primary-soft, #e6f2ef);
+  color: var(--color-primary, #1f6f5c);
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+.vprof-vet-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.vprof-vet-meta {
+  font-size: 0.85rem;
+  color: var(--color-muted, #5c6b66);
+}
+.vprof-vet-bio {
+  font-size: 0.85rem;
+  color: var(--color-text, #1d2925);
+}
+.vprof-vet-name {
+  font-weight: 600;
+}

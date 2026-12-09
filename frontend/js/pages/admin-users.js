@@ -25,6 +25,27 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentMeta = { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 };
   let searchTimeout = null;
 
+  const LICENSE_VIEW = {
+    valid: { label: 'Còn hạn', badge: 'badge-success' },
+    expiring: { label: 'Sắp hết hạn', badge: 'badge-warning' },
+    expired: { label: 'Đã hết hạn', badge: 'badge-danger' },
+    unknown: { label: 'Chưa khai báo', badge: 'badge-muted' }
+  };
+
+  let renewalPendingOnly = false;
+  const renewalChip = document.getElementById('renewalPendingChip');
+  const renewalCountEl = document.getElementById('renewalPendingCount');
+
+  async function loadRenewalCount() {
+    if (!renewalCountEl) return;
+    try {
+      const { meta } = await Api.get('/admin/users', { role: 'vet', licenseRenewal: 'pending', limit: 1 }, { withMeta: true });
+      renewalCountEl.textContent = String((meta && meta.total) ?? 0);
+    } catch (_) {
+      // non-blocking
+    }
+  }
+
   const ROLE_LABEL = {
     customer: 'Chủ nuôi',
     provider: 'Đối tác',
@@ -61,9 +82,9 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="pc-dialog-body">
           <h2 id="disableDlgTitle">Khóa tài khoản</h2>
           <p id="disableDlgText"></p>
-          <div style="margin: 16px 0;">
-            <label for="disableDlgReason" style="font-weight: 600; font-size: 0.875rem;">Lý do khóa (tùy chọn):</label>
-            <textarea id="disableDlgReason" class="form-control" rows="3" maxlength="200" placeholder="Nhập lý do khóa tài khoản…" style="width: 100%; resize: vertical; margin-top: 8px;"></textarea>
+          <div class="u-my-4">
+            <label class="u-label-strong" for="disableDlgReason">Lý do khóa (tùy chọn):</label>
+            <textarea id="disableDlgReason" class="form-control u-textarea-full" rows="3" maxlength="200" placeholder="Nhập lý do khóa tài khoản…"></textarea>
           </div>
           <div class="pc-dialog-actions pc-dialog-actions-row">
             <button type="button" class="btn btn-outline" data-act="cancel">Hủy</button>
@@ -119,6 +140,27 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Giấy tờ bác sĩ (DOC-FE): nút xem theo loại đang có; thiếu loại bắt buộc → nhãn "Chưa có …".
+  function vetDocsHtml(u) {
+    const svc = window.VetDocumentService;
+    if (!svc) return '';
+    const docs = Array.isArray(u.documents) ? u.documents : [];
+    const parts = [];
+    ['practice_license', 'degree', 'other'].forEach((type) => {
+      if (svc.hasDoc(docs, type)) {
+        const d = svc.docOf(docs, type);
+        const when = Fmt.dateTime(d.updatedAt);
+        const title = when ? ` title="Cập nhật ${esc(when)}"` : '';
+        parts.push(`<button type="button" class="btn btn-outline btn-sm" data-action="view-vet-doc" data-user-id="${esc(u.id)}" data-doc-type="${esc(type)}"${title}>Xem ${esc(svc.shortLabelOf(type))}</button>`);
+      } else if (type === 'practice_license') {
+        parts.push('<span class="badge badge-muted">Chưa có CCHN</span>');
+      } else if (type === 'degree') {
+        parts.push('<span class="badge badge-muted">Chưa có bằng</span>');
+      }
+    });
+    return `<div class="vdoc-admin"><p class="pet-summary"><strong>Giấy tờ:</strong></p><div class="vdoc-btn-row">${parts.join('')}</div></div>`;
+  }
+
   function renderUserCard(u) {
     const isSelf = String(u.id).toLowerCase() === String(user.id).toLowerCase();
     const roleText = ROLE_LABEL[u.role] || u.role;
@@ -131,6 +173,46 @@ document.addEventListener('DOMContentLoaded', () => {
       facilityInfo = `<p class="pet-summary"><strong>Cơ sở:</strong> ${esc(u.orgName)} (${esc(u.orgArea || 'Chưa có khu vực')})</p>`;
     } else if (u.role === 'vet' && u.providerId) {
       facilityInfo = `<p class="pet-summary"><strong>Mã cơ sở:</strong> ${esc(u.providerId)}</p>`;
+    } else if (u.role === 'vet') {
+      facilityInfo = '<p class="pet-summary"><strong>Cơ sở:</strong> Bác sĩ độc lập</p>';
+    }
+
+    // Bác sĩ: số CCHN, hạn CCHN, hồ sơ chuyên môn và yêu cầu gia hạn chờ xác nhận.
+    let vetProfile = '';
+    if (u.role === 'vet') {
+      const unset = '<span class="admin-facility-empty">Chưa cung cấp</span>';
+      const licView = LICENSE_VIEW[u.licenseStatus] || LICENSE_VIEW.unknown;
+      const expiryText = u.licenseExpiresOn ? esc(Fmt.dateOnly(u.licenseExpiresOn)) : 'Chưa khai báo';
+      const expYears = u.experienceYears != null ? `${esc(String(u.experienceYears))} năm` : unset;
+      const qual = u.qualifications ? `<span class="vprof-preline">${esc(u.qualifications)}</span>` : unset;
+      const bio = u.bio ? `<span class="vprof-preline">${esc(u.bio)}</span>` : unset;
+      vetProfile = `<p class="pet-summary"><strong>Số CCHN:</strong> ${u.licenseNo ? esc(u.licenseNo) : unset}</p>`
+        + `<p class="pet-summary"><strong>Hạn CCHN:</strong> ${expiryText} <span class="badge ${licView.badge}">${esc(licView.label)}</span></p>`
+        + `<p class="pet-summary"><strong>Khu vực:</strong> ${u.orgArea ? esc(u.orgArea) : unset}</p>`
+        + `<p class="pet-summary"><strong>Chuyên khoa:</strong> ${u.specialty ? esc(u.specialty) : unset}</p>`
+        + `<p class="pet-summary"><strong>Kinh nghiệm:</strong> ${expYears}</p>`
+        + `<p class="pet-summary"><strong>Bằng cấp:</strong> ${qual}</p>`
+        + `<p class="pet-summary"><strong>Giới thiệu:</strong> ${bio}</p>`
+        + vetDocsHtml(u);
+      if (u.pendingLicenseExpiresOn) {
+        const newDate = esc(Fmt.dateOnly(u.pendingLicenseExpiresOn));
+        const curDate = u.licenseExpiresOn ? esc(Fmt.dateOnly(u.licenseExpiresOn)) : 'Chưa khai báo';
+        const hasRenewalFile = window.VetDocumentService && window.VetDocumentService.hasDoc(u.documents, 'license_renewal');
+        // Yêu cầu tạo trước quy định "kèm tệp" không có tệp gia hạn: ghi chú rõ để admin quyết định.
+        const renewalFileUi = hasRenewalFile
+          ? `<button type="button" class="btn btn-outline btn-sm" data-action="view-vet-doc" data-user-id="${esc(u.id)}" data-doc-type="license_renewal">Xem tệp CCHN gia hạn</button>`
+          : '<p class="form-hint vdoc-legacy-note">Yêu cầu tạo trước khi bắt buộc kèm tệp</p>';
+        vetProfile += `
+          <div class="lic-renewal-box">
+            <p class="pet-summary"><strong>Gia hạn chờ xác nhận:</strong> ${newDate} (hiện hành: ${curDate})</p>
+            <div class="lic-renewal-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-action="approve-renewal" data-user-id="${esc(u.id)}">Xác nhận</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="reject-renewal" data-user-id="${esc(u.id)}">Từ chối</button>
+              ${hasRenewalFile ? renewalFileUi : ''}
+            </div>
+            ${hasRenewalFile ? '' : renewalFileUi}
+          </div>`;
+      }
     }
 
     let licenseInfo = '';
@@ -186,25 +268,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     return `
       <li class="pet-row" data-id="${esc(u.id)}">
-        <div class="pet-avatar" aria-hidden="true" style="font-size: 1.25rem; font-weight: 700; background: var(--color-mint-light, #eaf5e9); color: var(--color-dark-forest);">
+        <div class="pet-avatar u-avatar-mint" aria-hidden="true">
           ${esc(Fmt.initials(u.fullName))}
         </div>
         <div class="pet-main">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
-            <h3 class="pet-name" style="margin: 0;">${esc(u.fullName)}</h3>
+          <div class="u-flex-title">
+            <h3 class="pet-name u-m-0">${esc(u.fullName)}</h3>
             <span class="badge badge-mint">${esc(roleText)}</span>
             <span class="badge ${badgeClass}">${esc(statusText)}</span>
           </div>
-          <p class="pet-summary" style="margin-bottom: 4px;">
+          <p class="pet-summary u-mb-1">
             <strong>Email:</strong> ${esc(u.email)} ·
             <strong>${phoneLabel}:</strong> ${esc(u.phone)} ·
             <strong>Tạo ngày:</strong> ${esc(createdAtText)}
           </p>
           ${facilityInfo}
+          ${vetProfile}
           ${licenseInfo}
           ${facilityBlock}
         </div>
-        <div class="pet-actions" style="align-items: center;">
+        <div class="pet-actions u-items-center">
+          ${u.role === 'vet' ? `<button type="button" class="btn btn-outline btn-sm" data-action="edit-vet-license" data-user-id="${esc(u.id)}">Sửa số CCHN</button>` : ''}
           ${actionButtons}
         </div>
       </li>`;
@@ -212,12 +296,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function getFilterQuery() {
     const q = (searchInput.value || '').trim();
-    const role = roleFilter.value || undefined;
+    const role = renewalPendingOnly ? 'vet' : (roleFilter.value || undefined);
     const status = statusFilter.value || undefined;
     return {
       ...(q ? { q } : {}),
       ...(role ? { role } : {}),
-      ...(status ? { status } : {})
+      ...(status ? { status } : {}),
+      ...(renewalPendingOnly ? { licenseRenewal: 'pending' } : {})
     };
   }
 
@@ -234,7 +319,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     listEl.innerHTML = `
-      <ul class="pet-list" style="list-style: none; padding: 0; margin: 0;">
+      <ul class="pet-list u-list-reset">
         ${users.map(renderUserCard).join('')}
       </ul>`;
     const pagerHtml = Pager.render(currentMeta);
@@ -270,6 +355,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function loadInitial() {
+    loadRenewalCount();
     return loadPage(1);
   }
 
@@ -290,6 +376,22 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (err) {
         if (tab && !tab.closed) tab.close();
         Toast.error(err.message || 'Không tải được tệp giấy phép.');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (action === 'view-vet-doc') {
+      const docUserId = btn.getAttribute('data-user-id');
+      const docType = btn.getAttribute('data-doc-type');
+      if (!docUserId || !docType) return;
+      btn.disabled = true;
+      try {
+        await VetDocumentService.openDocument(() => VetDocumentService.adminView(docUserId, docType));
+      } catch (err) {
+        Toast.error(err && err.status === 404
+          ? 'Bác sĩ chưa tải tệp hoặc tệp không còn.'
+          : VetDocumentService.describeError(err, 'Không tải được tệp giấy tờ.'));
       } finally {
         btn.disabled = false;
       }
@@ -337,8 +439,173 @@ document.addEventListener('DOMContentLoaded', () => {
         Toast.show(err.message || 'Mở khóa tài khoản thất bại.', 'error');
         btn.disabled = false;
       }
+    } else if (action === 'approve-renewal') {
+      const expiresOn = targetUser.pendingLicenseExpiresOn;
+      if (!expiresOn) return;
+      const ok = await Dialog.confirm({
+        title: 'Xác nhận gia hạn CCHN',
+        text: `Xác nhận ngày hết hạn mới ${Fmt.dateOnly(expiresOn)} cho bác sĩ ${targetUser.fullName}?`,
+        confirmLabel: 'Xác nhận',
+        danger: false
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await Api.post(`/admin/users/${targetUserId}/license-renewal/approve`, { expiresOn });
+        Toast.show(`Đã xác nhận gia hạn CCHN cho ${targetUser.fullName}.`, 'success');
+        loadInitial();
+      } catch (err) {
+        if (err.code === 'renewal_changed') {
+          Toast.show('Yêu cầu đã thay đổi.', 'warning');
+          loadInitial();
+        } else if (err.code === 'no_pending_renewal') {
+          Toast.show('Yêu cầu đã được xử lý.', 'info');
+          loadInitial();
+        } else {
+          Toast.show(err.message || 'Không thể xác nhận gia hạn.', 'error');
+          btn.disabled = false;
+        }
+      }
+    } else if (action === 'reject-renewal') {
+      const ok = await Dialog.confirm({
+        title: 'Từ chối gia hạn CCHN',
+        text: `Từ chối yêu cầu gia hạn CCHN của bác sĩ ${targetUser.fullName}?`,
+        confirmLabel: 'Từ chối',
+        danger: true
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await Api.post(`/admin/users/${targetUserId}/license-renewal/reject`, {});
+        Toast.show(`Đã từ chối gia hạn CCHN của ${targetUser.fullName}.`, 'success');
+        loadInitial();
+      } catch (err) {
+        if (err.code === 'no_pending_renewal') {
+          Toast.show('Yêu cầu đã được xử lý.', 'info');
+          loadInitial();
+        } else {
+          Toast.show(err.message || 'Không thể từ chối gia hạn.', 'error');
+          btn.disabled = false;
+        }
+      }
+    } else if (action === 'edit-vet-license') {
+      openEditVetLicenseDialog(targetUser, btn);
     }
   });
+
+  const editLicDialog = document.getElementById('editVetLicenseDialog');
+  const editLicForm = document.getElementById('editVetLicenseForm');
+  const editLicNo = document.getElementById('editVetLicNo');
+  const editLicExpires = document.getElementById('editVetLicExpires');
+  const editLicSub = document.getElementById('editVetLicSub');
+  const editLicSaveBtn = document.getElementById('editVetLicSaveBtn');
+  const editLicCancelBtn = document.getElementById('editVetLicCancelBtn');
+  const editLicFormErr = document.getElementById('editVetLicForm-error');
+  let editLicTargetUser = null;
+  let editLicReturnFocus = null;
+  let editLicBusy = false;
+
+  function clearEditLicErrors() {
+    [editLicNo, editLicExpires].forEach((input) => {
+      if (!input) return;
+      input.classList.remove('is-invalid');
+      const errEl = document.getElementById(input.id + '-error');
+      if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+    });
+    if (editLicFormErr) { editLicFormErr.textContent = ''; editLicFormErr.hidden = true; }
+  }
+
+  function closeEditVetLicenseDialog() {
+    if (editLicDialog && typeof editLicDialog.close === 'function') editLicDialog.close();
+    else if (editLicDialog) editLicDialog.removeAttribute('open');
+    if (editLicReturnFocus && typeof editLicReturnFocus.focus === 'function') {
+      editLicReturnFocus.focus();
+    }
+    editLicReturnFocus = null;
+    editLicTargetUser = null;
+  }
+
+  function openEditVetLicenseDialog(user, triggerBtn) {
+    if (!editLicDialog) return;
+    editLicTargetUser = user;
+    editLicReturnFocus = triggerBtn || document.activeElement;
+    clearEditLicErrors();
+    if (editLicSub) editLicSub.textContent = `Bác sĩ: ${user.fullName}`;
+    if (editLicNo) editLicNo.value = user.licenseNo || '';
+    if (editLicExpires) editLicExpires.value = user.licenseExpiresOn ? String(user.licenseExpiresOn).slice(0, 10) : '';
+    if (typeof editLicDialog.showModal === 'function') editLicDialog.showModal();
+    else editLicDialog.setAttribute('open', '');
+    if (editLicNo) editLicNo.focus();
+  }
+
+  if (editLicCancelBtn) {
+    editLicCancelBtn.addEventListener('click', closeEditVetLicenseDialog);
+  }
+  if (editLicDialog) {
+    editLicDialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      closeEditVetLicenseDialog();
+    });
+  }
+  if (editLicForm) {
+    editLicForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (editLicBusy || !editLicTargetUser) return;
+      clearEditLicErrors();
+      const body = {};
+      const noVal = editLicNo ? editLicNo.value.trim() : '';
+      const expVal = editLicExpires ? editLicExpires.value.trim() : '';
+      if (noVal !== (editLicTargetUser.licenseNo || '')) body.licenseNo = noVal;
+      const curExp = editLicTargetUser.licenseExpiresOn ? String(editLicTargetUser.licenseExpiresOn).slice(0, 10) : '';
+      if (expVal && expVal !== curExp) body.licenseExpiresOn = expVal;
+      if (!Object.keys(body).length) {
+        closeEditVetLicenseDialog();
+        return;
+      }
+      editLicBusy = true;
+      if (editLicSaveBtn) editLicSaveBtn.disabled = true;
+      try {
+        await Api.patch(`/admin/users/${editLicTargetUser.id}/vet-license`, body);
+        Toast.show('Đã cập nhật thông tin CCHN.', 'success');
+        closeEditVetLicenseDialog();
+        loadInitial();
+      } catch (err) {
+        if (err.code === 'license_duplicate') {
+          if (editLicNo) {
+            editLicNo.classList.add('is-invalid');
+            const errEl = document.getElementById('editVetLicNo-error');
+            if (errEl) { errEl.textContent = err.message || 'Số CCHN đã tồn tại.'; errEl.hidden = false; }
+            editLicNo.focus();
+          }
+        } else if (err.errors && Object.keys(err.errors).length) {
+          const map = { licenseNo: editLicNo, licenseExpiresOn: editLicExpires };
+          Object.entries(err.errors).forEach(([k, msg]) => {
+            const input = map[k];
+            if (!input) return;
+            input.classList.add('is-invalid');
+            const errEl = document.getElementById(input.id + '-error');
+            if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+          });
+        } else if (editLicFormErr) {
+          editLicFormErr.textContent = err.message || 'Không thể cập nhật CCHN.';
+          editLicFormErr.hidden = false;
+        }
+      } finally {
+        editLicBusy = false;
+        if (editLicSaveBtn) editLicSaveBtn.disabled = false;
+      }
+    });
+  }
+
+  if (renewalChip) {
+    renewalChip.addEventListener('click', () => {
+      renewalPendingOnly = !renewalPendingOnly;
+      renewalChip.setAttribute('aria-pressed', renewalPendingOnly ? 'true' : 'false');
+      renewalChip.classList.toggle('is-active', renewalPendingOnly);
+      if (renewalPendingOnly) roleFilter.value = 'vet';
+      loadInitial();
+    });
+  }
 
   // Filter events
   roleFilter.addEventListener('change', () => loadInitial());

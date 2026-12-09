@@ -34,12 +34,14 @@
   }
 
   class ApiError extends Error {
-    constructor(status, code, message, errors) {
+    constructor(status, code, message, errors, data) {
       super(message);
       this.name = 'ApiError';
       this.status = status;
       this.code = code || 'error';
       this.errors = errors || {};
+      // Dữ liệu kèm theo lỗi (vd. 409 schedule_*: danh sách lịch hẹn bị ảnh hưởng); null khi máy chủ không trả.
+      this.data = data === undefined ? null : data;
     }
   }
 
@@ -162,7 +164,8 @@
         res.status,
         payload && payload.code,
         (payload && payload.message) || 'Máy chủ phản hồi không hợp lệ. Vui lòng thử lại sau.',
-        payload && payload.errors
+        payload && payload.errors,
+        payload ? payload.data : null
       );
       handleErrorResponse(res.status, err, current);
       throw err;
@@ -232,6 +235,25 @@
     remove: (path, opts) => request('DELETE', path, opts),
     upload: (path, formData, opts = {}) => request(opts.method || 'POST', path, { ...opts, formData }),
     download,
-    openBlob
+    openBlob,
+    /**
+     * Thông báo trong ứng dụng (F6-D). Mỗi hàm trả thẳng `payload.data`:
+     *  list -> { items, nextCursor }, unreadCount -> { count },
+     *  markRead -> { id, isRead, unreadCount }, markAllRead -> { updated, unreadCount }.
+     */
+    notifications: {
+      list({ limit, before, unread } = {}) {
+        return request('GET', '/notifications', { query: { limit, before, unread: unread ? '1' : undefined } });
+      },
+      unreadCount() {
+        return request('GET', '/notifications/unread-count');
+      },
+      markRead(id) {
+        return request('POST', `/notifications/${encodeURIComponent(String(id))}/read`, { body: {} });
+      },
+      markAllRead() {
+        return request('POST', '/notifications/read-all', { body: {} });
+      }
+    }
   };
 })();

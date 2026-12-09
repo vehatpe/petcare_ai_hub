@@ -3,14 +3,26 @@
 
 const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-function nowInTz(date, timeZone) {
+const DEFAULT_TZ = 'Asia/Ho_Chi_Minh';
+
+/**
+ * Returns { date, time } for an instant in a time zone.
+ * Canonical call: nowInTz(date, timeZone). Also tolerates nowInTz(timeZone, date)
+ * and nowInTz(timeZone) (= now) so every caller gets a valid result.
+ */
+function nowInTz(a, b) {
+  let date;
+  let timeZone;
+  if (typeof a === 'string') { timeZone = a; date = b instanceof Date ? b : new Date(); }
+  else { date = a instanceof Date ? a : new Date(); timeZone = typeof b === 'string' ? b : DEFAULT_TZ; }
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
   }).formatToParts(date);
   const get = (t) => parts.find((p) => p.type === t).value;
   const hour = String(Number(get('hour')) % 24).padStart(2, '0');
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${hour}:${get('minute')}` };
+  const ymd = `${get('year')}-${get('month')}-${get('day')}`;
+  return { date: ymd, time: `${hour}:${get('minute')}` };
 }
 
 const todayInTz = (date, timeZone) => nowInTz(date, timeZone).date;
@@ -27,6 +39,14 @@ function addDays(ymd, n) {
   const m = YMD_RE.exec(ymd);
   const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n));
   return d.toISOString().slice(0, 10);
+}
+
+/** ISO weekday (1 = Monday .. 7 = Sunday) computed purely in UTC from YYYY-MM-DD. */
+function weekdayOf(ymd) {
+  const m = YMD_RE.exec(ymd);
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  const day = d.getUTCDay();
+  return day === 0 ? 7 : day;
 }
 
 /** Whole months between a birth date and today (both YYYY-MM-DD). */
@@ -47,4 +67,4 @@ function ageLabel(birthYmd, todayYmd) {
   return rest ? `${years} tuổi ${rest} tháng` : `${years} tuổi`;
 }
 
-module.exports = { nowInTz, todayInTz, isValidYmd, addDays, monthsBetween, ageLabel };
+module.exports = { nowInTz, todayInTz, isValidYmd, addDays, addDaysYmd: addDays, weekdayOf, monthsBetween, ageLabel };

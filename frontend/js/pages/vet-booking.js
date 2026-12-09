@@ -2,20 +2,20 @@
  * PetCare AI Hub - Vet Booking Exam Page
  */
 (function () {
-  'use strict';
+  "use strict";
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener("DOMContentLoaded", () => {
     const user = AuthService.currentUser();
-    if (!user || user.role !== 'vet') return;
+    if (!user || user.role !== "vet") return;
     if (user.mustChangePassword) {
-      window.location.replace('change-password.html');
+      window.location.replace("change-password.html");
       return;
     }
 
     const esc = Fmt.esc;
-    const rootEl = document.getElementById('vetBookingRoot');
+    const rootEl = document.getElementById("vetBookingRoot");
     const params = new URLSearchParams(window.location.search);
-    const bookingId = params.get('id');
+    const bookingId = params.get("id");
 
     if (!bookingId) {
       renderNotFound();
@@ -36,19 +36,21 @@
     }
 
     function todayVnIso() {
-      return new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
       }).format(new Date());
     }
 
     function statusMeta(status) {
-      return (window.BookingService && BookingService.STATUS[status]) || {
-        label: status || 'Chờ xử lý',
-        badge: 'badge-warning'
-      };
+      return (
+        (window.BookingService && BookingService.STATUS[status]) || {
+          label: status || "Chờ xử lý",
+          badge: "badge-warning",
+        }
+      );
     }
 
     function renderPetProfile(pet, petDeleted) {
@@ -61,12 +63,16 @@
       if (!pet) {
         return '<p class="text-muted">Không có thông tin thú cưng.</p>';
       }
+      const speciesLabel =
+        pet.species && window.PetService && PetService.speciesLabel
+          ? PetService.speciesLabel(pet.species)
+          : pet.species || "Chưa cập nhật";
       return `
         <dl class="detail-grid">
-          <div><dt>Tên thú cưng</dt><dd>${esc(pet.name)}</dd></div>
-          <div><dt>Loài</dt><dd>${esc(pet.species || '—')}</dd></div>
-          <div><dt>Giống</dt><dd>${esc(pet.breed || '—')}</dd></div>
-          <div><dt>Cân nặng hiện tại</dt><dd>${pet.weightKg != null ? esc(Fmt.kg(pet.weightKg)) : '—'}</dd></div>
+          <div><dt>Tên thú cưng</dt><dd>${esc(pet.name || "Chưa cập nhật")}</dd></div>
+          <div><dt>Loài</dt><dd>${esc(speciesLabel)}</dd></div>
+          <div><dt>Giống</dt><dd>${esc(pet.breed || "Chưa cập nhật")}</dd></div>
+          <div><dt>Cân nặng hiện tại</dt><dd>${pet.weightKg != null ? esc(Fmt.kg(pet.weightKg)) : "Chưa cập nhật"}</dd></div>
         </dl>`;
     }
 
@@ -76,14 +82,19 @@
       }
       return `
         <ul class="history-list">
-          ${records.map((r) => `
+          ${records
+            .map(
+              (r) => `
             <li class="history-item">
-              <p class="history-date">${esc(r.visitDate ? Fmt.dateLong(r.visitDate) : '')}</p>
+              <p class="history-date">${esc(r.visitDate ? Fmt.dateLong(r.visitDate) : "")}</p>
               <p><strong>S:</strong> ${esc(r.subjective)}</p>
               <p><strong>O:</strong> ${esc(r.objective)}</p>
               <p><strong>A:</strong> ${esc(r.assessment)}</p>
               <p><strong>P:</strong> ${esc(r.plan)}</p>
-            </li>`).join('')}
+              ${r.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateShort(r.nextVisitDate))}</p>` : ''}
+            </li>`,
+            )
+            .join("")}
         </ul>`;
     }
 
@@ -93,15 +104,19 @@
       }
       return `
         <ul class="history-list" id="vaccinationHistoryList">
-          ${vaccinations.map((v) => `
+          ${vaccinations
+            .map(
+              (v) => `
             <li class="history-item">
-              <p><strong>${esc(v.vaccineName)}</strong> · Ngày tiêm: ${esc(v.administeredOn ? Fmt.dateLong(v.administeredOn) : '')}</p>
+              <p><strong>${esc(v.vaccineName)}</strong> · Ngày tiêm: ${esc(v.administeredOn ? Fmt.dateLong(v.administeredOn) : "")}</p>
               <p class="text-muted">
-                ${v.nextDueOn ? `Nhắc lại: ${esc(Fmt.dateLong(v.nextDueOn))} · ` : ''}
-                ${v.batchNo ? `Số lô: ${esc(v.batchNo)} · ` : ''}
-                ${v.providerName ? `Cơ sở: ${esc(v.providerName)}` : ''}
+                ${v.nextDueOn ? `Nhắc lại: ${esc(Fmt.dateLong(v.nextDueOn))} · ` : ""}
+                ${v.batchNo ? `Số lô: ${esc(v.batchNo)} · ` : ""}
+                ${v.providerName ? `Cơ sở: ${esc(v.providerName)}` : ""}
               </p>
-            </li>`).join('')}
+            </li>`,
+            )
+            .join("")}
         </ul>`;
     }
 
@@ -111,52 +126,59 @@
       }
       return `
         <ul class="history-list">
-          ${weights.slice(0, 5).map((w) => `
+          ${weights
+            .slice(0, 5)
+            .map(
+              (w) => `
             <li class="history-item">
-              <span>${esc(w.measuredOn ? Fmt.dateLong(w.measuredOn) : '')}</span>:
+              <span>${esc(w.measuredOn ? Fmt.dateLong(w.measuredOn) : "")}</span>:
               <strong>${esc(Fmt.kg(w.weightKg))}</strong>
-            </li>`).join('')}
+            </li>`,
+            )
+            .join("")}
         </ul>`;
     }
 
     function renderMedicalRecordSection(booking, existingMr, petDeleted) {
-      if (petDeleted) return '';
+      if (petDeleted) return "";
 
       if (existingMr) {
         return `
           <section class="panel" aria-label="Bệnh án đã ghi">
             <div class="panel-header"><h2>Bệnh án đã ghi (Chỉ đọc)</h2></div>
             <div class="panel-body">
-              <p class="text-muted">Ngày khám: ${esc(existingMr.visitDate ? Fmt.dateLong(existingMr.visitDate) : '')}</p>
+              <p class="text-muted">Ngày khám: ${esc(existingMr.visitDate ? Fmt.dateLong(existingMr.visitDate) : "")}</p>
               <p><strong>Triệu chứng chủ nuôi mô tả (S):</strong> ${esc(existingMr.subjective)}</p>
               <p><strong>Khám lâm sàng (O):</strong> ${esc(existingMr.objective)}</p>
               <p><strong>Đánh giá (A):</strong> ${esc(existingMr.assessment)}</p>
               <p><strong>Kế hoạch (P):</strong> ${esc(existingMr.plan)}</p>
+              ${existingMr.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateLong(existingMr.nextVisitDate))}</p>` : ''}
             </div>
           </section>`;
       }
 
-      const canWrite = booking.status === 'confirmed' || booking.status === 'completed';
+      const canWrite =
+        booking.status === "confirmed" || booking.status === "completed";
       if (!canWrite) {
         const reasonMap = {
-          pending: 'Lịch hẹn đang chờ xác nhận nên chưa thể ghi bệnh án.',
-          cancelled: 'Lịch hẹn đã hủy nên không thể ghi bệnh án.',
-          no_show: 'Khách vắng mặt nên không thể ghi bệnh án.'
+          pending: "Lịch hẹn đang chờ xác nhận nên chưa thể ghi bệnh án.",
+          cancelled: "Lịch hẹn đã hủy nên không thể ghi bệnh án.",
+          no_show: "Khách vắng mặt nên không thể ghi bệnh án.",
         };
         return `
           <section class="panel" aria-label="Ghi bệnh án">
             <div class="panel-header"><h2>Ghi bệnh án</h2></div>
             <div class="panel-body">
-              <p class="text-muted">${esc(reasonMap[booking.status] || 'Trạng thái lịch hiện tại không cho phép ghi bệnh án.')}</p>
+              <p class="text-muted">${esc(reasonMap[booking.status] || "Trạng thái lịch hiện tại không cho phép ghi bệnh án.")}</p>
             </div>
           </section>`;
       }
 
       const fields = [
-        { name: 'subjective', label: 'Triệu chứng chủ nuôi mô tả (S)' },
-        { name: 'objective', label: 'Khám lâm sàng (O)' },
-        { name: 'assessment', label: 'Đánh giá (A)' },
-        { name: 'plan', label: 'Kế hoạch (P)' }
+        { name: "subjective", label: "Triệu chứng chủ nuôi mô tả (S)" },
+        { name: "objective", label: "Khám lâm sàng (O)" },
+        { name: "assessment", label: "Đánh giá (A)" },
+        { name: "plan", label: "Kế hoạch (P)" },
       ];
 
       return `
@@ -164,13 +186,23 @@
           <div class="panel-header"><h2>Ghi bệnh án</h2></div>
           <div class="panel-body">
             <form id="medicalRecordForm" novalidate>
-              ${fields.map((f) => `
+              <div class="form-alert form-alert-error" id="mrFormAlert" role="alert" hidden></div>
+              ${fields
+                .map(
+                  (f) => `
                 <div class="form-group">
                   <label for="mr_${f.name}">${esc(f.label)} <span class="required">*</span></label>
                   <textarea id="mr_${f.name}" name="${f.name}" class="form-control" rows="3" maxlength="2000" required></textarea>
                   <div class="form-hint" id="mr_${f.name}_count">0 / 2000</div>
                   <div class="form-error" id="mr_${f.name}_err"></div>
-                </div>`).join('')}
+                </div>`,
+                )
+                .join("")}
+              <div class="form-group">
+                <label for="mr_nextVisitDate">Ngày tái khám (nếu cần)</label>
+                <input type="date" id="mr_nextVisitDate" name="nextVisitDate" class="form-control" min="${esc(String(booking.date || Fmt.todayIso()).slice(0, 10))}" max="${esc(new Date(new Date(String(booking.date || Fmt.todayIso()).slice(0, 10) + 'T00:00:00Z').getTime() + 366 * 86400000).toISOString().slice(0, 10))}">
+                <div class="form-error" id="mr_nextVisitDate_err" role="alert"></div>
+              </div>
               <button type="submit" class="btn btn-primary" id="mrSubmitBtn">Lưu bệnh án</button>
             </form>
           </div>
@@ -178,15 +210,17 @@
     }
 
     function renderVaccinationSection(booking, petDeleted) {
-      if (petDeleted) return '';
-      const canWrite = booking.status === 'confirmed' || booking.status === 'completed';
-      if (!canWrite) return '';
+      if (petDeleted) return "";
+      const canWrite =
+        booking.status === "confirmed" || booking.status === "completed";
+      if (!canWrite) return "";
 
       return `
         <section class="panel" aria-label="Ghi nhận tiêm chủng">
           <div class="panel-header"><h2>Ghi nhận tiêm chủng</h2></div>
           <div class="panel-body">
             <form id="vaccinationForm" novalidate>
+              <div class="form-alert form-alert-error" id="vacFormAlert" role="alert" hidden></div>
               <div class="form-group">
                 <label for="vac_vaccineName">Tên vắc-xin <span class="required">*</span></label>
                 <input type="text" id="vac_vaccineName" name="vaccineName" class="form-control" maxlength="80" required>
@@ -218,18 +252,49 @@
     function bindCounters(form, names, maxMap) {
       names.forEach((name) => {
         const input = form.querySelector(`[name="${name}"]`);
-        const countEl = form.querySelector(`#${form.id === 'medicalRecordForm' ? 'mr' : 'vac'}_${name}_count`);
+        const countEl = form.querySelector(
+          `#${form.id === "medicalRecordForm" ? "mr" : "vac"}_${name}_count`,
+        );
         if (!input || !countEl) return;
-        input.addEventListener('input', () => {
+        input.addEventListener("input", () => {
           countEl.textContent = `${input.value.length} / ${maxMap[name]}`;
         });
       });
     }
 
+    function isBookingInFuture(booking) {
+      if (
+        !booking ||
+        booking.status !== "confirmed" ||
+        !booking.date ||
+        !booking.time
+      )
+        return false;
+      const d = Fmt.parseDate(booking.date);
+      const m = /^(\d{2}):(\d{2})/.exec(String(booking.time));
+      if (!d || !m) return false;
+      d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+      return d.getTime() > Date.now();
+    }
+
+    function showFormAlert(id, message) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (message) {
+        el.textContent = message;
+        el.hidden = false;
+      } else {
+        el.textContent = "";
+        el.hidden = true;
+      }
+    }
+
     function showFieldErrors(prefix, errors) {
-      document.querySelectorAll(`[id^="${prefix}_"][id$="_err"]`).forEach((el) => {
-        el.textContent = '';
-      });
+      document
+        .querySelectorAll(`[id^="${prefix}_"][id$="_err"]`)
+        .forEach((el) => {
+          el.textContent = "";
+        });
       if (!errors) return;
       Object.keys(errors).forEach((k) => {
         const errEl = document.getElementById(`${prefix}_${k}_err`);
@@ -241,22 +306,36 @@
       const booking = data.booking || data;
       const pet = data.pet || null;
       const petDeleted = Boolean(data.petDeleted);
-      const medicalRecords = Array.isArray(data.medicalRecords) ? data.medicalRecords : [];
-      const vaccinations = Array.isArray(data.vaccinations) ? data.vaccinations : [];
+      const medicalRecords = Array.isArray(data.medicalRecords)
+        ? data.medicalRecords
+        : [];
+      const vaccinations = Array.isArray(data.vaccinations)
+        ? data.vaccinations
+        : [];
       const weights = Array.isArray(data.weights) ? data.weights : [];
-      const existingMr = data.medicalRecord || medicalRecords.find((m) => m.bookingId === booking.id) || null;
+      const existingMr =
+        data.medicalRecord ||
+        medicalRecords.find((m) => m.bookingId === booking.id) ||
+        null;
       const st = statusMeta(booking.status);
 
       rootEl.innerHTML = `
         <section class="panel" aria-label="Thông tin lịch hẹn">
           <div class="panel-header">
-            <h2>${esc(booking.serviceName || 'Dịch vụ khám')}</h2>
+            <h2>${esc(booking.serviceName || "Dịch vụ khám")}</h2>
             <span class="badge ${st.badge}">${esc(st.label)}</span>
           </div>
           <div class="panel-body">
-            <p class="booking-meta">Ngày hẹn: ${esc(booking.date ? Fmt.dateLong(booking.date) : '')} lúc ${esc(booking.time || '')}</p>
-            <p class="booking-meta">Chủ nuôi: ${esc(booking.customerName || '—')}</p>
-            ${booking.notes ? `<p class="booking-meta">Ghi chú: ${esc(booking.notes)}</p>` : ''}
+            <p class="booking-meta">Ngày hẹn: ${esc(booking.date ? Fmt.dateLong(booking.date) : "")} lúc ${esc(booking.time || "")}</p>
+            <p class="booking-meta">Chủ nuôi: ${esc(booking.customerName || "—")}</p>
+            ${booking.notes ? `<p class="booking-meta">Ghi chú: ${esc(booking.notes)}</p>` : ""}
+            ${
+              booking.status === "confirmed"
+                ? booking.awaitingClose
+                  ? `<div class="booking-actions"><button type="button" class="btn btn-primary" data-action="complete-booking" id="completeBookingBtn">Hoàn tất lịch hẹn</button></div>`
+                  : `<p class="text-muted">Có thể hoàn tất sau giờ hẹn</p>`
+                : ""
+            }
           </div>
         </section>
 
@@ -265,6 +344,7 @@
           <div class="panel-body">${renderPetProfile(pet, petDeleted)}</div>
         </section>
 
+        ${isBookingInFuture(booking) ? '<div class="form-alert" role="status" id="vetTooEarlyNotice">Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; Ghi bệnh án và tiêm chủng sẽ mở sau giờ hẹn.</div>' : ""}
         ${renderMedicalRecordSection(booking, existingMr, petDeleted)}
         ${renderVaccinationSection(booking, petDeleted)}
 
@@ -283,77 +363,183 @@
           <div class="panel-body">${renderWeightHistory(weights)}</div>
         </section>`;
 
-      const mrForm = document.getElementById('medicalRecordForm');
-      if (mrForm) {
-        bindCounters(mrForm, ['subjective', 'objective', 'assessment', 'plan'], {
-          subjective: 2000,
-          objective: 2000,
-          assessment: 2000,
-          plan: 2000
+      const completeBtn = document.getElementById("completeBookingBtn");
+      if (completeBtn) {
+        completeBtn.addEventListener("click", async () => {
+          if (completeBtn.disabled) return;
+          const hasMr = Boolean(booking.hasMedicalRecord || existingMr);
+          const baseText =
+            "Xác nhận đã hoàn tất lượt khám? Sau khi hoàn tất, chủ nuôi có thể đánh giá dịch vụ và không thể hoàn tác.";
+          const text = hasMr
+            ? baseText
+            : `${baseText} Bạn chưa ghi bệnh án cho lượt khám này.`;
+          const ok = await Dialog.confirm({
+            title: "Hoàn tất lịch hẹn",
+            text,
+            confirmLabel: "Hoàn tất",
+            cancelLabel: "Giữ lại",
+          });
+          if (!ok) return;
+          completeBtn.disabled = true;
+          try {
+            await Api.patch(
+              `/vet/bookings/${encodeURIComponent(bookingId)}/complete`,
+              {},
+            );
+            Toast.show({
+              title: "Thành công",
+              message: "Đã hoàn tất lịch hẹn.",
+              type: "success",
+            });
+            await loadDetail();
+          } catch (err) {
+            completeBtn.disabled = false;
+            if (err && err.status === 404) {
+              Toast.show({
+                title: "Không tìm thấy",
+                message: err.message || "Không tìm thấy lịch hẹn.",
+                type: "danger",
+              });
+              window.location.href = "vet-bookings.html";
+              return;
+            }
+            Toast.show({
+              title: "Không thể hoàn tất",
+              message: (err && err.message) || "Vui lòng thử lại.",
+              type: "danger",
+            });
+            if (err && err.status === 409) {
+              await loadDetail();
+            }
+          }
         });
+      }
 
-        mrForm.addEventListener('submit', async (e) => {
+      const mrForm = document.getElementById("medicalRecordForm");
+      if (mrForm) {
+        bindCounters(
+          mrForm,
+          ["subjective", "objective", "assessment", "plan"],
+          {
+            subjective: 2000,
+            objective: 2000,
+            assessment: 2000,
+            plan: 2000,
+          },
+        );
+
+        mrForm.addEventListener("submit", async (e) => {
           e.preventDefault();
-          const btn = document.getElementById('mrSubmitBtn');
+          const btn = document.getElementById("mrSubmitBtn");
           btn.disabled = true;
-          showFieldErrors('mr', null);
+          showFieldErrors("mr", null);
+          showFormAlert("mrFormAlert", "");
 
           const payload = {
             subjective: mrForm.subjective.value.trim(),
             objective: mrForm.objective.value.trim(),
             assessment: mrForm.assessment.value.trim(),
-            plan: mrForm.plan.value.trim()
+            plan: mrForm.plan.value.trim(),
           };
+          if (mrForm.nextVisitDate && mrForm.nextVisitDate.value) {
+            payload.nextVisitDate = mrForm.nextVisitDate.value;
+          }
 
           try {
-            await Api.post(`/vet/bookings/${encodeURIComponent(bookingId)}/medical-record`, payload);
-            Toast.show({ title: 'Đã lưu bệnh án', message: 'Bệnh án đã được ghi nhận.', type: 'success' });
+            await Api.post(
+              `/vet/bookings/${encodeURIComponent(bookingId)}/medical-record`,
+              payload,
+            );
+            Toast.show({
+              title: "Đã lưu bệnh án",
+              message: "Bệnh án đã được ghi nhận.",
+              type: "success",
+            });
             loadDetail();
           } catch (err) {
             btn.disabled = false;
             if (err && err.status === 422 && err.errors) {
-              showFieldErrors('mr', err.errors);
-              Toast.show({ title: 'Dữ liệu chưa hợp lệ', message: err.message, type: 'danger' });
+              showFieldErrors("mr", err.errors);
+              Toast.show({
+                title: "Dữ liệu chưa hợp lệ",
+                message: err.message,
+                type: "danger",
+              });
+              return;
+            }
+            if (err && err.status === 409 && err.code === "too_early") {
+              showFormAlert("mrFormAlert", err.message || "Chưa đến giờ hẹn.");
               return;
             }
             if (err && err.status === 409) {
-              Toast.show({ title: 'Không thể lưu bệnh án', message: err.message, type: 'warning' });
+              Toast.show({
+                title: "Không thể lưu bệnh án",
+                message: err.message,
+                type: "warning",
+              });
               loadDetail();
               return;
             }
-            Toast.show({ title: 'Lỗi lưu bệnh án', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });
+            Toast.show({
+              title: "Lỗi lưu bệnh án",
+              message: (err && err.message) || "Vui lòng thử lại.",
+              type: "danger",
+            });
           }
         });
       }
 
-      const vacForm = document.getElementById('vaccinationForm');
+      const vacForm = document.getElementById("vaccinationForm");
       if (vacForm) {
-        bindCounters(vacForm, ['vaccineName', 'batchNo'], { vaccineName: 80, batchNo: 40 });
-        vacForm.addEventListener('submit', async (e) => {
+        bindCounters(vacForm, ["vaccineName", "batchNo"], {
+          vaccineName: 80,
+          batchNo: 40,
+        });
+        vacForm.addEventListener("submit", async (e) => {
           e.preventDefault();
-          const btn = document.getElementById('vacSubmitBtn');
+          const btn = document.getElementById("vacSubmitBtn");
           btn.disabled = true;
-          showFieldErrors('vac', null);
+          showFieldErrors("vac", null);
+          showFormAlert("vacFormAlert", "");
 
           const payload = {
             vaccineName: vacForm.vaccineName.value.trim(),
             administeredOn: vacForm.administeredOn.value,
             nextDueOn: vacForm.nextDueOn.value || null,
-            batchNo: vacForm.batchNo.value.trim()
+            batchNo: vacForm.batchNo.value.trim(),
           };
 
           try {
-            await Api.post(`/vet/bookings/${encodeURIComponent(bookingId)}/vaccinations`, payload);
-            Toast.show({ title: 'Đã ghi mũi tiêm', message: 'Thông tin tiêm chủng đã được cập nhật.', type: 'success' });
+            await Api.post(
+              `/vet/bookings/${encodeURIComponent(bookingId)}/vaccinations`,
+              payload,
+            );
+            Toast.show({
+              title: "Đã ghi mũi tiêm",
+              message: "Thông tin tiêm chủng đã được cập nhật.",
+              type: "success",
+            });
             loadDetail();
           } catch (err) {
             btn.disabled = false;
             if (err && err.status === 422 && err.errors) {
-              showFieldErrors('vac', err.errors);
-              Toast.show({ title: 'Dữ liệu chưa hợp lệ', message: err.message, type: 'danger' });
+              showFieldErrors("vac", err.errors);
+              Toast.show({
+                title: "Dữ liệu chưa hợp lệ",
+                message: err.message,
+                type: "danger",
+              });
               return;
             }
-            Toast.show({ title: 'Lỗi ghi tiêm chủng', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });
+            if (err && err.status === 409 && err.code === "too_early") {
+              showFormAlert("vacFormAlert", err.message || "Chưa đến giờ hẹn.");
+              return;
+            }
+            Toast.show({
+              title: "Lỗi ghi tiêm chủng",
+              message: (err && err.message) || "Vui lòng thử lại.",
+              type: "danger",
+            });
           }
         });
       }
@@ -364,7 +550,7 @@
         rootEl,
         () => Api.get(`/vet/bookings/${encodeURIComponent(bookingId)}`),
         renderDetail,
-        { loading: 'Đang tải hồ sơ khám…' }
+        { loading: "Đang tải hồ sơ khám…" },
       ).catch((err) => {
         if (err && err.status === 404) {
           renderNotFound();

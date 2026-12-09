@@ -278,7 +278,8 @@ function loadPage({ baseUrl, sessionJson, urlSearch = '', initialSessionStorage 
 
   const ctx = {
     console,
-    setTimeout: (fn, ms) => { fn(); }, // fire immediately in tests
+    // Hẹn giờ ngắn chạy ngay trong test; hẹn giờ dài (polling chuông thông báo 60 giây của F6-D) không chạy, tránh vòng lặp vô hạn.
+    setTimeout: (fn, ms) => { if (!ms || ms < 1000) fn(); return 0; },
     clearTimeout: () => {},
     URL,
     URLSearchParams,

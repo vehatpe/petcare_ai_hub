@@ -30,8 +30,10 @@
       <nav class="main-nav" aria-label="Điều hướng chính">
         <a href="../index.html" class="nav-link">Trang chủ</a>
         <a href="provider-services.html" class="nav-link">Dịch vụ của tôi</a>
+        <a href="provider-reviews.html" class="nav-link">Đánh giá</a>
+        <a href="provider-schedule.html" class="nav-link">Giờ làm việc</a>
         <a href="provider-profile.html" class="nav-link active">Hồ sơ cơ sở</a>
-        <a href="provider-vets.html" class="nav-link">Quản lý Bác sĩ</a>
+        <a href="provider-vet-links.html" class="nav-link">Liên kết bác sĩ</a>
       </nav>
       <div class="header-actions">
         <div class="header-account" data-auth-slot="header"></div>
@@ -50,7 +52,7 @@
       </div>
     </section>
 
-    <div class="container" style="padding-bottom: 72px;">
+    <div class="container u-pb-page">
       <div id="profileContainer"></div>
     </div>
   </main>
@@ -65,7 +67,7 @@
             </div>
             <span>PetCare AI Hub</span>
           </div>
-          <p class="footer-tagline">Nền tảng quản trị và kết nối y tế thú cưng tiêu chuẩn cao.</p>
+          <p>Nền tảng quản trị và kết nối y tế thú cưng tiêu chuẩn cao.</p>
         </div>
         <div class="footer-col">
           <h5>Tài khoản</h5>
@@ -75,8 +77,10 @@
           <h5>Quản lý cơ sở</h5>
           <ul class="footer-links">
             <li><a href="provider-services.html">Dịch vụ của tôi</a></li>
+            <li><a href="provider-reviews.html">Đánh giá</a></li>
+            <li><a href="provider-schedule.html">Giờ làm việc</a></li>
             <li><a href="provider-profile.html">Hồ sơ cơ sở</a></li>
-            <li><a href="provider-vets.html">Quản lý Bác sĩ</a></li>
+            <li><a href="provider-vet-links.html">Liên kết bác sĩ</a></li>
             <li><a href="../index.html">Trang chủ</a></li>
           </ul>
         </div>
@@ -100,6 +104,7 @@
   <script src="../js/config/api.config.js"></script>
   <script src="../js/services/auth.service.js"></script>
   <script src="../js/components/auth-gate.js"></script>
+  <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/provider-profile.js"></script>
 </body>

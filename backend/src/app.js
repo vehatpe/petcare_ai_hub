@@ -8,6 +8,7 @@ const { notFoundHandler, createErrorHandler } = require('./middlewares/error');
 const { createRouter } = require('./routes');
 const { createAuthService } = require('./services/auth.service');
 const { createCatalogService } = require('./services/catalog.service');
+const { createReviewService } = require('./services/review.service');
 const { createPetService } = require('./services/pet.service');
 const { createHealthService } = require('./services/health.service');
 const { createBookingService } = require('./services/booking.service');
@@ -16,8 +17,13 @@ const { createAiRagService } = require('./services/ai-rag.service');
 const { createChatService } = require('./services/chat.service');
 const { createAdminService } = require('./services/admin.service');
 const { createProviderService } = require('./services/provider.service');
+const { createProviderScheduleService } = require('./services/provider-schedule.service');
+const { createVetScheduleService } = require('./services/vet-schedule.service');
+const { createVetLinkService } = require('./services/vet-link.service');
 const { createStorageService } = require('./services/storage.service');
+const { createVetDocumentService } = require('./services/vet-document.service');
 const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
+const { createNotificationService } = require('./services/notification.service');
 
 /**
  * @param {{models:object, config:object, ai:{embed:Function, generate:Function}, storageService?:object, clock?:()=>Date, logger?:object}} deps
@@ -48,6 +54,11 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
 
   const resolvedStorage = storageService || createStorageService({ config });
   const deps = { models, config, clock, storageService: resolvedStorage, logger };
+  // Thông báo trong ứng dụng: dựng TRƯỚC mọi service nghiệp vụ để chúng nhận qua DI (thiếu thì no-op).
+  const notificationService = createNotificationService(deps);
+  deps.notificationService = notificationService;
+  const vetDocumentService = createVetDocumentService(deps);
+  deps.vetDocumentService = vetDocumentService;
   const chatService = createChatService(deps);
   const aiRagService = createAiRagService({ ...deps, ai, chatService });
   const services = {
@@ -56,11 +67,17 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
     petService: createPetService(deps),
     healthService: createHealthService(deps),
     bookingService: createBookingService(deps),
+    reviewService: createReviewService(deps),
     dashboardService: createDashboardService(deps),
     chatService,
     aiRagService,
     adminService: createAdminService(deps),
     providerService: createProviderService(deps),
+    providerScheduleService: createProviderScheduleService(deps),
+    vetScheduleService: createVetScheduleService(deps),
+    vetLinkService: createVetLinkService(deps),
+    vetDocumentService,
+    notificationService,
     storageService: resolvedStorage,
     knowledgeReviewService: createKnowledgeReviewService({ ...deps, aiRagService })
   };

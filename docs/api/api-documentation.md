@@ -50,7 +50,7 @@ Các tầng rate limiter được tách riêng:
 ## Auth
 | Method | Path | Body | Kết quả |
 |---|---|---|---|
-| POST | `/auth/register` | `{role:"customer"|"provider", fullName, email, phone, password, orgName?, orgType?, orgArea?, licenseNo?, taxCode?}` | 201 `{user, token}` (customer) hoặc `{user, token:null}` (provider, status `pending`). Với provider: bắt buộc `orgName` (≤ 150 ký tự), `orgType` (clinic/spa/hotel/emergency) và `orgArea` (≤ 100 ký tự); `licenseNo` (≤ 50 ký tự chữ, số, khoảng trắng, `/ - .`) và `taxCode` (10 hoặc 13 chữ số) là tùy chọn. vet/admin không tự đăng ký (role khác gửi legal info → 422). Không lộ giấy tờ trong `user` trả về. |
+| POST | `/auth/register` | `{role:"customer"|"provider"|"vet", fullName, email, phone, password, orgName?, orgType?, orgArea?, licenseNo?, taxCode?}` | 201 `{user, token}` (customer) hoặc `{user, token:null}` (provider, status `pending`). Với provider: bắt buộc `orgName` (≤ 150 ký tự), `orgType` (clinic/spa/hotel/emergency) và `orgArea` (≤ 100 ký tự); `licenseNo` (≤ 50 ký tự chữ, số, khoảng trắng, `/ - .`) và `taxCode` (10 hoặc 13 chữ số) là tùy chọn. admin không tự đăng ký. **Bác sĩ độc lập (`role:"vet"`, B3d):** bắt buộc `licenseNo` (cùng chuẩn hóa như provider) và `orgArea` (≤ 100); gửi `orgName`/`orgType`/`taxCode` → 422. Kết quả `{user, token:null}`, `status:'pending'`, `providerId:null`; giấy phép không xuất hiện trong `user`. Đăng nhập khi `pending`/`rejected` → 403 `pending`/`rejected` (thông điệp trung tính cho bác sĩ). Role khác gửi legal info → 422. Không lộ giấy tờ trong `user` trả về. |
 | POST | `/auth/login` | `{identifier, password, remember?}` | 200 `{user, token}`; sai thông tin/không tồn tại → `401 credentials` (thông báo chung). Sau khi mật khẩu đúng: nếu `pending` → `403 pending`, nếu `rejected` → `403 rejected` (kèm `RejectReason` nếu có), nếu `disabled` → `403 disabled`. Phản hồi 200 kèm `providerId`, `orgArea` và `mustChangePassword`. |
 | GET | `/auth/me` | – | 200 `{user}`; 401 nếu token sai/hết hạn. Phản hồi kèm `providerId`, `orgArea` và `mustChangePassword`. |
 | PUT | `/auth/me` | `{fullName?, phone?}` (cập nhật từng phần) | 200 `{user}` (cùng hình dạng `GET /auth/me`, có `avatarUrl`; không có `token` mới). Mọi vai trò đã đăng nhập tự sửa hồ sơ của mình (không có tham số id). `fullName` cắt/gộp khoảng trắng, 2–100 ký tự; `phone` chuẩn hóa về `0xxxxxxxxx` (cùng quy tắc/thông điệp như đăng ký). Trường vắng mặt giữ nguyên; `null`/rỗng → 422. Trường khác (`email`, `role`, `orgName`…) → 422 `errors.<trường>` "Trường này không thể thay đổi tại đây."; body không có trường hợp lệ → 422 `errors.body` "Không có thông tin nào để cập nhật.". Giá trị sau chuẩn hóa không đổi → 200, không ghi DB/AuditLog. SĐT của tài khoản khác → 409 `duplicate` + `errors.phone` (kể cả khi đua nhau, nhờ unique index `UX_Users_Phone`). Không đổi `TokenVersion`: token hiện tại vẫn dùng được. Không đổi được email (xác minh email ngoài phạm vi). Lỗi khác: 401 chưa đăng nhập; 403 `must_change_password` nếu chưa đổi mật khẩu lần đầu (cổng hiện có); 429 `rate_limited`. `AuditLog`: `profile_updated`/`user`, `detail` chỉ liệt kê tên trường đã đổi (không ghi họ tên/SĐT). |
@@ -87,7 +87,7 @@ Mọi endpoint yêu cầu xác thực (`Authorization: Bearer <jwt>`) và tài k
 | Method | Path | Query / Body | Kết quả & Quy tắc |
 |---|---|---|---|
 | GET | `/admin/users?status=&role=&q=&page=&limit=` | Query: `status` (active/pending/disabled/rejected), `role` (customer/provider/vet/admin), `q` (tìm kiếm theo tên, email, SĐT), `page` (số nguyên ≥ 1, mặc định 1), `limit` (số nguyên ≥ 1, mặc định 20, tối đa 50). | 200 `data: { users: User[] }`, `meta: { page, limit, total, totalPages }` ở cấp ngoài. Với dòng provider trả thêm `licenseNo`, `taxCode`, `hasLegalInfo`. Với provider ĐÃ DUYỆT (có `providerId`): `orgName`/`orgType`/`orgArea` lấy từ bảng `Providers` (hồ sơ hiện hành) và có thêm `facility: { address, phone, description, licenseNo, taxCode, isActive, updatedAt }` (trường chưa nhập = `null`; `phone` là SĐT CƠ SỞ, khác `phone` của tài khoản). Provider `pending`/`rejected` không có khóa `facility` và vẫn dùng ảnh chụp lúc đăng ký (`Users.Org*`). `Cache-Control: no-store`. Không rò rỉ trường nhạy cảm (`passwordHash`, `tokenVersion`). |
-| POST | `/admin/users/:id/approve` | Body: `{ area? }` (bắt buộc nếu tài khoản provider chưa có `orgArea`). | 200 `{ id, role, status: "active", providerId, orgArea, approvedBy, approvedAt }`. Chạy trong 1 transaction: tạo dòng `Providers` (slug từ `orgName` duy nhất ≤ 50 ký tự, `isActive=1`), cập nhật `Users.ProviderId`, `Status='active'`, `ApprovedBy/At`, ghi `AuditLog`. Chỉ áp dụng cho `provider` `pending` (duyệt lặp → 409 `conflict`, thiếu area → 422 `validation`). |
+| POST | `/admin/users/:id/approve` | Body: `{ area? }` (bắt buộc nếu tài khoản provider chưa có `orgArea`). | 200 `{ id, role, status: "active", providerId, orgArea, approvedBy, approvedAt }`. Chạy trong 1 transaction: tạo dòng `Providers` (slug từ `orgName` duy nhất ≤ 50 ký tự, `isActive=1`), cập nhật `Users.ProviderId`, `Status='active'`, `ApprovedBy/At`, ghi `AuditLog`. Chỉ áp dụng cho `provider` `pending` (duyệt lặp → 409 `conflict`, thiếu area → 422 `validation`). **B3d:** áp dụng cả cho `vet` `pending` có `ProviderId` NULL → `active`, không tạo `Providers`, không cần `area`, audit `approve_vet` (detail null); vet đã có `ProviderId` hoặc không `pending` → 409; role khác provider/vet → 400 `invalid_role`. `reject` cần `reason`, audit `reject_vet` cho vet. `GET /admin/users?role=vet&status=pending` trả thêm `licenseNo` và `orgArea` (chỉ admin). |
 | POST | `/admin/users/:id/reject` | Body: `{ reason }` (bắt buộc, tối đa 200 ký tự). | 200 `{ id, status: "rejected", rejectReason }`. Chỉ áp dụng cho user `pending` (không áp dụng cho `admin`). Ghi `AuditLog`. Từ chối là kết thúc vòng đời. |
 | POST | `/admin/users/:id/disable` | – | 200 `{ id, status: "disabled" }`. Chỉ áp dụng cho tài khoản `active`. Khóa `provider` sẽ cùng transaction khóa toàn bộ `vet` thuộc cơ sở đó và đặt `Providers.IsActive = 0`. Ràng buộc: Admin không tự khóa mình (403); không được khóa Admin `active` cuối cùng (403). Ghi `AuditLog`. |
 | POST | `/admin/users/:id/enable` | – | 200 `{ id, status: "active" }`. Chỉ áp dụng cho tài khoản `disabled`. Mở khóa `provider` chỉ khôi phục provider và đặt `Providers.IsActive = 1` (các `vet` vẫn disabled, cần mở khóa riêng). Ghi `AuditLog`. |
@@ -183,12 +183,18 @@ Quy tắc trạng thái tiêm: với mỗi `vaccineName` chỉ tính mũi có `a
 |---|---|---|
 | GET | `/bookings` | **Thay đổi hợp đồng (S18):** Query: `page`, `limit`, `scope?` (`all` \| `upcoming` \| `history`), `petId?` (GUID). Trả `data: { items: Booking[] }` + `meta` cấp ngoài. `scope=all` sắp nhóm "sắp tới" (`pending`/`confirmed` và ngày/giờ >= hiện tại theo `APP_TIMEZONE`) tăng dần trước, sau đó nhóm lịch sử giảm dần. |
 | POST | `/bookings` | `{petId, serviceId, date, time, notes?}` → 201 `Booking` status `pending`. Kiểm tra: bé thuộc chủ; dịch vụ còn hoạt động; ngày không ở quá khứ; `time` thuộc khung giờ; còn chỗ (`SlotCapacity`); bé không trùng giờ → 409 `conflict` với `errors.time`. |
+| GET | `/bookings/:id/transfer-options` | **B3c** (Customer, chủ lịch). Trả `{ transferable, reason, transferCount, maxTransfers, branches[] }`. `reason` ∈ `null` \| `status` \| `too_late` \| `limit` \| `no_branches`. `branches[]` = cơ sở **cùng chuỗi** (`COALESCE(ParentProviderId, ProviderId)`), đang hoạt động, không mẫu, khác cơ sở hiện tại, kèm dịch vụ **cùng `category`** còn hoạt động: chỉ `providerId, name, area, isCurrent, services[{id,name,category,priceVnd,unit}]` (không SĐT/email/địa chỉ/giấy phép). Lịch của người khác/không tồn tại → 404 |
+| POST | `/bookings/:id/transfer-branch` | **B3c** (Customer, chủ lịch). Body `{ serviceId, date, time, preferredVetId? }`. Giữ nguyên `BookingId`/`BookingCode`; đổi `ProviderId`, `ServiceId`, `ServiceName`, `ProviderLabel`, `PriceVnd` (snapshot giá mới), ngày/giờ; `Status` về `pending` (chi nhánh mới xác nhận lại), `VetId = NULL`, `ConfirmedAt = NULL`, `PreferredVetId` = bác sĩ mới hoặc `NULL`. Ghi `Booking_Transfers` + `AuditLog` (`booking_transfer`, `targetType=booking`, `targetId=BookingId`, detail `{from,to}`) trong cùng transaction. → 200 `Booking` (+ `transferCount`, `transferredFrom`, `transfer.{fromProviderName,toProviderName}`) |
 | PATCH | `/bookings/:id/cancel` | Customer hủy (`pending` hoặc `confirmed` còn ≥ 2 giờ) hoặc Provider hủy (lý do 3–300 ký tự) → `Booking` status `cancelled` |
 | PATCH | `/bookings/:id/confirm` | Provider xác nhận lịch `pending` → `confirmed` (409 `slot_passed` nếu đã qua giờ) |
 | PATCH | `/bookings/:id/complete` | Provider hoàn tất lịch `confirmed` → `completed` (409 `too_early` nếu chưa tới giờ) |
 | PATCH | `/bookings/:id/no-show` | Provider ghi vắng mặt `confirmed` → `no_show` (409 `too_early` nếu chưa tới giờ) |
 | PATCH | `/bookings/:id/vet` | Provider gán/đổi/bỏ gán (`vetId: uuid \| null`) cho lịch `pending\|confirmed` (409 `already_recorded` nếu Vet cũ đã ghi bệnh án) |
 | GET | `/provider/bookings` | Provider xem lịch cơ sở mình (`status`, `date`, `from`/`to` ≤ 92 ngày, `vetId`, `q`; tối đa 200 dòng). Trả về `data = { items: [...], summary: { pending, confirmed, completed, cancelled, no_show } }` |
+
+> **Chuyển chi nhánh (B3c):** tối đa **2 lần/lịch**; chỉ `pending`/`confirmed` chưa có bệnh án; `confirmed` sát giờ < `BOOKING_CANCEL_WINDOW_HOURS` bị chặn. Mã lỗi: `not_transferable` (409: sai trạng thái/đã có bệnh án), `transfer_too_late` (409), `transfer_limit` (409), tái dùng `slot_closed`, `vet_unavailable`, `vet_slot_taken` (409). `422` kèm `errors.serviceId|date|time|preferredVetId` (gồm: chính cơ sở hiện tại, khác chuỗi, khác loại dịch vụ, bác sĩ không thuộc cơ sở đích, ngày/giờ đã qua); đích không khả dụng (dịch vụ/cơ sở ngừng, mẫu, không tồn tại) → `404`. Đủ chỗ/thú cưng trùng giờ → `409` với `errors.time`. Hai yêu cầu đồng thời: đúng một yêu cầu thành công (yêu cầu còn lại `409`/`422`). Khách thấy `transferCount` + `transferredFrom{providerId,providerName,at}`; Provider (cơ sở mới) thấy `transferredFrom` trong `GET /provider/bookings`; cơ sở cũ không còn truy cập lịch (404). Bảng mới: `Booking_Transfers` (migration 017).
+>
+> **Trang giao diện sử dụng (B3c-FE):** `customer-dashboard.html` (`GET /bookings/:id/transfer-options`, `POST /bookings/:id/transfer-branch`, cùng `GET /services/:id/slots` và `GET /services/:id/vets` của dịch vụ đã chọn; đọc `transferredFrom` trong `GET /bookings`) và `provider-bookings.html` (đọc `transferredFrom` trong `GET /provider/bookings`). Không đổi API.
 
 > **Mã lỗi nghiệp vụ C2:** `invalid_transition` (409), `cancel_window` (409), `slot_passed` (409), `too_early` (409), `facility_inactive` (409), `already_recorded` (409).
 
@@ -265,7 +271,7 @@ Các điểm hợp đồng chưa nói rõ; backend chọn cách hiểu đơn gi�
 - `409 invalid_transition`: chuyển trạng thái không hợp lệ ngoài máy trạng thái 5×5.
 - `409 cancel_window`: Customer hủy lịch `confirmed` sát giờ hơn `BOOKING_CANCEL_WINDOW_HOURS` (mặc định 2h theo `Asia/Ho_Chi_Minh`).
 - `409 slot_passed`: Provider xác nhận lịch khi đã qua giờ hẹn.
-- `409 too_early`: Provider đánh dấu `complete` hoặc `no-show` khi chưa đến giờ hẹn.
+- `409 too_early`: Provider đánh dấu `complete` hoặc `no-show`, hoặc Vet ghi bệnh án (`POST /vet/bookings/:id/medical-record`) / tiêm chủng (`POST /vet/bookings/:id/vaccinations`) khi chưa đến giờ hẹn.
 - `409 already_recorded`: Vet ghi bệnh án lần thứ hai cho cùng một booking.
 - `403 facility_inactive`: Cơ sở không ở trạng thái `active` khi thao tác.
 
@@ -526,8 +532,9 @@ Request body:
 - Kiểm thử smoke F-2 trên SQL Server thật: `node backend/scripts/smoke-knowledge-review.js`.
 - Tài liệu chi tiết về luồng ingest và revision: `docs/knowledge-review.md`.
 
-### `GET /vet/overview` (S33 — F-3)
+### `GET /vet/overview` (S33 — F-3; V0 mở rộng)
 - **Quyền:** `vet` (`Cache-Control: no-store`).
+- **V0 — trường mới (không phá hợp đồng cũ):** `facilities` = các liên kết `Vet_Facilities.Status='active'` của bác sĩ (`providerId`, `name`, `isActive`), sắp theo `DecidedAt` tăng dần rồi `ProviderId`; `pendingLinkCount` = số liên kết đang `pending`. `facility` vẫn là **cơ sở chính** (`Users.ProviderId`) và là `null` với bác sĩ độc lập — giao diện dùng `facilities`, không dùng `facility`, để biết bác sĩ đang làm ở đâu.
 - **Response `200`:**
 ```json
 {
@@ -536,6 +543,8 @@ Request body:
     "today": "2026-12-01",
     "vet": { "name": "BS. Minh" },
     "facility": { "id": "...", "name": "Phòng khám PetCare", "isActive": true },
+    "facilities": [{ "providerId": "...", "name": "Phòng khám PetCare", "isActive": true }],
+    "pendingLinkCount": 0,
     "bookings": {
       "today": { "pending": 0, "confirmed": 1, "completed": 0, "cancelled": 0, "no_show": 0, "total": 1 },
       "upcoming7Days": 2,
@@ -598,3 +607,270 @@ Request body:
 - Lỗi: 401 chưa đăng nhập; 403 không phải provider hoặc tài khoản chưa `active`; 404 tài khoản chưa gắn cơ sở hoặc không tìm thấy cơ sở.
 
 **Nguồn dữ liệu hồ sơ cơ sở.** `Users.OrgName/OrgType/OrgArea` (và `LicenseNo/TaxCode`) chỉ là ảnh chụp lúc đăng ký. Sau khi Admin duyệt, bảng `Providers` là nguồn sự thật cho tên, khu vực, loại hình, địa chỉ, SĐT cơ sở, mô tả, số giấy phép, mã số thuế; `GET /admin/users` (khối `facility`) và `GET /auth/me` của provider đọc từ đây. `Users.Phone` là SĐT TÀI KHOẢN (đăng nhập/liên hệ chủ tài khoản), khác `Providers.Phone` là SĐT CƠ SỞ hiển thị cho khách; hai số độc lập.
+
+
+---
+
+## Lịch làm việc & Ngày nghỉ cơ sở (S34 — Giai đoạn F-4)
+
+- `GET /provider/schedule` *(role: `provider`)*: Trả `{ custom, slotTimes, weekly: [{ weekday: 1..7, label, slots }], daysOff: [{ id, date, reason }], limits: { reasonMax: 200, daysOffMax: 200, horizonDays: 365 } }`. Khi `custom = false`, mọi thứ trả toàn bộ `TIME_SLOTS`. (Giao diện `provider-schedule.html` dùng các endpoint S34/S37; `booking.html` hiển thị `note` của `slots`; `vet-booking.html` xử lý mã `too_early`.)
+- `PUT /provider/schedule` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ custom: boolean, weekly?: [{ weekday, slots }] }`. Thay thế nguyên tử lịch tuần; cho phép `custom = true` với tất cả `slots` rỗng (đóng cửa hoàn toàn). Đổi lịch tuần không hủy/di chuyển lịch hẹn đã có. Ghi `AuditLog` `schedule_updated`.
+- `GET /provider/schedule` *(role: `provider`)*: Trả `{ custom, slotTimes, weekly: [{ weekday, label, slots }], daysOff: [{ id, date, mode, slots, reason }], limits: { reasonMax: 200, daysOffMax: 200, horizonDays: 365, rangeMaxDays: 60 } }`. Ngoại lệ (`daysOff`) luôn ghi đè lịch tuần cho đúng ngày đó (`mode='closed'` đóng cả ngày; `mode='custom'` chỉ mở các khung trong `slots`, bất kể lịch tuần). `reason` là thông tin công khai (khách thấy khi đặt lịch).
+- `POST /provider/days-off` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ date }` hoặc `{ from, to }` (tối đa `rangeMaxDays = 60` ngày/lần), `mode?: 'closed'|'custom'` (mặc định `'closed'`), `slots?` (bắt buộc & ≥ 1 khung thuộc `TIME_SLOTS` khi `custom`), `reason?` (≤ 200 ký tự, công khai). Tất cả-hoặc-không-gì trong một transaction; trùng bất kỳ ngày nào → `409 day_off_exists`; vượt `200` ngày sắp tới → `409 limit_reached`. Trả `201` `{ created, dayOff, affectedBookings, affectedByDate }`. Không tự hủy lịch hẹn hiện có. Ghi 1 dòng `AuditLog` `day_off_added` (Detail không chứa `reason`).
+- `PUT /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Body `{ mode, slots?, reason? }` (không đổi ngày). Ngày đã qua → `409 day_off_past`; không thuộc cơ sở → `404`. Trả `{ dayOff, affectedBookings }`. Ghi `AuditLog` `day_off_updated`.
+- `DELETE /provider/days-off/:id` *(role: `provider`, cổng cơ sở `facility_inactive`)*: Xóa ngày ngoại lệ thuộc cơ sở của người gọi (`404` nếu không tồn tại hoặc thuộc cơ sở khác). Ghi `AuditLog` `day_off_removed`.
+- `GET /services/:id/slots?date=YYYY-MM-DD`: Mỗi phần tử trả `{ time, available, reason, note }` (`note` = lý do ngoại lệ ngày đó hoặc `null`).
+- `GET /services/:id/slots?date=`: Mỗi phần tử trả `{ time, available, reason }` với `reason` là `null` hoặc `'day_off' | 'closed' | 'past' | 'full'` (ưu tiên `day_off > closed > past > full`).
+- `POST /bookings`: Nếu khung giờ đóng hoặc ngày nghỉ, trả `409` với mã `slot_closed`.
+
+---
+
+## Đánh giá sau dịch vụ (S36 — Giai đoạn F-4)
+
+- **Trang giao diện sử dụng (S39):** `customer-dashboard.html` (`POST /bookings/:id/review`), `providers.html` (`GET /providers/:id/reviews`), `services.html` (`providerRatingAvg`/`providerRatingCount`), `provider-reviews.html` (`GET /provider/reviews`).
+
+- **Quy tắc chung:** Chỉ chủ của lịch hẹn ở trạng thái `completed`, không phải cơ sở mẫu (`IsSample = 0`), có `ProviderId`, và còn trong **30 ngày** kể từ `BookingDate` (tính theo `APP_TIMEZONE`: ngày thứ 30 còn được, ngày thứ 31 hết hạn) mới được đánh giá. Mỗi lịch hẹn tối đa **1** đánh giá; không hỗ trợ sửa hoặc xóa (không có `PUT`/`DELETE`). Tên người đánh giá hiển thị công khai được rút gọn (`"Nguyễn Văn An"` → `"Nguyễn A."`, 1 từ giữ nguyên, rỗng → `"Ẩn danh"`), không lộ email, SĐT hay `userId`.
+- `POST /bookings/:id/review` *(role: `customer`, `uuidParam('id')`)*: Body `{ rating: 1..5, comment?: string }` (`comment` trim, tối đa 500 ký tự, rỗng → `null`). Trả `201` `{ review: { id, bookingId, rating, comment, createdAt } }`. Ghi `AuditLog` `review_created` (`Detail` JSON chỉ gồm `{ rating }`, không chứa `comment`).
+  - Lỗi: `422` (`errors.rating` / `errors.comment`); `404` nếu lịch không tồn tại hoặc không thuộc người gọi; `409` với mã `not_reviewable` (cơ sở mẫu / thiếu `ProviderId`), `not_completed` (trạng thái ≠ `completed`), `review_window_closed` (quá 30 ngày), `already_reviewed` (đã có đánh giá).
+- `GET /providers/:id/reviews` *(công khai, phân trang `page`/`limit`, mới nhất trước)*: Trả `data: { summary: { avg, count }, items: [{ id, rating, comment, reviewerName, createdAt }] }` và `meta` cấp ngoài. `avg` làm tròn 1 chữ số thập phân, `null` khi `count = 0`. Cơ sở không tồn tại hoặc `IsActive = 0` → `404`; cơ sở mẫu → `200` với `avg = null, count = 0`.
+- `GET /provider/reviews` *(role: `provider`, `Cache-Control: no-store`, phân trang `page`/`limit`)*: Cùng cấu trúc, chỉ trả đánh giá của cơ sở người gọi, mỗi item thêm `bookingCode` và `serviceName`.
+- **Trường cộng thêm (tương thích ngược):**
+  - `GET /providers`: mỗi cơ sở thêm `ratingAvg` (số hoặc `null`) và `ratingCount` (cơ sở mẫu: `null`/`0`).
+  - `GET /services`: mỗi dịch vụ thêm `providerRatingAvg` và `providerRatingCount` (cơ sở mẫu: `null`/`0`).
+  - `GET /bookings` *(customer)*: mỗi lịch hẹn thêm `review: null | { id, rating, comment, createdAt }` và `canReview: boolean`.
+
+
+---
+
+## S40 — Bác sĩ hoàn tất lịch hẹn & Cờ `awaitingClose`
+
+- **`PATCH /api/v1/vet/bookings/:id/complete`** (role: `vet`):
+  - Hoàn tất lịch hẹn `confirmed` đã đến/quá giờ hẹn (`minutesUntil <= 0`) được gán cho bác sĩ gọi API.
+  - Lỗi: `404` (không tồn tại hoặc của bác sĩ khác), `409 facility_inactive`, `409 invalid_transition` (pending / đã kết thúc), `409 too_early` (chưa đến giờ hẹn).
+  - Trả về DTO chi tiết lịch hẹn kiểu bác sĩ (`awaitingClose: false`).
+- **Cờ `awaitingClose` (`boolean`)**:
+  - Có mặt trong DTO item của `GET /api/v1/provider/bookings`, `GET /api/v1/vet/bookings`, `GET /api/v1/vet/bookings/:id` và kết quả các thao tác chuyển trạng thái provider/vet. Không có trong DTO customer.
+  - `GET /api/v1/provider/overview` và `GET /api/v1/vet/overview` bổ sung trường `awaitingClose` (số lượng lịch `confirmed` đã đến/quá giờ hẹn).
+- **Bộ lọc `awaitingClose=1`**:
+  - Hỗ trợ trên `GET /api/v1/provider/bookings?awaitingClose=1` và `GET /api/v1/vet/bookings?awaitingClose=1`. Giá trị khác `1` trả `422` (`errors.awaitingClose`).
+
+
+---
+
+## B1 — Chuỗi chi nhánh & Liên kết bác sĩ–cơ sở
+
+- **`PATCH /api/v1/admin/providers/:id/parent`** (role: `admin`):
+  - Body: `{ parentProviderId: string | null }`.
+  - Lỗi: `404` (cơ sở không tồn tại), `422` (`errors.parentProviderId`: tự trỏ / cha không tồn tại / thiếu trường), `409 sample_provider`, `409 chain_depth` (tối đa 2 cấp), `409 chain_has_branches` (đang có chi nhánh con).
+- **`GET /api/v1/admin/providers/:id/branches`** (role: `admin`): danh sách chi nhánh con `[{ providerId, name, isActive }]`.
+- **`GET /api/v1/admin/providers?q=&chain=&page=&limit=`** (role: `admin`; B3b — danh sách cơ sở kèm thông tin chuỗi, chỉ đọc, không ghi `AuditLog`):
+  - Query: `q` (tùy chọn, tối đa 100 ký tự; tìm không phân biệt hoa thường theo `Name` hoặc `ProviderId`; ký tự `%`, `_`, `[` được escape nên chỉ khớp nguyên văn); `chain` ∈ `all` (mặc định) | `root` (không có cơ sở cha) | `branch` (có cơ sở cha) | `standalone` (không cha, không chi nhánh) | `parent` (là cha của ≥ 1 chi nhánh); `page`, `limit` như `GET /admin/users` (`limit` mặc định 20, tối đa 50).
+  - `200`: `data: { items: [{ providerId, name, area, isActive, isSample, parentProviderId, parentName, branchCount }] }`, `meta: { page, limit, total, totalPages }` ở cấp ngoài. Sắp xếp ổn định `Name ASC, ProviderId ASC`. `Cache-Control: no-store`.
+  - **KHÔNG có dữ liệu pháp lý/liên hệ**: không trả `licenseNo`, `taxCode`, SĐT, email, địa chỉ chi tiết, đường dẫn giấy phép hay `OwnerUserId`.
+  - Lỗi: `422` (`errors.chain` giá trị không hợp lệ; `errors.q` dài quá 100 ký tự; `errors.page`/`errors.limit`), `401` không token, `403` không phải `admin`.
+  - Trang dùng endpoint này: `admin-providers.html` (cùng `PATCH …/parent` và `GET …/branches` để gán / đổi / gỡ chuỗi và xem chi nhánh).
+- **Liên kết bác sĩ (`vet`)**:
+  - `GET /api/v1/vet/facilities`: danh sách cơ sở liên kết (`providerId, providerName, status, isPrimary, isActive, requestedAt, decidedAt`; `isActive` = cơ sở đang hoạt động, `false` khi cơ sở bị khóa — trang lịch ẩn cơ sở này).
+  - `POST /api/v1/vet/facilities/requests` body `{ providerId }` → `201`. Lỗi: `404`, `409 link_pending`, `409 link_exists`, `409 too_many_requests` (tối đa 10 pending).
+  - `POST /api/v1/vet/facilities/:id/leave` → `200`. Lỗi: `404`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`.
+- **Duyệt liên kết (`provider`)**:
+  - `GET /api/v1/provider/vet-links?status=&page=&limit=`: danh sách bác sĩ liên kết. Mỗi dòng: `vetId, vetName, status, isPrimary, requestedAt, decidedAt, licenseNo, area` (số CCHN và khu vực, **mọi** trạng thái — để cơ sở thẩm định yêu cầu) và `email, phone` **chỉ khi `status='active'`** (trạng thái khác trả `null`). Không trả mật khẩu/ngày sinh/giấy tờ nào khác. DTO bác sĩ công khai (`GET /services/:id/vets`) và DTO khách **không** có `licenseNo`.
+  - `GET /api/v1/provider/vet-links/:vetId/schedule` (V0, chỉ đọc, không ghi `AuditLog`): giờ làm của bác sĩ **chỉ tại cơ sở của người gọi**. Liên kết phải thuộc cơ sở này và `active`, ngược lại `404` (không phân biệt "không tồn tại" và "của cơ sở khác"). Response `200`: `{ vetId, vetName, custom, weekly: [{ weekday 1..7, label, slots: ["HH:mm"] }], absences: [{ fromDate, toDate, mode }] }`. `weekly` là lịch **hiệu lực**: `custom=false` → theo lịch cơ sở; `custom=true` → khung giờ riêng của bác sĩ giao với giờ mở cửa cơ sở (đúng quy tắc `isVetSlotOpen`). `absences` chỉ gồm khoảng ngày + chế độ (`closed`|`custom`) còn hiệu lực từ hôm nay (`toDate ≥ hôm nay` theo `config.timezone`); **không** trả lý do vắng hay khung giờ vắng.
+  - `POST /api/v1/provider/vet-links/:vetId/approve|reject|remove`: `409 facility_inactive`, `409 invalid_transition`, `409 primary_link`, `409 has_active_bookings`, `404`.
+- **Chỉ mục toàn cục bác sĩ**: `PATCH /api/v1/bookings/:id/vet` trả `409 vet_slot_taken` nếu bác sĩ đã có lịch khác cùng ngày giờ.
+
+---
+
+## Giai đoạn F-5 (B2): Lịch làm việc & lịch vắng bác sĩ, chọn bác sĩ khi đặt lịch
+
+### Quy ước giữ chỗ bác sĩ
+Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId) = X` và `Status NOT IN ('cancelled', 'no_show')`. Khi cơ sở gán `VetId` khác `PreferredVetId`, bác sĩ ưu tiên được nhả chỗ.
+
+### Lịch làm việc & lịch vắng của bác sĩ (`vet`)
+- `GET /api/v1/vet/schedule?providerId=` (mặc định cơ sở chính; bác sĩ độc lập không có cơ sở chính → liên kết `active` đầu tiên theo `DecidedAt` tăng dần rồi `ProviderId`, không có liên kết `active` → `404` code `no_active_link`; `providerId` chưa liên kết `active` → `404`): trả `{ providerId, providerName, custom, weekly, facilityWeekly, absences, limits }`.
+- `GET /api/v1/vet/schedule/overview` (F-8, chỉ `vet` đang `active`, chỉ đọc, không audit): lịch của bác sĩ ở MỌI cơ sở đang hoạt động để giao diện phân màu và hiện giờ trực chéo. Trả `{ facilities: [{ providerId, name, isPrimary, custom, weekly: [{ weekday, slots }], openWeekly: [{ weekday, slots }] }], absences: [{ fromDate, toDate, mode }] }`. `weekly` = lịch hiệu lực = (`custom` ? khung bác sĩ đã bật : giờ mở cửa) GIAO giờ mở cửa cơ sở; `openWeekly` = giờ mở cửa; 7 phần tử thứ 1..7, `slots` theo thứ tự khung giờ hệ thống. Thứ tự cơ sở = `DecidedAt` tăng dần rồi `ProviderId` (ổn định; giao diện gán màu theo thứ tự này). Cơ sở `IsActive = 0` bị loại; không có liên kết `active` còn hoạt động → `200` `{ facilities: [], absences: [] }`. `absences` chỉ có khoảng ngày + chế độ từ hôm nay, KHÔNG có lý do và KHÔNG có danh sách khung giờ. Số truy vấn không tăng theo số cơ sở.
+- `PUT /api/v1/vet/schedule`: body `{ providerId?, custom: boolean, weekly?: [{ weekday: 1..7, slots: ['HH:MM'] }] }`. Khi `custom: false`, xóa lịch riêng và theo lịch cơ sở. Không có `providerId` và không có cơ sở chính (bác sĩ độc lập) → `422` `errors.providerId`. Trả thêm `conflictsWithFacility` và `affectedBookings`.
+- `POST /api/v1/vet/absences`, `PUT /api/v1/vet/absences/:id`, `DELETE /api/v1/vet/absences/:id`: body `{ from, to, mode: 'closed'|'custom', slots?: ['HH:MM'], reason? }`. Giới hạn: `from..to` ≤ 60 ngày, trong 365 ngày, tối đa 200 bản ghi/bác sĩ, `reason` ≤ 200 ký tự. Lịch vắng áp dụng cho mọi cơ sở của bác sĩ.
+
+### Công khai: danh sách bác sĩ & khung giờ trống theo dịch vụ
+- `GET /api/v1/services/:id/vets?date=YYYY-MM-DD`: trả `{ vets: [{ vetId, fullName, slots: [{ time, available, reason }] }] }` (tối đa 50 bác sĩ `active`, cơ sở mẫu trả `[]`). `reason` ∈ `day_off | closed | past | full | vet_off | vet_busy | null`. Không lộ email, SĐT, lý do vắng hay thông tin lịch của khách khác.
+
+### Đặt lịch với `preferredVetId` & xác nhận/gán bác sĩ
+- `POST /api/v1/bookings`: nhận thêm `preferredVetId` (tùy chọn UUID). Lỗi: `422` (`errors.preferredVetId`) nếu sai UUID hoặc bác sĩ không liên kết `active`; `409 vet_unavailable` nếu ngoài lịch/vắng; `409 vet_slot_taken` nếu đã bị giữ chỗ (bảo vệ đồng thời bằng `sp_getapplock`). DTO khách & cơ sở có thêm `preferredVet: { id, fullName } | null`.
+- `PATCH /api/v1/bookings/:id/confirm`: nếu có `preferredVet` và chưa gán `vet`, tự động gán `VetId = PreferredVetId` nếu bác sĩ còn hợp lệ; nếu không hợp lệ vẫn xác nhận bình thường (`200`).
+- `PATCH /api/v1/bookings/:id/vet`: kiểm tra liên kết `Vet_Facilities.Status='active'`, lịch làm việc/vắng (`409 vet_unavailable`) và giữ chỗ (`409 vet_slot_taken`).
+- `GET /api/v1/provider/vets/options`: trả bác sĩ `Vet_Facilities.Status='active'` ∧ `Users.Status='active'` (gồm bác sĩ liên kết từ cơ sở khác), kèm `isPrimary`.
+
+### Giao diện dùng các endpoint trên (B2-FE, không đổi API)
+- `vet-schedule.html` (vai trò `vet`): `GET /vet/facilities`, `GET|PUT /vet/schedule`, `GET /vet/schedule/overview` (chỉ khi có ≥ 2 cơ sở đang hoạt động; lỗi không làm hỏng trang), `POST|PUT|DELETE /vet/absences`.
+  - `PUT /vet/schedule`: nhận thêm `confirmAffected` (boolean tùy chọn; sai kiểu trả `422`). Khi cắt bớt khung giờ so với lịch đang áp dụng:
+    - Nếu có lịch `pending`/`confirmed` chưa qua giờ hẹn (theo `APP_TIMEZONE`) trong vòng `VET_SCHEDULE_NOTICE_DAYS` ngày tới (mặc định `7`): trả `409` mã `schedule_notice_7_days` kèm `data: { lockedBookings (<= 20 dòng { date, time, petName }), lockedTotal }`, không lưu.
+    - Nếu mọi lịch bị ảnh hưởng đều sau `VET_SCHEDULE_NOTICE_DAYS` ngày và thiếu `confirmAffected: true`: trả `409` mã `schedule_affected_confirm` kèm `data: { affectedBookings (<= 20 dòng { date, time, petName }), affectedTotal }`, không lưu.
+    - Thành công (`200`): giữ nguyên `providerId, custom, weekly, conflictsWithFacility, affectedBookings` (số) và thêm `affectedTotal`.
+    - Frontend (N7-FE): `Api` ném `ApiError` có thêm `err.data` (= `data` của phản hồi lỗi) để đọc `lockedBookings`/`affectedBookings`; luồng giao diện xem `docs/vet-schedule-notice-flow.md`.
+- `vet-facilities.html` (vai trò `vet`, B3a): `GET /vet/facilities`, `POST /vet/facilities/requests` (body `{ providerId }`), `POST /vet/facilities/:providerId/leave`; danh sách cơ sở để chọn lấy từ `GET /providers` (công khai) và lọc/tìm trên client (bỏ cơ sở mẫu và cơ sở đã `active`/`pending`).
+- `provider-vet-links.html` (vai trò `provider`, B3a): `GET /provider/vet-links?status=&page=&limit=` (V0: tab mặc định `active`; `?status=pending|rejected|removed` mở thẳng tab đó; số chờ duyệt lấy bằng `status=pending&limit=1` đọc `meta.total`; `limit=20`), `POST /provider/vet-links/:vetId/approve|reject|remove`, `GET /provider/vet-links/:vetId/schedule` (nút "Xem giờ làm"). Thẻ bác sĩ thống nhất: tên, trạng thái, số CCHN, khu vực; email/SĐT chỉ ở dòng `active`.
+- `booking.html` (khách): `GET /services/:id/vets` + `POST /bookings` kèm `preferredVetId` (chỉ khi khách đã chọn bác sĩ); `customer-dashboard.html` và `provider-bookings.html` hiển thị `preferredVet`, hộp "Gán bác sĩ" xử lý `409 vet_unavailable` / `vet_slot_taken`.
+
+
+### Bác sĩ độc lập (B3d)
+- `Users.Role='vet'` với `ProviderId` NULL: mọi API `/vet/*` hoạt động; `GET /vet/facilities` trả `isPrimary:false` cho mọi liên kết; `POST /vet/facilities/:id/leave` cho phép rời bất kỳ liên kết `active` (vẫn chặn `has_active_bookings`).
+- `/provider/vets*` không liệt kê bác sĩ độc lập; provider khóa/mở/reset mật khẩu bác sĩ độc lập → `404`. Chỉ admin khóa/mở (`/admin/users/:id/disable|enable`; mở khóa vet `ProviderId` NULL không cần cơ sở `active`).
+- Cơ sở bị khóa: bác sĩ độc lập không bị khóa theo, chỉ biến mất khỏi `GET /services/:id/vets` của cơ sở đó; `assignVet` ở cơ sở đó → `409 facility_inactive`.
+
+### Giao diện bác sĩ độc lập (B3d-FE)
+- Luồng: `register.html` (chọn "Bác sĩ thú y", `?role=vet` chọn sẵn; chỉ gửi `role, fullName, email, phone, password, licenseNo, orgArea`) → trạng thái `pending` (đăng nhập báo 403 theo thông điệp server) → Admin duyệt ở `admin-partners.html`, tab "Bác sĩ" (`GET /admin/users?status=pending&role=vet`, `/approve` body `{}`, `/reject` `{reason}` ≤ 200) → bác sĩ đăng nhập, gửi yêu cầu liên kết ở `vet-facilities.html` → cơ sở duyệt ở `provider-vet-links.html` → bác sĩ đặt lịch làm việc ở `vet-schedule.html` (PUT luôn kèm `providerId`).
+- Bác sĩ độc lập (`providerId: null`): `vet-schedule` hiển thị trạng thái rỗng khi chưa có liên kết active (kể cả `404 no_active_link`); `vet-facilities` hiện dòng giải thích khi không có cơ sở chính; `vet-dashboard` (V0) dùng `facilities`/`pendingLinkCount` — chỉ nhắc liên kết khi `facilities` rỗng, hiện "Làm việc tại …" và số yêu cầu đang chờ; `admin-users` (V0) hiện số CCHN + khu vực của bác sĩ ở mọi trạng thái; `admin-users` ghi "Bác sĩ độc lập" khi vet không có `providerId`.
+
+## Giai đoạn F-6 (S41-BE): sàng lọc sức khỏe, ngày tái khám, điều phối khi bác sĩ vắng
+
+Migration `019_Health_Screening_And_NextVisit.sql`. Nhóm dịch vụ: `grooming` = tắm/spa, `hotel` = lưu trú (cần khai báo, không có bác sĩ); `medical`, `emergency` có bác sĩ (`VET_CATEGORIES`).
+
+### Khai báo sức khỏe khi đặt lịch — `POST /bookings`
+- Hai trường tùy chọn: `healthDeclaration` (boolean), `healthNotes` (chuỗi).
+- `grooming`/`hotel`: `healthDeclaration` bắt buộc đúng `true` (thiếu/`false`/sai kiểu → `422`, `errors.healthDeclaration` = "Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này."). `healthNotes`: cắt khoảng trắng, ≤ 500 ký tự (dài hơn → `422 errors.healthNotes`), chuỗi rỗng → `null`. Backend **không lọc HTML** (lưu và trả nguyên văn, giao diện phải escape). `HealthDeclaredAt` = giờ server khi `true`.
+- `medical`/`emergency`: bỏ qua cả hai trường (không lỗi); lưu `HealthDeclaration = 0`, `HealthNotes = NULL`, `HealthDeclaredAt = NULL`.
+- DTO: khách (`GET /bookings`, kết quả đặt/hủy/chuyển chi nhánh) và cơ sở (`GET /provider/bookings`, các PATCH của cơ sở) có `healthDeclaration` (boolean) và `healthNotes` (string|null). Bác sĩ (`/vet/*`) và API công khai **không** có các trường này. `healthDeclaredAt` chỉ ở `health-screening`.
+- Chuyển chi nhánh (`transfer-branch`) giữ nguyên khai báo (không ghi lại các cột này). Dữ liệu cũ: `healthDeclaration = false`, không backfill.
+
+### Màn thẩm định — `GET /provider/bookings/:id/health-screening`
+Chỉ vai trò `provider` của cơ sở sở hữu lịch. Cơ sở khác / id lạ → `404`. Lịch không ở `pending|confirmed` hoặc không thuộc `grooming|hotel` → `409` mã `not_applicable`. Không ghi audit.
+```json
+{ "bookingId": "…", "healthDeclaration": true, "healthDeclaredAt": "ISO", "healthNotes": "…|null",
+  "pet": { "id": "…", "name": "…", "species": "dog" } /* null nếu thú cưng đã xóa */,
+  "vaccinations": [ { "vaccineName": "", "administeredOn": "YYYY-MM-DD", "nextDueOn": "YYYY-MM-DD|null", "status": "ok|due-soon|overdue|recorded", "source": "owner|clinic" } ],
+  "hasOverdueVaccine": false }
+```
+`vaccinations` tối đa 10 mũi gần nhất; `status` và `hasOverdueVaccine` dùng đúng luật `evaluateVaccinations` (liều mới nhất của từng vắc-xin; `hasOverdueVaccine` tính trên toàn bộ, không chỉ 10 mũi). Không trả cân nặng, bệnh án, SĐT/email chủ.
+
+### Ngày tái khám
+- `POST /vet/bookings/:id/medical-record` nhận `nextVisitDate` (tùy chọn, `YYYY-MM-DD`; ≥ ngày khám của lịch và ≤ ngày khám + 366 ngày; sai → `422 errors.nextVisitDate`). Bệnh án trả `nextVisitDate` (`GET /pets/:id/medical-records`, `GET /health-records`, chi tiết bác sĩ).
+- `GET /dashboard/customer` thêm `nextVisits: [{ petId, petName, date, recordId }]` (tối đa 5, `date ≥ hôm nay` theo múi giờ dự án, tăng dần).
+
+### Dịch vụ không phải y tế không có bác sĩ
+- `PATCH /bookings/:id/vet` với `vetId` khác `null` cho lịch `grooming`/`hotel` → `422`, mã `vet_not_applicable`, "Dịch vụ này không cần bác sĩ thú y." (`vetId: null` luôn được phép).
+- `POST /bookings` có `preferredVetId` cho dịch vụ không phải y tế → cùng lỗi (`errors.preferredVetId`).
+- `GET /services/:id/vets` cho dịch vụ không phải y tế → `200` với `vets: []`.
+- Xác nhận lịch không tự gán `PreferredVetId` cho lịch không thuộc nhóm y tế. Dữ liệu cũ đã có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên.
+
+### Cảnh báo điều phối khi bác sĩ báo vắng (tính động, không thêm cột)
+- Mỗi dòng của `GET /provider/bookings` (và kết quả PATCH của cơ sở) có `needsReassign` (boolean) và `reassignNote` ("Bác sĩ đã báo vắng vào thời gian này" hoặc `null`; **không** trả lý do vắng do bác sĩ tự gõ). Thêm `serviceCategory`.
+- `needsReassign = true` khi lịch `pending|confirmed`, ngày ≥ hôm nay, có bác sĩ giữ chỗ `COALESCE(VetId, PreferredVetId)` và bác sĩ đó vắng đúng ngày (`closed`) hoặc đúng khung giờ (`custom`). Gán lại/gỡ bác sĩ hoặc xóa lịch vắng → cờ tự hết.
+- `data.summary.needsReassign`: tổng trên toàn bộ lịch còn hiệu lực của cơ sở (không theo bộ lọc/trang). Bộ lọc `?needsReassign=1` (giá trị khác → `422 errors.needsReassign`; rỗng = bỏ lọc). `GET /provider/overview` thêm `needsReassignCount`.
+- `POST/PUT /vet/absences` trả `affectedBookings` (đã có từ trước S41): số lịch `pending|confirmed` của bác sĩ trong khoảng vắng. Không chặn tạo lịch vắng, không tự hủy/đổi lịch.
+
+## V1-BE (Giai đoạn F-7): Hồ sơ chuyên môn bác sĩ & hạn CCHN
+- `POST /auth/register` (`role: 'vet'`): bắt buộc `licenseExpiresOn` (`YYYY-MM-DD`, sau hôm nay, ≤ hôm nay + 15 năm).
+- `GET /auth/me` & `PUT /auth/me` (bác sĩ): trả thêm `vetProfile: { licenseNo, licenseExpiresOn, licenseStatus, pendingLicenseExpiresOn, area, specialty, qualifications, experienceYears, bio }`. `PUT /auth/me` cho phép bác sĩ cập nhật `orgArea`, `specialty`, `qualifications`, `experienceYears`, `bio`, `licenseExpiresOn` (lưu vào trường chờ xác minh); `orgLicenseNo` bị khóa (422).
+- `GET /services/:id/vets`: trả thêm `specialty`, `experienceYears`, `bio`, `avatarUrl`; tự động loại bác sĩ có CCHN hết hạn tại ngày hẹn (`OrgLicenseExpiresOn < date`); không trả `licenseNo`, `licenseExpiresOn`, `licenseStatus`, `email`, `phone`.
+- `GET /provider/vet-links`: trả thêm `licenseExpiresOn`, `licenseStatus`, `specialty`, `qualifications`, `experienceYears`, `bio` (không trả `pendingLicenseExpiresOn`).
+- Chặn `license_expired` (HTTP 422): `POST /vet/facility-links`, `POST /provider/vet-links/:vetId/approve`, `POST /bookings` (`preferredVetId`), `PATCH /provider/bookings/:id/assign-vet`; xác nhận lịch (`confirm`) tự động bỏ qua `PreferredVetId` nếu hết hạn.
+- `needsReassign`: bổ sung `reassignReason` (`'absence' | 'license_expired' | null`, ưu tiên `'license_expired'`).
+- Admin:
+  - `GET /admin/users`: thêm `licenseExpiresOn`, `licenseStatus`, `pendingLicenseExpiresOn`, `specialty`, `qualifications`, `experienceYears`, `bio` cho `vet`; hỗ trợ `licenseRenewal=pending` khi `role=vet`.
+  - `POST /admin/users/:id/license-renewal/approve` (`{ expiresOn }`): xác nhận gia hạn (409 `renewal_changed` / `no_pending_renewal`).
+  - `POST /admin/users/:id/license-renewal/reject`: từ chối gia hạn (409 `no_pending_renewal`).
+  - `PATCH /admin/users/:id/vet-license` (`{ licenseNo?, licenseExpiresOn? }`): sửa CCHN/hạn CCHN bác sĩ (409 `license_duplicate`).
+
+## DOC-BE (Giai đoạn F-9): Hồ sơ giấy tờ bác sĩ & cổng xin liên kết
+
+Tệp giấy tờ lưu **riêng tư** (bảng `Vet_Documents`, kho `PRIVATE_UPLOAD_DIR`, thư mục `vet-docs/`), một tệp cho mỗi `(bác sĩ, type)`. `type` ∈ `practice_license` (CCHN, bắt buộc), `degree` (bằng chuyên môn, bắt buộc), `other` (tùy chọn), `license_renewal` (tệp CCHN mới kèm yêu cầu gia hạn). **Không lưu CCCD/giấy tờ tùy thân.** `:type` ngoài danh sách → `404`. Tệp: PDF/PNG/JPEG, kiểm magic bytes, ≤ 5 MB (`UPLOAD_MAX_BYTES`). Không DTO nào trả `FileKey`/đường dẫn/mime nội bộ.
+
+| Route | Vai trò | Mô tả |
+| --- | --- | --- |
+| `PUT /vet/profile/documents/:type` | `vet` (active) | multipart, trường `document`. `200 { type, updatedAt }`; thay tệp thì tệp cũ bị xóa. `413 file_too_large`, `422` sai định dạng. Với `license_renewal` khi đang có yêu cầu gia hạn chờ duyệt: `409 renewal_pending` (không đổi dữ liệu/tệp; các loại khác vẫn thay được). Audit `vet_doc_upload`. |
+| `GET /vet/profile/documents/:type` | `vet` | tải tệp của CHÍNH MÌNH; chưa có / tệp thất lạc → `404`. |
+| `DELETE /vet/profile/documents/:type` | `vet` | chỉ `other`, `license_renewal`. Loại bắt buộc → `422 document_required`; `license_renewal` khi đang có yêu cầu gia hạn chờ → `409 renewal_pending`. Audit `vet_doc_clear`. |
+| `GET /admin/users/:id/vet-documents/:type` | `admin` | mọi loại (kể cả `license_renewal`); người dùng không phải `vet` hoặc chưa có tệp → `404`. Audit `vet_doc_viewed`. |
+| `GET /provider/vet-links/:vetId/documents/:type` | `provider` | chỉ khi cơ sở có liên kết `pending\|active` với bác sĩ và `type` ∈ `practice_license, degree, other`; mọi trường hợp khác `404` (không phân biệt nguyên nhân). Audit `vet_doc_viewed` (actor = tài khoản cơ sở). |
+
+Audit: `targetType='user'`, `targetId` = UUID bác sĩ, `detail = {"type":"..."}` (không có tên tệp gốc, số CCHN).
+
+### Cổng hồ sơ — `POST /vet/facilities/requests`
+Sau kiểm CCHN hết hạn và trước khi ghi, hồ sơ phải đủ: `specialty`, `qualifications`, `experienceYears` (0 hợp lệ) và hai tệp `practice_license`, `degree` (`bio` không bắt buộc). Thiếu → `422 profile_incomplete`, `errors` theo từng khóa, `data.missing` theo thứ tự `specialty, qualifications, experienceYears, doc_practice_license, doc_degree`. Chỉ chặn yêu cầu MỚI; liên kết `active` hiện có và bác sĩ do cơ sở tạo (`POST /provider/vets`) không bị ảnh hưởng.
+
+### Gia hạn CCHN phải kèm tệp
+`PUT /auth/me` với `licenseExpiresOn` yêu cầu đã có tệp `license_renewal` (tải bằng `PUT /vet/profile/documents/license_renewal` trước), thiếu → `422 renewal_document_required`. Admin **duyệt** (`/license-renewal/approve`): tệp `license_renewal` thay `practice_license` trong cùng transaction, tệp CCHN cũ bị xóa. Admin **từ chối**: tệp gia hạn bị xóa. (Yêu cầu tạo trước migration 021 không có tệp: duyệt/từ chối vẫn chạy, không có gì để chuyển.)
+
+### Thay đổi DTO
+- `GET /auth/me`, `PUT /auth/me` (vet): `vetProfile.documents: [{ type, updatedAt }]`, `profileComplete: boolean`, `missing: string[]`.
+- `GET /admin/users` (hàng vet): `documents: [{ type, updatedAt }]` (mọi loại).
+- `GET /provider/vet-links`: `documents` chỉ gồm loại cơ sở được xem và chỉ cho hàng `pending|active` (`rejected|removed` → `[]`); lấy bằng một truy vấn theo lô.
+
+**Giới hạn tốc độ (v2.1):** ba route XEM giấy tờ (`GET /vet/profile/documents/:type`, `GET /admin/users/:id/vet-documents/:type`, `GET /provider/vet-links/:vetId/documents/:type`) dùng chung `documentViewLimiter` (khóa theo người dùng, hạn mức = `ME_RATE_LIMIT_MAX` trong `RATE_LIMIT_WINDOW`); vượt → `429 rate_limited`. PUT/DELETE dùng `uploadLimiter`/không bị đếm chung.
+
+## F6-A — Thông báo trong ứng dụng (nền tảng)
+
+Hộp thông báo riêng cho **mọi vai trò đã đăng nhập** (customer, provider, vet, admin). Chỉ cần `Authorization: Bearer <token>`; KHÔNG phân quyền theo vai trò — mỗi người chỉ thấy và đánh dấu thông báo của **chính mình**. Mọi phản hồi gửi `Cache-Control: no-store`. F6-A chỉ dựng nền tảng: **chưa có sự kiện nghiệp vụ nào tạo thông báo** (F6-B/F6-C gắn sự kiện), nên hộp thư hiện trống.
+
+| Method | Đường dẫn | Mô tả |
+| --- | --- | --- |
+| GET | `/notifications?limit=&before=&unread=1` | Danh sách, mới nhất trước, phân trang keyset. |
+| GET | `/notifications/unread-count` | Số thông báo chưa đọc (dùng cho huy hiệu, hỏi định kỳ). |
+| POST | `/notifications/:id/read` | Đánh dấu một thông báo đã đọc (gọi lại vẫn `200`). |
+| POST | `/notifications/read-all` | Đánh dấu mọi thông báo chưa đọc của mình là đã đọc. |
+
+### `GET /notifications`
+- `limit`: số nguyên ≥ 1, mặc định **20**, tối đa **50** (lớn hơn được hạ về 50; không phải số nguyên dương → `422` với `errors.limit`).
+- `before`: con trỏ mờ lấy từ `data.nextCursor` của trang trước (sai định dạng → `422` với `errors.before`). Không dùng `page`/`offset`.
+- `unread`: `1`/`true` chỉ lấy chưa đọc; `0`/`false` hoặc bỏ trống lấy tất cả; giá trị khác → `422`.
+- Phản hồi: `data: { items, nextCursor }` (`nextCursor` là `null` khi hết), `meta: { limit, hasMore }`. Mỗi phần tử: `{ id, type, title, body, linkUrl, entityType, entityId, isRead, readAt, createdAt }`. `linkUrl` là đường dẫn nội bộ (`/...` hoặc `trang.html?...`) hoặc `null`; giao diện phải dùng như liên kết nội bộ và đưa mọi chuỗi qua `Fmt.esc`. DTO không có `userId` và `dedupeKey`.
+- Thứ tự `(createdAt DESC, id DESC)`; duyệt bằng `nextCursor` không trùng và không sót dòng, kể cả khi nhiều dòng cùng `createdAt`.
+
+### `GET /notifications/unread-count`
+`data: { count }`.
+
+### `POST /notifications/:id/read`
+`data: { id, isRead: true, unreadCount }`. `:id` không phải GUID → `422 validation`. Thông báo không tồn tại **hoặc của người khác** → `404 not_found` với cùng một thông điệp (không lộ sự tồn tại).
+
+### `POST /notifications/read-all`
+`data: { updated, unreadCount }` (`updated` là số dòng vừa đổi trạng thái).
+
+**Giới hạn tốc độ:** cả 4 route dùng chung `notificationLimiter`, khóa theo **người dùng** (không theo IP, nên nhiều người sau một NAT không chia chung hạn mức), mặc định `NOTIFICATION_RATE_LIMIT_MAX=600` lượt / `RATE_LIMIT_WINDOW_MS` (15 phút), nhận giá trị 1–10000. Một tab hỏi `unread-count` mỗi 30 giây ≈ 30 lượt/15 phút, nên 3 tab ≈ 90 lượt, còn dư cho thao tác đọc. Vượt → `429 rate_limited`.
+
+### Quy tắc cho nơi tạo thông báo (F6-B/F6-C)
+- Gọi `notificationService.notify(userIds, { type, params, dedupeKey }, { tx?, excludeUserId? })`. Hàm này **không bao giờ ném lỗi** (lỗi chỉ ghi `logger.warn` với `type` và mã lỗi, không ghi tham số/nội dung) và trả `{ created }`. Nên gọi **sau khi nghiệp vụ gốc đã commit**; chỉ truyền `tx` khi thật sự cần thông báo cùng transaction.
+- Nội dung do `utils/notification-types.js` dựng. `params` chỉ nhận id, tên dịch vụ/cơ sở/bác sĩ và ngày giờ đã định dạng; khóa ngoài danh sách `allowed` của loại đó bị từ chối. KHÔNG đưa ghi chú tự do, bình luận, nội dung chat, số điện thoại, email vào thông báo. Loại `system.*` chỉ để thử khung và bị từ chối khi `NODE_ENV=production`.
+- `dedupeKey` (tùy chọn, ≤ 120 ký tự `A-Za-z0-9:._|#-`) khiến cùng một sự kiện không tạo hai thông báo cho cùng một người.
+- Người gây ra sự kiện nên được loại qua `excludeUserId`.
+
+## F6-B — Thông báo cho sự kiện đặt lịch
+
+Không có endpoint mới và không đổi schema: `booking.service` phát thông báo vào hộp thư F6-A (`GET /notifications`) **sau khi nghiệp vụ đã commit**. Phát là best-effort: lỗi tra cứu hoặc lỗi ghi thông báo chỉ bị bỏ qua, mã trạng thái và nội dung phản hồi của API đặt lịch **không đổi**. Người thực hiện không tự nhận thông báo của mình; người nhận phải còn `active`.
+
+| Loại (`type`) | Kích hoạt | Người nhận | `dedupeKey` |
+| --- | --- | --- | --- |
+| `booking.created` | `POST /bookings` | mọi user `provider` active của cơ sở (+ bác sĩ nếu lịch đã gắn bác sĩ; lúc tạo thường chưa có) | `booking:<id>:created` |
+| `booking.confirmed` | `PATCH /bookings/:id/confirm` | khách chủ lịch + bác sĩ được gắn (kể cả bác sĩ ưa thích tự gắn khi xác nhận) | `booking:<id>:confirmed` |
+| `booking.cancelled_by_customer` | `PATCH /bookings/:id/cancel` (khách) | provider của cơ sở + bác sĩ được gắn | `booking:<id>:cancelled_by_customer` |
+| `booking.cancelled_by_provider` | `PATCH /bookings/:id/cancel` (provider) | khách + bác sĩ được gắn | `booking:<id>:cancelled_by_provider` |
+| `booking.completed` | `PATCH /bookings/:id/complete` (provider) hoặc `PATCH /vet/bookings/:id/complete` | khách | `booking:<id>:completed` |
+| `booking.transferred` | `POST /bookings/:id/transfer-branch` | provider cơ sở mới + provider cơ sở cũ (khách là người khởi xướng nên không nhận) | `booking:<id>:transferred:<số lần chuyển>` |
+| `booking.vet_assigned` | `PATCH /bookings/:id/vet` (bác sĩ đổi) | bác sĩ mới | `booking:<id>:vet_assigned:<giây>` |
+| `booking.vet_unassigned` | `PATCH /bookings/:id/vet` (bác sĩ đổi hoặc gỡ) | bác sĩ cũ | `booking:<id>:vet_unassigned:<giây>` |
+
+- Chỉ phát khi trạng thái/bác sĩ **thật sự đổi**: thao tác bị từ chối (409/422/404, hủy quá hạn `cancel_window`, bấm lại lịch đã `confirmed`) hoặc gán lại đúng bác sĩ hiện tại không phát. `no_show` không phát.
+- `title` cố định theo loại; `body` chỉ gồm `<dịch vụ> [cho <tên thú cưng>] · <cơ sở> · dd/MM/yyyy HH:mm` (chuyển chi nhánh thêm tiền tố `Từ <cơ sở cũ> sang <cơ sở mới>`). KHÔNG có ghi chú khách, lý do hủy, khai báo sức khỏe, SĐT hay email.
+- `linkUrl` theo vai trò người nhận, chỉ dùng trang sẵn có: khách `customer-dashboard.html#bookingList`; provider `provider-bookings.html` (`?status=pending` với `booking.created`); bác sĩ `vet-booking.html?id=<id>` (riêng `booking.vet_unassigned` → `vet-bookings.html` vì bác sĩ không còn xem được lịch đó). `entityType = booking`, `entityId = <id lịch>`.
+
+## F6-C — Thông báo: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
+
+Không có endpoint mới và không đổi schema; các service dưới đây phát vào hộp thư F6-A **sau khi nghiệp vụ đã commit**, best-effort (lỗi thông báo không đổi mã trạng thái hay nội dung phản hồi). Người thực hiện không tự nhận; người nhận phải còn `active`; thao tác bị từ chối (409/422/404) hoặc không đổi gì thì không phát.
+
+| Loại (`type`) | Kích hoạt | Người nhận | Liên kết |
+| --- | --- | --- | --- |
+| `vetlink.requested` | `POST /vet/facilities/requests` | provider active của cơ sở được xin | `provider-vet-links.html?status=pending` |
+| `vetlink.approved` | `POST /provider/vet-links/:vetId/approve` | bác sĩ | `vet-facilities.html` |
+| `vetlink.rejected` | `POST /provider/vet-links/:vetId/reject` | bác sĩ | `vet-facilities.html` |
+| `vetlink.removed` | provider gỡ (`.../remove`) | bác sĩ | `vet-facilities.html` |
+| `vetlink.removed` | bác sĩ tự rút (`POST /vet/facilities/:providerId/leave`) | provider active của cơ sở | `provider-vet-links.html` |
+| `vet.registered` | `POST /auth/register` (vai trò `vet`/`provider`, trạng thái `pending`) | mọi admin active | `admin-partners.html` |
+| `vetdoc.renewal_submitted` | `PUT /auth/me` ghi nhận yêu cầu gia hạn CCHN (kèm `license_renewal`) | mọi admin active | `admin-users.html` |
+| `vetdoc.renewal_approved` | `POST /admin/users/:id/license-renewal/approve` | bác sĩ đó | `account.html` |
+| `vetdoc.renewal_rejected` | `POST /admin/users/:id/license-renewal/reject` | bác sĩ đó | `account.html` |
+| `vetdoc.practice_license_replaced` | `PUT /vet/profile/documents/practice_license` khi đã có CCHN (thay) | provider active của mọi cơ sở có liên kết `active` với bác sĩ | `provider-vet-links.html?status=active` |
+| `schedule.absence_affected` | `POST /vet/absences` có lịch `pending/confirmed` bị ảnh hưởng | mỗi khách bị ảnh hưởng (1 thông báo/khách/đợt vắng) + provider active của từng cơ sở có lịch bị ảnh hưởng (1 thông báo/cơ sở) | khách `customer-dashboard.html#bookingList`; provider `provider-bookings.html` |
+
+- `schedule.absence_affected`: nội dung chỉ nêu tối đa 3 mốc `dd/MM/yyyy HH:mm` (kèm "và N lịch khác"), tên cơ sở; KHÔNG nêu lý do vắng (bác sĩ gõ tay) và hệ thống KHÔNG tự hủy lịch. `dedupeKey`: khách `absence:<absenceId>:<bookingId đầu tiên>`, cơ sở `absence:<absenceId>:p:<providerId>`. Lịch bị ảnh hưởng lấy bằng MỘT truy vấn (cùng điều kiện với `countAffectedBookingsForAbsence`).
+- **Giới hạn thực tế:** chuông chỉ tới được người ĐĂNG NHẬP ĐƯỢC. Tài khoản `pending`/`rejected`/`disabled` và luồng quên mật khẩu KHÔNG nhận được thông báo trong ứng dụng (thuộc kênh email, R2). Vì vậy `admin approve/reject/disable/enable` không phát thông báo cho chính tài khoản đó.
+- Không có ghi chú, lý do vắng/hủy, SĐT, email trong bất kỳ thông báo nào; chỉ tên bác sĩ/cơ sở/dịch vụ, ngày giờ định dạng và id.

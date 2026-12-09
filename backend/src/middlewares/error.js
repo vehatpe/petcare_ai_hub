@@ -7,13 +7,13 @@ function notFoundHandler(req, res) {
 function createErrorHandler(logger) {
   // eslint-disable-next-line no-unused-vars
   return (err, req, res, next) => {
-    const body = (status, message, code, errors) => {
-      const out = { success: false, data: null, message };
+    const body = (status, message, code, errors, data = null) => {
+      const out = { success: false, data, message };
       if (code) out.code = code;
       if (errors) out.errors = errors;
       return res.status(status).json(out);
     };
-    if (err && err.name === 'AppError') return body(err.status, err.message, err.code, err.errors);
+    if (err && err.name === 'AppError') return body(err.status, err.message, err.code, err.errors, err.data ?? null);
     if (err && err.type === 'entity.parse.failed') return body(400, 'Dữ liệu gửi lên không phải JSON hợp lệ.', 'bad_json');
     if (err && err.type === 'entity.too.large') return body(413, 'Dữ liệu gửi lên quá lớn. Ảnh thú cưng tối đa 400 KB.', 'too_large');
     // Never leak internals (stack traces, SQL errors) to the client.

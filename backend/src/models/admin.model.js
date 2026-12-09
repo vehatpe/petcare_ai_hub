@@ -1,11 +1,14 @@
 'use strict';
-const { T, lc, iso } = require('./db');
-const { AppError } = require('../utils/errors');
+const { T, lc, iso, isUniqueViolation } = require('./db');
+const { AppError, DuplicateError } = require('../utils/errors');
 const { buildMeta } = require('../utils/pagination');
+const { toYmdOrNull } = require('../utils/vet-license');
 
 const USER_COLS = `u.UserId, u.Role, u.Status, u.FullName, u.Email, u.Phone, u.OrgName, u.OrgType, u.CreatedAt,
                    u.ProviderId, u.OrgArea, u.ApprovedBy, u.ApprovedAt, u.MustChangePassword, u.RejectReason,
-                   u.OrgLicenseNo, u.OrgTaxCode, p.LicenseNo AS ProvLicenseNo, p.TaxCode AS ProvTaxCode,
+                   u.OrgLicenseNo, u.OrgTaxCode, u.OrgLicenseExpiresOn, u.PendingLicenseExpiresOn,
+                   u.PendingLicenseRequestedAt, u.Specialty, u.Qualifications, u.ExperienceYears, u.Bio,
+                   p.LicenseNo AS ProvLicenseNo, p.TaxCode AS ProvTaxCode,
                    p.LicenseDocKey AS ProvLicenseDocKey, p.LicenseDocUpdatedAt AS ProvLicenseDocUpdatedAt,
                    p.Name AS ProvName, p.Area AS ProvArea, p.Type AS ProvType, p.Address AS ProvAddress,
                    p.Phone AS ProvPhone, p.Description AS ProvDescription, p.IsActive AS ProvIsActive,
@@ -21,6 +24,10 @@ const mapUser = (r) => {
   const joined = isProv && Boolean(r.ProviderId) && r.ProvIsActive !== undefined;
   let licenseNo;
   let taxCode;
+
+  if (r.Role === 'vet') {
+    licenseNo = r.OrgLicenseNo || null; // chỉ admin gọi mapUser này
+  }
 
   if (isProv) {
     if (r.ProviderId) {
@@ -50,6 +57,16 @@ const mapUser = (r) => {
     rejectReason: r.RejectReason || null
   };
 
+  if (r.Role === 'vet') {
+    out.licenseNo = licenseNo;
+    out.licenseExpiresOn = toYmdOrNull(r.OrgLicenseExpiresOn);
+    out.pendingLicenseExpiresOn = toYmdOrNull(r.PendingLicenseExpiresOn);
+    out.specialty = r.Specialty || null;
+    out.qualifications = r.Qualifications || null;
+    out.experienceYears = r.ExperienceYears !== undefined && r.ExperienceYears !== null ? Number(r.ExperienceYears) : null;
+    out.bio = r.Bio || null;
+  }
+
   if (isProv) {
     out.licenseNo = licenseNo;
     out.taxCode = taxCode;
@@ -74,7 +91,7 @@ const mapUser = (r) => {
 };
 
 module.exports = (db) => ({
-  async listUsers({ status, role, q, page = 1, limit = 20 }) {
+  async listUsers({ status, role, q, licenseRenewal, page = 1, limit = 20 }) {
     const p = Math.max(1, Number(page) || 1);
     const lim = Math.max(1, Math.min(50, Number(limit) || 20));
     const off = (p - 1) * lim;
@@ -97,6 +114,9 @@ module.exports = (db) => ({
     if (search) {
       whereClauses.push(`(u.FullName LIKE @like ESCAPE '\\' OR u.Email LIKE @like ESCAPE '\\' OR u.Phone LIKE @like ESCAPE '\\')`);
       params.like = [T.str(110), '%' + search.replace(/[\\%_[]/g, (m) => '\\' + m) + '%'];
+    }
+    if (licenseRenewal === 'pending') {
+      whereClauses.push('u.PendingLicenseExpiresOn IS NOT NULL');
     }
 
     const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
@@ -134,7 +154,8 @@ module.exports = (db) => ({
     const rows = await tx.query(
       `SELECT UserId, Role, Status, FullName, Email, Phone, OrgName, OrgType, CreatedAt,
               ProviderId, OrgArea, ApprovedBy, ApprovedAt, MustChangePassword, RejectReason, TokenVersion,
-              OrgLicenseNo, OrgTaxCode
+              OrgLicenseNo, OrgTaxCode, OrgLicenseExpiresOn, PendingLicenseExpiresOn,
+              PendingLicenseRequestedAt, Specialty, Qualifications, ExperienceYears, Bio
        FROM dbo.Users WITH (UPDLOCK, HOLDLOCK)
        WHERE UserId = @id`,
       { id: [T.guid, userId] }
@@ -144,6 +165,7 @@ module.exports = (db) => ({
     return {
       ...mapUser(r),
       orgLicenseNo: r.OrgLicenseNo || null,
+      orgLicenseExpiresOn: toYmdOrNull(r.OrgLicenseExpiresOn),
       orgTaxCode: r.OrgTaxCode || null,
       tokenVersion: r.TokenVersion !== undefined && r.TokenVersion !== null ? Number(r.TokenVersion) : 0
     };
@@ -206,17 +228,22 @@ module.exports = (db) => ({
   },
 
   async updateUserApproval(tx, { userId, providerId, approvedBy, approvedAt }) {
-    await tx.query(
-      `UPDATE dbo.Users
-       SET ProviderId = @providerId, Status = 'active', ApprovedBy = @approvedBy, ApprovedAt = @approvedAt
-       WHERE UserId = @userId`,
-      {
-        userId: [T.guid, userId],
-        providerId: [T.vstr(50), providerId],
-        approvedBy: [T.guid, approvedBy],
-        approvedAt: [T.dt, approvedAt]
-      }
-    );
+    try {
+      await tx.query(
+        `UPDATE dbo.Users
+         SET ProviderId = @providerId, Status = 'active', ApprovedBy = @approvedBy, ApprovedAt = @approvedAt
+         WHERE UserId = @userId`,
+        {
+          userId: [T.guid, userId],
+          providerId: [T.vstr(50), providerId || null],
+          approvedBy: [T.guid, approvedBy],
+          approvedAt: [T.dt, approvedAt]
+        }
+      );
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new DuplicateError('licenseNo');
+      throw e;
+    }
   },
 
   async updateUserRejection(tx, { userId, rejectReason }) {
@@ -378,5 +405,160 @@ module.exports = (db) => ({
         approvedChunks: Number(kr.approvedChunks) || 0
       }
     };
+  },
+
+  /**
+   * B3b: danh sách cơ sở kèm thông tin chuỗi cho admin. KHÔNG chọn cột pháp lý/liên hệ
+   * (LicenseNo, TaxCode, Phone, Address, LicenseDoc*, OwnerUserId...). Một batch hai SELECT:
+   * tổng và trang cùng WHERE; mọi cột đều có alias bảng (p/pp/bc) để tránh "Ambiguous column".
+   */
+  async listProviders({ q, chain = 'all', page = 1, limit = 20 }) {
+    const p = Math.max(1, Number(page) || 1);
+    const lim = Math.max(1, Math.min(50, Number(limit) || 20));
+    const off = (p - 1) * lim;
+    const search = q ? String(q).trim().slice(0, 100).toLowerCase() : null;
+
+    const where = [];
+    const params = {
+      limit: [T.int, lim],
+      offset: [T.int, off]
+    };
+    if (chain === 'root') where.push('p.ParentProviderId IS NULL');
+    else if (chain === 'branch') where.push('p.ParentProviderId IS NOT NULL');
+    else if (chain === 'standalone') where.push('p.ParentProviderId IS NULL AND bc.BranchCount = 0');
+    else if (chain === 'parent') where.push('bc.BranchCount > 0');
+    if (search) {
+      where.push(`(LOWER(p.Name) LIKE @like ESCAPE '\\' OR LOWER(p.ProviderId) LIKE @like ESCAPE '\\')`);
+      params.like = [T.str(110), '%' + search.replace(/[\\%_[]/g, (m) => '\\' + m) + '%'];
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const fromSql = `
+      FROM dbo.Providers p
+      LEFT JOIN dbo.Providers pp ON pp.ProviderId = p.ParentProviderId
+      OUTER APPLY (
+        SELECT COUNT(*) AS BranchCount FROM dbo.Providers c WHERE c.ParentProviderId = p.ProviderId
+      ) bc`;
+
+    const result = await db.exec(
+      `SELECT COUNT(*) AS total ${fromSql} ${whereSql};
+       SELECT p.ProviderId AS ProviderId, p.Name AS Name, p.Area AS Area, p.IsActive AS IsActive,
+              p.IsSample AS IsSample, p.ParentProviderId AS ParentProviderId,
+              pp.Name AS ParentName, bc.BranchCount AS BranchCount
+       ${fromSql}
+       ${whereSql}
+       ORDER BY p.Name ASC, p.ProviderId ASC
+       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY;`,
+      params
+    );
+    const sets = result.recordsets || [];
+    const total = sets[0] && sets[0][0] ? Number(sets[0][0].total) || 0 : 0;
+    const rows = sets[1] || [];
+    return {
+      items: rows.map((r) => ({
+        providerId: r.ProviderId,
+        name: r.Name,
+        area: r.Area || null,
+        isActive: Boolean(r.IsActive),
+        isSample: Boolean(r.IsSample),
+        parentProviderId: r.ParentProviderId || null,
+        parentName: r.ParentName || null,
+        branchCount: Number(r.BranchCount) || 0
+      })),
+      meta: buildMeta({ page: p, limit: lim, total })
+    };
+  },
+
+  async getProviderChainInfo(providerId, runner = db) {
+    const [r] = await runner.query(
+      `SELECT ProviderId, Name, IsSample, IsActive, ParentProviderId
+       FROM dbo.Providers WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId] }
+    );
+    if (!r) return null;
+    return {
+      providerId: r.ProviderId,
+      name: r.Name,
+      isSample: Boolean(r.IsSample),
+      isActive: Boolean(r.IsActive),
+      parentProviderId: r.ParentProviderId || null
+    };
+  },
+
+  async listProviderBranches(providerId, runner = db) {
+    const rows = await runner.query(
+      `SELECT ProviderId, Name, IsActive
+       FROM dbo.Providers
+       WHERE ParentProviderId = @id
+       ORDER BY Name ASC, ProviderId ASC`,
+      { id: [T.vstr(50), providerId] }
+    );
+    return rows.map((r) => ({
+      providerId: r.ProviderId,
+      name: r.Name,
+      isActive: Boolean(r.IsActive)
+    }));
+  },
+
+  async setProviderParent(providerId, parentProviderId, runner = db) {
+    await runner.query(
+      `UPDATE dbo.Providers SET ParentProviderId = @parentId WHERE ProviderId = @id`,
+      { id: [T.vstr(50), providerId], parentId: [T.vstr(50), parentProviderId] }
+    );
+  },
+
+  async findActiveVetByLicenseNo(tx, licenseNo, excludeUserId) {
+    if (!licenseNo) return null;
+    const rows = await tx.query(
+      `SELECT TOP 1 UserId
+       FROM dbo.Users WITH (UPDLOCK)
+       WHERE Role = 'vet' AND Status = 'active' AND OrgLicenseNo = @licenseNo AND UserId <> @excludeId`,
+      { licenseNo: [T.str(50), licenseNo], excludeId: [T.guid, excludeUserId] }
+    );
+    return rows[0] ? lc(rows[0].UserId) : null;
+  },
+
+  async approveLicenseRenewal(tx, userId, expiresOn) {
+    const rows = await tx.query(
+      `UPDATE dbo.Users
+       SET OrgLicenseExpiresOn = PendingLicenseExpiresOn,
+           PendingLicenseExpiresOn = NULL,
+           PendingLicenseRequestedAt = NULL
+       WHERE UserId = @id AND Role = 'vet' AND PendingLicenseExpiresOn = CAST(@expiresOn AS DATE);
+       SELECT @@ROWCOUNT AS n;`,
+      { id: [T.guid, userId], expiresOn: [T.vstr(10), expiresOn] }
+    );
+    return Number(rows[0]?.n || 0) > 0;
+  },
+
+  async rejectLicenseRenewal(tx, userId) {
+    const rows = await tx.query(
+      `UPDATE dbo.Users
+       SET PendingLicenseExpiresOn = NULL,
+           PendingLicenseRequestedAt = NULL
+       WHERE UserId = @id AND Role = 'vet' AND PendingLicenseExpiresOn IS NOT NULL;
+       SELECT @@ROWCOUNT AS n;`,
+      { id: [T.guid, userId] }
+    );
+    return Number(rows[0]?.n || 0) > 0;
+  },
+
+  async updateVetLicense(tx, userId, { licenseNo, licenseExpiresOn } = {}) {
+    const sets = [];
+    const params = { id: [T.guid, userId] };
+    if (licenseNo !== undefined) {
+      sets.push('OrgLicenseNo = @licenseNo');
+      params.licenseNo = [T.str(50), licenseNo];
+    }
+    if (licenseExpiresOn !== undefined) {
+      sets.push('OrgLicenseExpiresOn = @licenseExpiresOn');
+      params.licenseExpiresOn = [T.vstr(10), licenseExpiresOn];
+    }
+    if (!sets.length) return;
+    try {
+      await tx.exec(`UPDATE dbo.Users SET ${sets.join(', ')} WHERE UserId = @id`, params);
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new DuplicateError('licenseNo');
+      throw e;
+    }
   }
 });

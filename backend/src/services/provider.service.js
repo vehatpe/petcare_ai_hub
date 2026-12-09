@@ -148,11 +148,11 @@ function createProviderService({ models, config, storageService, clock = () => n
 
     async getOverview(actorUser) {
       assertActiveProvider(actorUser);
-      const today = nowInTz(clock(), config.timezone).date;
+      const { date: today, time: nowTime } = nowInTz(clock(), config.timezone);
       const weekEnd = addDays(today, 6);
       const profile = await memberModel.getProviderProfile(actorUser.providerId);
       if (!profile) throw notFound('Không tìm thấy cơ sở đối tác.');
-      const counts = await memberModel.getOverview(actorUser.providerId, { today, weekEnd });
+      const counts = await memberModel.getOverview(actorUser.providerId, { today, nowTime, weekEnd });
       const missing = [];
       if (!profile.address) missing.push('address');
       if (!profile.phone) missing.push('phone');
@@ -542,6 +542,9 @@ function createProviderService({ models, config, storageService, clock = () => n
 
         try {
           await userModel.create(user, tx);
+          if (models.vetFacilities) {
+            await models.vetFacilities.insertActive(vetId, targetProviderId, actorUser.id, tx);
+          }
         } catch (e) {
           if (e instanceof DuplicateError) throw dupError(e.field);
           throw e;

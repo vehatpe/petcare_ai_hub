@@ -10,6 +10,7 @@ const bcrypt = require('bcryptjs');
 const { startTestApp } = require('./helpers/harness');
 
 const customerJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/pages/dashboard-customer.js'), 'utf8');
+const transferPanelJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/pages/booking-transfer-panel.js'), 'utf8');
 const providerBookingsJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/pages/provider-bookings.js'), 'utf8');
 const bookingServiceJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/services/booking.service.js'), 'utf8');
 const headerJs = fs.readFileSync(path.resolve(__dirname, '../../frontend/js/components/header.js'), 'utf8');
@@ -209,6 +210,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     });
     ctx.window = ctx;
     vm.runInContext(bookingServiceJs, ctx);
+    vm.runInContext(transferPanelJs, ctx); // dashboard-customer.js dùng window.BookingTransferPanel (tải trước trong HTML)
     vm.runInContext(customerJs, ctx);
     await fireReady();
 
@@ -306,7 +308,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     assert.ok(summaryHtml.includes(`<span class="today-label">Vắng mặt</span><strong>${s.no_show || 0}</strong>`), 'Vắng mặt must be rendered');
   });
 
-  await t.test('Header nav: Customer has Lịch hẹn của tôi in account/drawer/footer; Provider has 5 nav items', () => {
+  await t.test('Header nav (H1): Customer có Lịch hẹn của tôi trong nhóm "Của tôi" của menu chính (không còn ở avatar/chân trang); Provider có 8 liên kết (2 liên kết + 3 nhóm)', () => {
     const { document, getEl } = createDom();
     const navEl = getEl('__mainNav', 'NAV');
     navEl.innerHTML = '<a href="services.html">Dịch vụ</a><a href="providers.html">Cơ sở</a>';
@@ -327,20 +329,23 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     vm.runInContext(headerJs, ctx);
 
     // Customer check
-    assert.ok(getEl('__headerSlot').innerHTML.includes('Lịch hẹn của tôi'));
-    assert.ok(getEl('__footerSlot').innerHTML.includes('Lịch hẹn của tôi'));
-    assert.ok(!navEl.innerHTML.includes('Lịch hẹn của tôi'), 'desktop main-nav must not add Lịch hẹn của tôi');
+    // H1: liên kết nghiệp vụ chuyển hết vào menu chính; avatar/chân trang chỉ còn việc tài khoản
+    assert.ok(!getEl('__headerSlot').innerHTML.includes('Lịch hẹn của tôi'), 'menu avatar không còn liên kết nghiệp vụ');
+    assert.ok(!getEl('__footerSlot').innerHTML.includes('Lịch hẹn của tôi'), 'chân trang không lặp từng mục nghiệp vụ');
+    assert.ok(navEl.innerHTML.includes('Lịch hẹn của tôi'), 'nhóm "Của tôi" của menu chính có Lịch hẹn của tôi');
 
-    // Provider check: 6 nav items (S32.1: thêm "Tổng quan" ngay sau Trang chủ)
+    // Provider check: 8 liên kết = Trang chủ + Tổng quan + 3 nhóm x 2 mục (H1: nhóm thả xuống, bỏ "Quản lý bác sĩ")
     currentRole = 'provider';
     ctx.window.addEventListener = () => {};
     vm.runInContext(headerJs, ctx);
     const navLinks = (navEl.innerHTML.match(/<a /g) || []).length;
-    assert.equal(navLinks, 6, 'Provider main-nav must have exactly 6 items');
+    assert.equal(navLinks, 8, 'Provider main-nav must have exactly 8 links (2 + 3 groups x 2)');
     const navHrefs = [...navEl.innerHTML.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(/provider-dashboard\.html$/.test(navHrefs[1]), 'Tổng quan đứng thứ 2, sau Trang chủ');
     assert.ok(/provider-bookings\.html$/.test(navHrefs[2]), 'Lịch hẹn đứng sau Tổng quan');
     assert.ok(navEl.innerHTML.includes('provider-bookings.html'));
+    assert.ok(navHrefs.some((h) => /provider-schedule\.html$/.test(h)), 'Giờ làm việc có trong main-nav');
+    assert.ok(navHrefs.some((h) => /provider-vet-links\.html$/.test(h)), 'Liên kết bác sĩ có trong main-nav');
   });
 
   await t.test('Dialog CSS contract & cancel modal DOM behavior', async () => {
@@ -385,6 +390,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
       Toast: { show: () => {} },
       console
     });
+    vm.runInContext(transferPanelJs, ctx); // dashboard-customer.js dùng window.BookingTransferPanel (tải trước trong HTML)
     vm.runInContext(customerJs, ctx);
     for (const fn of docListeners.get('DOMContentLoaded') || []) await fn();
     await new Promise((r) => setTimeout(r, 30));

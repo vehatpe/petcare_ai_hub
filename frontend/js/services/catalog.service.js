@@ -27,6 +27,12 @@
       return once('providers', () => Api.get('/providers', null, { auth: false }));
     },
 
+    /** Tải lại danh sách cơ sở bỏ qua bộ nhớ đệm (dùng khi máy chủ báo cơ sở không còn hợp lệ). */
+    refreshProviders() {
+      delete cache.providers;
+      return Catalog.providers();
+    },
+
     services(params) {
       const key = 'services:' + JSON.stringify(params || {});
       return once(key, () => Api.get('/services', params, { auth: false }));
@@ -45,6 +51,11 @@
     /** [{ time, available }] for one service on one day (YYYY-MM-DD). Never cached: availability changes. */
     slots(serviceId, date) {
       return Api.get('/services/' + encodeURIComponent(serviceId) + '/slots', { date }, { auth: false });
+    },
+
+    /** { vets: [{ vetId, fullName, slots: [{ time, available, reason }] }] } for one service on one day. Never cached. */
+    vets(serviceId, date) {
+      return Api.get('/services/' + encodeURIComponent(serviceId) + '/vets', { date }, { auth: false });
     },
 
     /** Text to show next to a list when it contains illustrative rows; '' otherwise. */

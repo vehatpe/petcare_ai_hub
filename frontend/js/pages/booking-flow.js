@@ -33,8 +33,13 @@ document.addEventListener('DOMContentLoaded', () => {
   let slots = [];          // [{time, available}] for state.serviceId + state.date
   let slotsState = 'idle'; // idle | loading | error | ready
   let slotsToken = 0;      // ignore out-of-order responses
+  let vets = [];           // [{vetId, fullName, slots:[{time, available, reason}]}] for state.serviceId + state.date
+  let vetsState = 'idle';  // idle | ready | error (a failed or empty list simply hides the optional vet choice)
+  let vetsToken = 0;       // ignore out-of-order responses
+  let healthToken = 0;     // ignore out-of-order vaccination summary responses
+  const requiresHealthScreening = (service) => Boolean(service && (service.category === 'grooming' || service.category === 'hotel'));
 
-  const state = { step: 1, petId: null, serviceId: null, date: Fmt.todayIso(), time: null, notes: '' };
+  const state = { step: 1, petId: null, serviceId: null, vetId: null, date: Fmt.todayIso(), time: null, notes: '', healthDeclaration: false, healthNotes: '' };
 
   const stepperItems = document.querySelectorAll('.stepper-item');
   const panes = document.querySelectorAll('.wizard-step-pane');
@@ -69,7 +74,7 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (pets.length === 1) state.petId = pets[0].id;
 
     wrap.innerHTML = `<div class="selection-cards-grid" role="radiogroup" aria-label="Chọn thú cưng">${pets.map((p) => `
-      <label class="selectable-item-card pet-pick${p.id === state.petId ? ' selected' : ''}">
+      <label class="selectable-item-card${p.id === state.petId ? ' selected' : ''}">
         <input type="radio" name="pet" value="${esc(p.id)}"${p.id === state.petId ? ' checked' : ''}>
         <span class="pet-pick-head">
           <span class="pet-avatar pet-avatar-sm" data-pet-initial="${esc(p.name.charAt(0).toUpperCase())}" aria-hidden="true">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(p.name.charAt(0).toUpperCase())}</span>
@@ -80,7 +85,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </span>
         ${p.conditions ? '<span class="badge badge-warning pick-flag">Có lưu ý sức khỏe</span>' : ''}
       </label>`).join('')}
-      <a class="selectable-item-card pet-pick pet-pick-add" href="pet-profile.html?next=booking.html">+ Thêm thú cưng khác</a>
+      <a class="selectable-item-card pet-pick-add" href="pet-profile.html?next=booking.html">+ Thêm thú cưng khác</a>
     </div>`;
     if (!petPhotoFallbackBound) {
       petPhotoFallbackBound = true;
@@ -120,7 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const badge = { medical: 'badge-lime', grooming: 'badge-mint', hotel: 'badge-cream', emergency: 'badge-warning' };
     wrap.innerHTML = list.map((x) => `
-      <label class="selectable-item-card service-pick${x.id === state.serviceId ? ' selected' : ''}">
+      <label class="selectable-item-card${x.id === state.serviceId ? ' selected' : ''}">
         <input type="radio" name="service" value="${esc(x.id)}"${x.id === state.serviceId ? ' checked' : ''}>
         <span class="badge ${badge[x.category] || 'badge-mint'} pick-badge">${esc(x.categoryLabel)}</span>
         <strong class="pick-title">${esc(x.name)}</strong>
@@ -141,20 +146,80 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const slotsEl = document.getElementById('timeSlots');
 
+  const SLOT_REASON_LABELS = {
+    past: 'đã qua giờ',
+    full: 'kín chỗ',
+    closed: 'cơ sở không nhận lịch',
+    day_off: 'cơ sở nghỉ'
+  };
+
+  // Khi khách chọn một bác sĩ: nhãn theo `reason` do máy chủ trả (không tự suy luật ở client).
+  const VET_SLOT_REASON_LABELS = {
+    past: 'đã qua giờ',
+    full: 'Hết chỗ',
+    closed: 'cơ sở không nhận lịch',
+    day_off: 'cơ sở nghỉ',
+    vet_off: 'Bác sĩ không làm việc',
+    vet_busy: 'Bác sĩ đã có lịch'
+  };
+
+  const selectedVet = () => (state.vetId ? vets.find((v) => v.vetId === state.vetId) || null : null);
+
+  /** Khung giờ đang hiển thị: của bác sĩ đã chọn, hoặc của cơ sở (Để cơ sở sắp xếp). */
+  function currentSlots() {
+    const v = selectedVet();
+    return v ? (v.slots || []) : slots;
+  }
+
+  function slotNoteText(t) {
+    if (t.available) return '';
+    if (selectedVet()) return VET_SLOT_REASON_LABELS[t.reason] || 'kín';
+    return SLOT_REASON_LABELS[t.reason] || 'kín';
+  }
+
+  function getSlotsNote() {
+    const found = currentSlots().find((t) => t && typeof t.note === 'string' && t.note.trim());
+    return found ? found.note.trim() : '';
+  }
+
+  function noFreeSlotsMessage() {
+    const note = getSlotsNote();
+    const list = currentSlots();
+    if (selectedVet() && list.some((t) => t.reason === 'vet_off' || t.reason === 'vet_busy')) {
+      return 'Bác sĩ này không còn khung giờ trống vào ngày đã chọn. Hãy chọn ngày khác hoặc để cơ sở sắp xếp.';
+    }
+    if (list.every((t) => t.reason === 'day_off')) {
+      return note
+        ? `Cơ sở nghỉ vào ngày này (${note}). Vui lòng chọn ngày khác.`
+        : 'Cơ sở nghỉ vào ngày này. Vui lòng chọn ngày khác.';
+    }
+    if (list.every((t) => t.reason === 'closed')) {
+      return 'Cơ sở không nhận lịch vào ngày này. Vui lòng chọn ngày khác.';
+    }
+    return 'Ngày này đã kín chỗ hoặc đã qua giờ. Vui lòng chọn ngày khác.';
+  }
+
   function paintSlots() {
-    if (slotsState === 'loading') { slotsEl.innerHTML = '<p class="panel-loading" role="status">Đang kiểm tra khung giờ còn trống…</p>'; return; }
-    if (slotsState === 'error') {
+    const vetMode = Boolean(selectedVet());
+    if (!vetMode && slotsState === 'loading') { slotsEl.innerHTML = '<p class="panel-loading" role="status">Đang kiểm tra khung giờ còn trống…</p>'; return; }
+    if (!vetMode && slotsState === 'error') {
       slotsEl.innerHTML = '<div class="panel-error" role="alert"><p>Không tải được khung giờ.</p><button type="button" class="btn btn-outline btn-sm" data-slots-retry>Thử lại</button></div>';
       return;
     }
-    if (!slots.length) { slotsEl.innerHTML = '<p class="form-hint">Dịch vụ này chưa mở khung giờ cho ngày đã chọn.</p>'; return; }
-    if (state.time && !slots.some((t) => t.time === state.time && t.available)) state.time = null;
-    const anyFree = slots.some((t) => t.available);
-    slotsEl.innerHTML = slots.map((t) => `
+    const list = currentSlots();
+    if (!list.length) { slotsEl.innerHTML = '<p class="form-hint">Dịch vụ này chưa mở khung giờ cho ngày đã chọn.</p>'; return; }
+    if (state.time && !list.some((t) => t.time === state.time && t.available)) {
+      state.time = null;
+      showMessage('Khung giờ đã chọn không còn khả dụng. Vui lòng chọn khung giờ khác.');
+    }
+    const anyFree = list.some((t) => t.available);
+    const note = getSlotsNote();
+    const noteBanner = note ? `<p class="form-alert" role="status">Ghi chú của cơ sở: ${esc(note)}</p>` : '';
+    slotsEl.innerHTML = noteBanner + list.map((t) => `
       <label class="time-slot-chip${t.time === state.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
         <input type="radio" name="time" value="${esc(t.time)}" class="visually-hidden"${t.time === state.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
-        ${esc(slotLabel(t.time))}${t.available ? '' : ' <span class="slot-note">· kín</span>'}
-      </label>`).join('') + (anyFree ? '' : '<p class="form-hint">Ngày này đã kín chỗ hoặc đã qua giờ. Vui lòng chọn ngày khác.</p>');
+        ${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}
+      </label>`).join('') + (anyFree ? '' : `<p class="form-hint">${esc(noFreeSlotsMessage())}</p>`);
   }
 
   async function loadSlots() {
@@ -177,6 +242,143 @@ document.addEventListener('DOMContentLoaded', () => {
 
   slotsEl.addEventListener('click', (e) => { if (e.target.closest('[data-slots-retry]')) loadSlots(); });
 
+  /* ---------- Step 3: optional vet choice ---------- */
+  const vetWrapEl = document.getElementById('vetChoiceWrap');
+  const vetBoxEl = document.getElementById('vetChoices');
+
+  const vetChoiceVisible = () => vetsState === 'ready' && vets.length > 0;
+
+  function paintVets() {
+    if (!vetWrapEl || !vetBoxEl) return;
+    if (!vetChoiceVisible()) {
+      vetWrapEl.hidden = true;
+      vetBoxEl.innerHTML = '';
+      return;
+    }
+    vetWrapEl.hidden = false;
+    const anyOption = (checked) => `
+      <label class="vet-choice-option${checked ? ' selected' : ''}">
+        <input type="radio" name="preferredVet" value=""${checked ? ' checked' : ''}>
+        <span>Để cơ sở sắp xếp</span>
+      </label>`;
+    const vetOption = (v, checked) => {
+      const avatarSrc = v.avatarUrl && Api && typeof Api.assetUrl === 'function' ? Api.assetUrl(v.avatarUrl) : '';
+      const avatarHtml = avatarSrc
+        ? `<img class="vprof-vet-avatar" src="${esc(avatarSrc)}" alt="" width="36" height="36">`
+        : `<span class="vprof-vet-initials" aria-hidden="true">${esc(Fmt.initials(v.fullName))}</span>`;
+      const metaParts = [];
+      if (v.specialty) metaParts.push(esc(v.specialty));
+      if (v.experienceYears != null) metaParts.push(`${esc(String(v.experienceYears))} năm kinh nghiệm`);
+      const metaLine = metaParts.length ? `<span class="vprof-vet-meta">${metaParts.join(' · ')}</span>` : '';
+      const bioRaw = typeof v.bio === 'string' ? v.bio.trim() : '';
+      const bioShort = bioRaw ? (bioRaw.length > 140 ? bioRaw.slice(0, 140) + '…' : bioRaw) : '';
+      const bioLine = bioShort ? `<span class="vprof-vet-bio">${esc(bioShort)}</span>` : '';
+      return `
+      <label class="vet-choice-option${checked ? ' selected' : ''}">
+        <input type="radio" name="preferredVet" value="${esc(v.vetId)}"${checked ? ' checked' : ''}>
+        <span class="vprof-vet-card">
+          ${avatarHtml}
+          <span class="vprof-vet-info">
+            <strong class="vprof-vet-name">${esc(v.fullName)}</strong>
+            ${metaLine}
+            ${bioLine}
+          </span>
+        </span>
+      </label>`;
+    };
+    vetBoxEl.innerHTML = anyOption(!state.vetId)
+      + vets.map((v) => vetOption(v, v.vetId === state.vetId)).join('')
+      + '<p class="form-hint vet-choice-hint">Bác sĩ bạn chọn chỉ là ưu tiên; cơ sở sẽ xác nhận lại.</p>';
+  }
+
+  async function loadVets() {
+    const svc = serviceById(state.serviceId);
+    if (requiresHealthScreening(svc)) { resetVets(); return; }
+    if (!state.serviceId || !state.date) return;
+    const token = ++vetsToken;
+    let failed = false;
+    let data = [];
+    try {
+      const res = await Catalog.vets(state.serviceId, state.date);
+      data = (res && Array.isArray(res.vets)) ? res.vets : [];
+    } catch (err) {
+      failed = true;
+    }
+    if (token !== vetsToken) return;
+    vets = data;
+    vetsState = failed ? 'error' : 'ready';
+    if (state.vetId && !selectedVet()) {
+      state.vetId = null;
+      if (!failed && vets.length) showMessage('Bác sĩ bạn chọn không còn trong danh sách; cơ sở sẽ sắp xếp.');
+    }
+    paintVets();
+    paintSlots();
+  }
+
+  function resetVets() {
+    vetsToken += 1;
+    vets = [];
+    vetsState = 'idle';
+    state.vetId = null;
+    paintVets();
+  }
+
+  const hscrBox = document.getElementById('healthScreeningBox');
+  const hscrVaccinesEl = document.getElementById('hscrVaccines');
+  const hscrOverdueEl = document.getElementById('hscrOverdueWarn');
+  const healthNotesInput = document.getElementById('healthNotesInput');
+  const healthNotesCount = document.getElementById('healthNotesCount');
+  const healthNotesErr = document.getElementById('healthNotesError');
+  const healthDeclInput = document.getElementById('healthDeclarationInput');
+  const healthDeclErr = document.getElementById('healthDeclarationError');
+
+  function setFieldError(el, msgText) {
+    if (!el) return;
+    el.textContent = msgText || '';
+    el.hidden = !msgText;
+  }
+
+  function resetHealthScreeningState() {
+    healthToken += 1;
+    state.healthDeclaration = false;
+    if (healthDeclInput) healthDeclInput.checked = false;
+    setFieldError(healthDeclErr, '');
+    setFieldError(healthNotesErr, '');
+  }
+
+  async function loadPetVaccines(petId) {
+    if (!hscrVaccinesEl || !petId || typeof HealthService === 'undefined') return;
+    const token = ++healthToken;
+    hscrVaccinesEl.innerHTML = '<p class="hscr-muted">Đang tải thông tin tiêm chủng...</p>';
+    if (hscrOverdueEl) hscrOverdueEl.hidden = true;
+    try {
+      const data = await HealthService.get(petId);
+      if (token !== healthToken) return;
+      const list = (data && Array.isArray(data.vaccinations)) ? data.vaccinations : [];
+      if (!list.length) {
+        hscrVaccinesEl.innerHTML = '<p class="hscr-empty">Chưa có mũi tiêm nào được ghi nhận</p>';
+        return;
+      }
+      const hasOverdue = list.some((v) => v.status === 'overdue');
+      if (hscrOverdueEl) hscrOverdueEl.hidden = !hasOverdue;
+      hscrVaccinesEl.innerHTML = `
+        <ul class="hscr-vax-list">
+          ${list.map((v) => {
+            const st = HealthService.VACCINE_STATUS[v.status] || HealthService.VACCINE_STATUS.recorded;
+            const due = v.nextDueOn ? Fmt.date(v.nextDueOn) : '—';
+            return `<li class="hscr-vax-item">
+              <span class="hscr-vax-name">${esc(v.vaccineName)}</span>
+              <span class="hscr-vax-dates">Tiêm: ${esc(Fmt.date(v.administeredOn))} · Hạn: ${esc(due)}</span>
+              <span class="badge ${esc(st.badge)}">${esc(st.label)}</span>
+            </li>`;
+          }).join('')}
+        </ul>`;
+    } catch (_) {
+      if (token !== healthToken) return;
+      hscrVaccinesEl.innerHTML = '<p class="hscr-muted">Không tải được thông tin tiêm chủng.</p>';
+    }
+  }
+
   /* ---------- Step 4: summary ---------- */
   function renderSummary() {
     const pet = petById(state.petId);
@@ -184,8 +386,22 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('summaryPet').textContent = pet ? `${pet.name} (${PetService.summary(pet)})` : '';
     document.getElementById('summaryService').textContent = service ? service.name : '';
     document.getElementById('summaryProvider').textContent = service ? Catalog.providerLabel(service) : '';
+    const vetRow = document.getElementById('summaryVetRow');
+    if (vetRow) vetRow.hidden = !vetChoiceVisible();
+    const chosen = selectedVet();
+    const vetLine = document.getElementById('summaryVet');
+    if (vetLine) vetLine.textContent = chosen ? chosen.fullName : 'Cơ sở sắp xếp';
+    const vetHint = document.getElementById('summaryVetHint');
+    if (vetHint) vetHint.hidden = !(chosen && vetChoiceVisible());
     document.getElementById('summaryDateTime').textContent = `${Fmt.dateLong(state.date)} lúc ${state.time}`;
     document.getElementById('summaryTotal').textContent = service ? `${Fmt.vnd(service.priceVnd)} / ${service.unit}` : '';
+    const needHealth = requiresHealthScreening(service);
+    if (hscrBox) hscrBox.hidden = !needHealth;
+    if (needHealth) {
+      setFieldError(healthDeclErr, '');
+      setFieldError(healthNotesErr, '');
+      loadPetVaccines(state.petId);
+    }
   }
 
   /* ---------- Navigation ---------- */
@@ -225,7 +441,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     btnPrev.hidden = n === 1;
     btnNext.textContent = NEXT_LABEL[n];
-    if (n === 3) loadSlots();
+    if (n === 3) { loadSlots(); loadVets(); }
     if (n === 4) renderSummary();
 
     const heading = document.querySelector(`#stepPane${n} .wizard-title`);
@@ -233,19 +449,58 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function submitBooking() {
+    const service = serviceById(state.serviceId);
+    const needHealth = requiresHealthScreening(service);
+    setFieldError(healthDeclErr, '');
+    setFieldError(healthNotesErr, '');
+    if (needHealth && !state.healthDeclaration) {
+      setFieldError(healthDeclErr, 'Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này.');
+      if (healthDeclInput) healthDeclInput.focus();
+      return;
+    }
     btnNext.disabled = true;
     btnNext.classList.add('is-loading');
     try {
-      const booking = await BookingService.create({
-        petId: state.petId, serviceId: state.serviceId, date: state.date, time: state.time, notes: state.notes
-      });
+      const payload = {
+        petId: state.petId,
+        serviceId: state.serviceId,
+        date: state.date,
+        time: state.time,
+        notes: state.notes,
+        preferredVetId: vetChoiceVisible() ? state.vetId : null
+      };
+      if (needHealth) {
+        payload.healthDeclaration = true;
+        payload.healthNotes = state.healthNotes;
+      }
+      const booking = await BookingService.create(payload);
       showConfirmation(booking);
     } catch (err) {
-      if (err.status === 409 || (err.errors && err.errors.time)) {
+      if (err.errors && err.errors.healthDeclaration) {
+        setFieldError(healthDeclErr, err.errors.healthDeclaration);
+        if (healthDeclInput) healthDeclInput.focus();
+      } else if (err.errors && err.errors.healthNotes) {
+        setFieldError(healthNotesErr, err.errors.healthNotes);
+        if (healthNotesInput) healthNotesInput.focus();
+      } else if (err.code === 'vet_not_applicable') {
+        state.vetId = null;
+        resetVets();
+        showMessage(err.message || 'Dịch vụ này không cần bác sĩ thú y.');
+      } else if (err.status === 409 && (err.code === 'vet_slot_taken' || err.code === 'vet_unavailable')) {
+        // Bác sĩ vừa kín lịch hoặc vắng: giữ các lựa chọn khác, bỏ giờ, tải lại bác sĩ + khung giờ của ngày đó.
+        state.time = null;
+        goToStep(3);
+        showMessage(err.message);
+      } else if (err.errors && err.errors.preferredVetId) {
+        state.vetId = null;
+        goToStep(3);
+        showMessage(err.errors.preferredVetId);
+      } else if (err.status === 409 || (err.errors && err.errors.time)) {
         // Someone else took the slot, or this pet already has a booking then: go back to pick another.
         state.time = null;
         goToStep(3);
         showMessage((err.errors && err.errors.time) || err.message);
+        loadSlots();
       } else {
         showMessage(err.message || 'Chưa gửi được yêu cầu. Vui lòng thử lại.');
       }
@@ -280,20 +535,41 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ---------- Input wiring (delegated; radios are real inputs) ---------- */
   card.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.name === 'pet') state.petId = t.value;
-    else if (t.name === 'service') { state.serviceId = t.value; state.time = null; }
+    let notice = '';
+    showMessage('');
+    if (t.name === 'pet') { state.petId = t.value; resetHealthScreeningState(); }
+    else if (t.name === 'service') { state.serviceId = t.value; state.time = null; resetVets(); resetHealthScreeningState(); }
+    else if (t.name === 'healthDeclaration') {
+      state.healthDeclaration = Boolean(t.checked);
+      if (state.healthDeclaration) setFieldError(healthDeclErr, '');
+    }
     else if (t.name === 'time') state.time = t.value;
+    else if (t.name === 'preferredVet') {
+      state.vetId = t.value || null;
+      // Chọn bác sĩ: dùng ngay khung giờ của bác sĩ (paintSlots tự bỏ giờ không còn khả dụng và báo).
+      // Về "Để cơ sở sắp xếp": tải lại khung giờ của cơ sở từ máy chủ.
+      if (state.vetId) paintSlots(); else loadSlots();
+    }
     else if (t.name === 'date') {
       state.date = t.value;
+      if (state.time) notice = 'Bạn đã đổi ngày; vui lòng chọn lại khung giờ.';
       state.time = null;
       loadSlots();
+      loadVets();
     }
     if (t.type === 'radio') {
       card.querySelectorAll(`input[name="${t.name}"]`).forEach((r) => r.closest('label').classList.toggle('selected', r.checked));
     }
-    showMessage('');
+    if (notice) showMessage(notice);
   });
-  card.addEventListener('input', (e) => { if (e.target.name === 'notes') state.notes = e.target.value; });
+  card.addEventListener('input', (e) => {
+    if (e.target.name === 'notes') state.notes = e.target.value;
+    else if (e.target.name === 'healthNotes') {
+      state.healthNotes = e.target.value;
+      if (healthNotesCount) healthNotesCount.textContent = `${e.target.value.length} / 500`;
+      setFieldError(healthNotesErr, '');
+    }
+  });
   card.addEventListener('submit', (e) => e.preventDefault());
 
   /* ---------- Init ---------- */

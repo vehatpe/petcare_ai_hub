@@ -47,10 +47,10 @@
       const sources = (res.sources || []).map((x) => esc(x.title)).filter(Boolean);
       const disclaimer = res.disclaimer || 'Thông tin chỉ mang tính tham khảo, không thay thế chẩn đoán của bác sĩ thú y.';
       return `
-        <div class="ai-answer">${Fmt.richText(res.text || '')}</div>
+        <div>${Fmt.richText(res.text || '')}</div>
         ${res.grounded
-          ? (sources.length ? `<p class="ai-source-list"><strong>Nguồn tham khảo:</strong> ${sources.join('; ')}</p>` : '')
-          : '<p class="ai-source-list"><strong>Lưu ý:</strong> Câu trả lời này không dựa trên tài liệu nào trong cơ sở kiến thức của hệ thống.</p>'}
+          ? (sources.length ? `<p><strong>Nguồn tham khảo:</strong> ${sources.join('; ')}</p>` : '')
+          : '<p><strong>Lưu ý:</strong> Câu trả lời này không dựa trên tài liệu nào trong cơ sở kiến thức của hệ thống.</p>'}
         <div class="ai-source-note"><strong>Cảnh báo an toàn y tế:</strong> ${esc(disclaimer)}</div>`;
     },
 

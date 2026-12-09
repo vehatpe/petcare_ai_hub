@@ -99,6 +99,10 @@
               <label class="form-label" for="bookingDateInput">Ngày đến</label>
               <input type="date" class="form-control" id="bookingDateInput" name="date">
             </div>
+            <fieldset class="field-set" id="vetChoiceWrap" hidden>
+              <legend>Chọn bác sĩ (tùy chọn)</legend>
+              <div class="vet-choice-list" id="vetChoices"></div>
+            </fieldset>
             <fieldset class="field-set">
               <legend>Khung giờ</legend>
               <div class="time-slots-grid" id="timeSlots"></div>
@@ -114,14 +118,38 @@
               <div class="summary-row"><dt>Thú cưng</dt><dd id="summaryPet"></dd></div>
               <div class="summary-row"><dt>Dịch vụ</dt><dd id="summaryService"></dd></div>
               <div class="summary-row"><dt>Cơ sở thực hiện</dt><dd id="summaryProvider"></dd></div>
+              <div class="summary-row" id="summaryVetRow" hidden><dt>Bác sĩ</dt><dd id="summaryVet"></dd></div>
               <div class="summary-row"><dt>Thời gian hẹn</dt><dd id="summaryDateTime"></dd></div>
               <div class="summary-row summary-total"><dt>Giá niêm yết</dt><dd id="summaryTotal"></dd></div>
             </dl>
+            <p class="form-hint" id="summaryVetHint" hidden>Cơ sở sẽ xác nhận bác sĩ phụ trách khi duyệt lịch.</p>
 
             <div class="form-group">
               <label class="form-label" for="bookingNotesInput">Ghi chú triệu chứng hoặc yêu cầu đặc biệt <span class="optional">(không bắt buộc)</span></label>
               <textarea class="form-control" id="bookingNotesInput" name="notes" rows="3" maxlength="500" placeholder="Ví dụ: bé ăn ít trong 2 ngày qua."></textarea>
             </div>
+
+            <section class="hscr-box" id="healthScreeningBox" aria-labelledby="hscrHeading" hidden>
+              <h3 class="hscr-title" id="hscrHeading">Sức khỏe thú cưng</h3>
+              <p class="hscr-lead">Thông tin tiêm chủng gần nhất và cam kết sức khỏe cho dịch vụ tắm/spa hoặc lưu trú.</p>
+              <div class="hscr-vaccines" id="hscrVaccines"></div>
+              <p class="hscr-overdue-warn" id="hscrOverdueWarn" role="status" hidden>Một số mũi tiêm đã quá hạn; cơ sở có thể yêu cầu bổ sung trước khi tiếp nhận.</p>
+              <div class="form-group">
+                <div class="hscr-label-row">
+                  <label class="form-label" for="healthNotesInput">Ghi chú sức khỏe <span class="optional">(tối đa 500 ký tự)</span></label>
+                  <span class="hscr-char-count" id="healthNotesCount">0 / 500</span>
+                </div>
+                <textarea class="form-control" id="healthNotesInput" name="healthNotes" rows="2" maxlength="500" placeholder="Ví dụ: dị ứng sữa tắm, đang uống thuốc, tiền sử bệnh..."></textarea>
+                <p class="hscr-field-error" id="healthNotesError" role="alert" hidden></p>
+              </div>
+              <div class="hscr-check-wrap">
+                <label class="hscr-check-label" for="healthDeclarationInput">
+                  <input type="checkbox" id="healthDeclarationInput" name="healthDeclaration">
+                  <span>Tôi cam kết thú cưng của tôi đủ sức khỏe để sử dụng dịch vụ và đã khai báo trung thực</span>
+                </label>
+                <p class="hscr-field-error" id="healthDeclarationError" role="alert" hidden></p>
+              </div>
+            </section>
           </div>
 
           <p class="wizard-message" id="wizardMessage" role="alert" hidden></p>
@@ -193,7 +221,9 @@
   <script src="../js/services/pet.service.js"></script>
   <script src="../js/services/catalog.service.js"></script>
   <script src="../js/services/booking.service.js"></script>
+  <script src="../js/services/health.service.js"></script>
   <script src="../js/components/auth-gate.js"></script>
+  <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/services/ai-chat.service.js"></script>
   <script src="../js/components/ai-widget.js"></script>

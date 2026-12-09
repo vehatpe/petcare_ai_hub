@@ -40,9 +40,9 @@
     return `
       <nav class="pager" aria-label="Phân trang">
         <div class="pager-controls">
-          <button type="button" class="btn btn-outline btn-sm pager-btn pager-prev" data-action="page-prev" data-page="${Fmt.esc(String(page - 1))}"${prevDisabled ? ' disabled aria-disabled="true"' : ''}>Trước</button>
+          <button type="button" class="btn btn-outline btn-sm pager-btn" data-action="page-prev" data-page="${Fmt.esc(String(page - 1))}"${prevDisabled ? ' disabled aria-disabled="true"' : ''}>Trước</button>
           <span class="pager-pages">${pagesHtml}</span>
-          <button type="button" class="btn btn-outline btn-sm pager-btn pager-next" data-action="page-next" data-page="${Fmt.esc(String(page + 1))}"${nextDisabled ? ' disabled aria-disabled="true"' : ''}>Sau</button>
+          <button type="button" class="btn btn-outline btn-sm pager-btn" data-action="page-next" data-page="${Fmt.esc(String(page + 1))}"${nextDisabled ? ' disabled aria-disabled="true"' : ''}>Sau</button>
         </div>
         <div class="pager-info">Trang ${Fmt.esc(String(page))} / ${Fmt.esc(String(totalPages))} · tổng ${Fmt.esc(String(total))}</div>
       </nav>

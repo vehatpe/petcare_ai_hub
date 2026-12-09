@@ -123,6 +123,16 @@ async function run() {
           INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, FullName, Role, Status, ProviderId, MustChangePassword)
           VALUES (@id, @email, @phone, @hash, @name, @role, 'active', @pid, 0);
         `);
+      if (u.role === 'vet') {
+        // Từ B2, assignVet yêu cầu liên kết active trong Vet_Facilities.
+        await pool.request()
+          .input('vid', sql.UniqueIdentifier, u.id)
+          .input('pid', sql.VarChar(50), u.pid)
+          .query(`
+            INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedAt)
+            VALUES (@vid, @pid, 'active', SYSUTCDATETIME());
+          `);
+      }
     }
 
     const loginPA = await api('POST', '/auth/login', { body: { identifier: provAEmail, password: 'SmokePass123!' } });
@@ -269,6 +279,10 @@ async function run() {
 
     // 15. Vet API: list, detail (no photo), medical-record (201 then 409), cross-vet 404, vaccination (201), customer reads back,
     //     concurrent medical-record (Promise.all -> 201 + 409), pending -> 409 invalid_transition, SQL AuditLog check
+    // Đưa bk1 về ngày quá khứ để ghi bệnh án/tiêm chủng không bị chặn too_early
+    await pool.request()
+      .input('b1', sql.UniqueIdentifier, bk1.id)
+      .query('UPDATE dbo.Bookings SET BookingDate = CONVERT(DATE, DATEADD(DAY, -2, SYSUTCDATETIME())) WHERE BookingId = @b1;');
     const tokenVetA = (await api('POST', '/auth/login', { body: { identifier: vetAEmail, password: 'SmokePass123!' } })).data.token;
     const tokenVetB = (await api('POST', '/auth/login', { body: { identifier: vetBEmail, password: 'SmokePass123!' } })).data.token;
     const vetListRes = await api('GET', '/vet/bookings', { token: tokenVetA });
@@ -298,6 +312,9 @@ async function run() {
     })).data;
     await api('PATCH', `/bookings/${bkConc.id}/confirm`, { token: tokenPA });
     await api('PATCH', `/bookings/${bkConc.id}/vet`, { token: tokenPA, body: { vetId: vetAUserId } });
+    await pool.request()
+      .input('b2', sql.UniqueIdentifier, bkConc.id)
+      .query('UPDATE dbo.Bookings SET BookingDate = CONVERT(DATE, DATEADD(DAY, -2, SYSUTCDATETIME())) WHERE BookingId = @b2;');
     const [conc1, conc2] = await Promise.all([
       api('POST', `/vet/bookings/${bkConc.id}/medical-record`, {
         token: tokenVetA,
@@ -371,6 +388,7 @@ async function run() {
       }
       await pool.request().input('pa', sql.VarChar(50), provAId).input('pb', sql.VarChar(50), provBId).query(`
         DELETE FROM dbo.Services WHERE ProviderId IN (@pa, @pb);
+        DELETE FROM dbo.Vet_Facilities WHERE ProviderId IN (@pa, @pb);
         DELETE FROM dbo.Users WHERE ProviderId IN (@pa, @pb);
       `);
       if (custUserId) {

@@ -264,7 +264,6 @@ async function main() {
 
     // 11. ERROR BRANCH: Slot capacity full -> 409 conflict
     // Query actual slotCapacity from catalog
-    const svcDetail = await api('GET', `/services/${targetService.id}`);
     // In database, services have default SlotCapacity = 3.
     // Create pets and book until capacity is reached, then next must fail with 409.
     const capacityPets = [];
@@ -284,7 +283,8 @@ async function main() {
     for (const pid of capacityPets) {
       const bRes = await api('POST', '/bookings', {
         token,
-        body: { petId: pid, serviceId: targetService.id, date: testDate, time: capTime }
+        // healthDeclaration: dịch vụ grooming/hotel bắt buộc khai báo sức khỏe (nếu thiếu -> 422)
+        body: { petId: pid, serviceId: targetService.id, date: testDate, time: capTime, healthDeclaration: true }
       });
       if (bRes.body.data?.id) { createdBookingIds.push(bRes.body.data.id); capBooked += 1; }
     }
@@ -297,7 +297,8 @@ async function main() {
         petId: pet1Id,
         serviceId: targetService.id,
         date: testDate,
-        time: capTime
+        time: capTime,
+        healthDeclaration: true
       }
     });
     record(

@@ -325,7 +325,7 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     // Switch to "All" so tomorrow's booking is included
     const allBtn = dom1.document.createElement('button');
     allBtn.dataset.action = 'filter-all';
-    allBtn.closest = () => allBtn;
+    allBtn.closest = (sel) => (sel === '[data-action]' ? allBtn : null);
     await dom1.document.fire('click', { target: allBtn });
     await flush();
 
@@ -334,7 +334,9 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     assert.match(listHtml, /Khám tổng quát S16\.1/);
     assert.match(listHtml, /Nguyễn Văn Chủ/);
     assert.match(listHtml, /Chưa có bệnh án/);
-    assert.ok(requestedUrls.some((u) => u.includes('/vet/bookings?from=') && u.includes('to=')));
+    assert.match(listHtml, /Chó/, 'vet-bookings phải hiển thị loài tiếng Việt');
+    assert.ok(!/\bdog\b/.test(listHtml), 'vet-bookings không được hiển thị "dog" thô');
+    assert.ok(requestedUrls.some((u) => u.includes('/vet/bookings?from=') && !/[?&]to=/.test(u)), 'lần tải đầu: từ hôm nay, không giới hạn "đến ngày"');
 
     // 2. vet-booking.html real scripts (confirmed, no medical record yet)
     const dom2 = createDom('vet');
@@ -351,6 +353,9 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     assert.match(detailHtml, /id="medicalRecordForm"/);
     assert.match(detailHtml, /id="vaccinationForm"/);
     assert.match(detailHtml, /Nguyễn Văn Chủ/);
+    assert.match(detailHtml, /Chó/, 'vet-booking phải hiển thị loài tiếng Việt');
+    assert.ok(!/\bdog\b/.test(detailHtml), 'vet-booking không được hiển thị "dog" thô');
+    assert.match(detailHtml, /id="vac_vaccineName_err"><\/div>/, 'ô lỗi tiêm chủng phải rỗng khi mới tải');
     assert.match(detailHtml, /4[.,]5\s*kg/);
     const measuredOn = wRes.data.measuredOn;
     const [my, mm, md] = String(measuredOn).split('-');
