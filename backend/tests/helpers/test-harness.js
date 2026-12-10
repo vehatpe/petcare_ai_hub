@@ -12,7 +12,7 @@ const { createFakeModels } = require('./fake-models');
 function createTestApp({ clock, env = {}, ai } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test', JWT_SECRET: 'test-secret-test-secret-test-secret-123', BCRYPT_COST: '4', AUTH_RATE_LIMIT_MAX: '1000',
-    SERVE_FRONTEND: 'false', RAG_MIN_SCORE: '0.6', RAG_TOP_K: '3', RAG_CACHE_TTL_MS: '0', ...env
+    SERVE_FRONTEND: 'false', RAG_MIN_SCORE: '0.6', RAG_TOP_K: '3', RAG_CACHE_TTL_MS: '0', FORGOT_PASSWORD_MIN_MS: '0', ...env
   });
   const { models, testHelpers } = createFakeModels();
   const aiImpl = ai || { embed: async () => { throw new Error('no ai'); }, generate: async () => { throw new Error('no ai'); } };

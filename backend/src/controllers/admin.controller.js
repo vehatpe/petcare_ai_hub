@@ -28,6 +28,14 @@ module.exports = ({ adminService }) => ({
     ok(res, data, 'Mở khóa tài khoản thành công.');
   }),
 
+  // R2A: mật khẩu tạm chỉ xuất hiện đúng MỘT lần trong phản hồi này (no-store: không cache, không lưu lịch sử).
+  setTempPassword: wrap(async (req, res) => {
+    const data = await adminService.setTempPassword(req.user.id, req.params.id);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    ok(res, data, 'Đã đặt mật khẩu tạm. Hãy chuyển cho người dùng ngay, mật khẩu sẽ không hiển thị lại.');
+  }),
+
   getProviderLicenseDocument: wrap(async (req, res) => {
     const { buffer, mime, ext } = await adminService.getProviderLicenseDocument(req.user, req.params.id);
     res.status(200);

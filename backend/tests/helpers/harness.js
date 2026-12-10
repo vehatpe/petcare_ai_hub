@@ -6,10 +6,10 @@ const { loadConfig } = require('../../src/config');
 const { createFakeModels } = require('./fake-models');
 
 /** Starts the real Express app (fake models, injectable clock/AI) on an ephemeral port. */
-async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, env = {}, clock: clockFn, config: configOverride, logger: loggerOverride } = {}) {
+async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, env = {}, clock: clockFn, config: configOverride, logger: loggerOverride, mailer } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test', JWT_SECRET: 'test-secret-test-secret-test-secret-123', BCRYPT_COST: '4', AUTH_RATE_LIMIT_MAX: '1000',
-    SERVE_FRONTEND: 'false', RAG_MIN_SCORE: '0.6', RAG_TOP_K: '3', RAG_CACHE_TTL_MS: '0', ...env
+    SERVE_FRONTEND: 'false', RAG_MIN_SCORE: '0.6', RAG_TOP_K: '3', RAG_CACHE_TTL_MS: '0', FORGOT_PASSWORD_MIN_MS: '0', ...env
   });
   if (configOverride) {
     Object.keys(configOverride).forEach((k) => {
@@ -22,7 +22,7 @@ async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, 
   testHelpers.seedCatalog();
   const clock = { current: new Date(now) };
   const aiImpl = ai || { embed: async () => { throw new Error('no ai'); }, generate: async () => { throw new Error('no ai'); } };
-  const app = createApp({ models, config, ai: aiImpl, storageService, clock: clockFn || (() => clock.current), logger: loggerOverride || { error() {}, warn() {} } });
+  const app = createApp({ models, config, ai: aiImpl, storageService, mailer, clock: clockFn || (() => clock.current), logger: loggerOverride || { error() {}, warn() {} } });
   const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/api/v1`;
 

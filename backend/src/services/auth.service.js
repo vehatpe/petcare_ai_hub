@@ -3,7 +3,9 @@ const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { AppError, DuplicateError, validation, conflict, notFound } = require('../utils/errors');
-const { validateRegister, validateProfileUpdate, validateChangePassword, normalizePhone } = require('../utils/validators');
+const { validateRegister, validateProfileUpdate, validateChangePassword, normalizePhone, validateResetPassword, EMAIL_RE } = require('../utils/validators');
+const emailTemplates = require('../utils/email-templates');
+const { createSafeMail } = require('../utils/safe-mail');
 const { assertImage } = require('../utils/file-sniff');
 const { nowInTz } = require('../utils/time');
 const { licenseStatus } = require('../utils/vet-license');
@@ -19,6 +21,14 @@ async function removeQuietly(storageService, logger, publicId, context) {
     logger?.warn?.(`storage_remove_failed:${context}`, err?.message || 'unknown_error');
   }
 }
+
+// R2A: quên mật khẩu.
+const RESET_TTL_MS = 30 * 60 * 1000;
+const RESET_MAX_PER_HOUR = 3;
+const FORGOT_GENERIC_MESSAGE = 'Nếu email tồn tại, chúng tôi đã gửi hướng dẫn đặt lại mật khẩu.';
+const RESET_INVALID_MESSAGE = 'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng yêu cầu liên kết mới.';
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/; // 32 byte -> base64url không đệm = 43 ký tự
+const sha256Hex = (v) => crypto.createHash('sha256').update(String(v), 'utf8').digest('hex');
 
 const DUP_MSG = {
   email: ['Email này đã được đăng ký.', 'Email này đã có tài khoản. Hãy đăng nhập hoặc dùng email khác.'],
@@ -68,8 +78,9 @@ function toSelfUser(u, { todayYmd = nowInTz(new Date(), 'Asia/Ho_Chi_Minh').date
   return out;
 }
 
-function createAuthService({ models, config, storageService, logger = console, clock = () => new Date(), notificationService = null }) {
+function createAuthService({ models, config, storageService, logger = console, clock = () => new Date(), notificationService = null, mailer = null }) {
   const notifier = createSafeNotifier({ models, notificationService });
+  const safeMail = createSafeMail({ mailer, logger });
   // Used to keep timing similar when the account does not exist.
   const dummyHash = bcrypt.hashSync('not-a-real-password-1', config.bcryptCost);
 
@@ -169,6 +180,89 @@ function createAuthService({ models, config, storageService, logger = console, c
         throw new AppError(403, 'disabled', 'Tài khoản này hiện không thể đăng nhập. Vui lòng liên hệ hotline để được hỗ trợ.');
       }
       return { user: toPublicUser(user), token: sign(user, Boolean(input.remember)) };
+    },
+
+    /**
+     * R2A — POST /auth/forgot-password. LUÔN trả cùng một phản hồi dù email có tồn tại hay không.
+     * Token 32 byte ngẫu nhiên (base64url), CSDL chỉ lưu SHA-256; hạn 30 phút; yêu cầu mới vô hiệu hóa token cũ chưa dùng;
+     * tối đa 3 yêu cầu/giờ/tài khoản (đếm theo bảng, vượt thì vẫn trả phản hồi chung nhưng không gửi).
+     * Email gửi SAU commit và KHÔNG được await: thời gian phản hồi không phụ thuộc SMTP nên không lộ email có tồn tại.
+     * @param {{email?:string}} input
+     * @param {{ip?:string}} [ctx]
+     */
+    async forgotPassword(input, { ip = '' } = {}) {
+      // Chỉ nhận chuỗi: mảng/đối tượng không được ép kiểu thành địa chỉ hợp lệ.
+      const rawEmail = input && typeof input.email === 'string' ? input.email : '';
+      const email = rawEmail.trim().toLowerCase();
+      if (!email) throw validation('Vui lòng nhập email.', { email: 'Vui lòng nhập email.' });
+      if (email.length > 254 || !EMAIL_RE.test(email)) throw validation('Email chưa đúng định dạng.', { email: 'Email chưa đúng định dạng.' });
+
+      const startedAt = Date.now();
+      // Luôn sinh token và băm, kể cả khi email không tồn tại, để chi phí CPU xấp xỉ nhau.
+      const token = crypto.randomBytes(32).toString('base64url');
+      const tokenHash = sha256Hex(token);
+      let mailTo = null;
+      try {
+        const user = await models.users.findByEmail(email);
+        if (user && user.status === 'active') {
+          const now = clock();
+          const requestIpHash = ip ? crypto.createHmac('sha256', config.jwtSecret).update(String(ip)).digest('hex') : null;
+          const res = await models.transaction((tx) => models.passwordResets.issue(tx, {
+            userId: user.id,
+            tokenHash,
+            expiresAt: new Date(now.getTime() + RESET_TTL_MS).toISOString(),
+            now: now.toISOString(),
+            requestIpHash,
+            maxPerHour: RESET_MAX_PER_HOUR
+          }));
+          if (res && res.issued) mailTo = user.email;
+        }
+      } finally {
+        // Sàn thời gian phản hồi: nhánh "email có tồn tại" (ghi CSDL) và "không tồn tại" tốn thời gian xấp xỉ nhau.
+        const floor = config.passwordReset ? config.passwordReset.minResponseMs : 0;
+        const wait = floor - (Date.now() - startedAt);
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+      if (mailTo) {
+        // Sau commit, best-effort, KHÔNG await (dispatch không chờ SMTP) nên thời gian phản hồi không phụ thuộc máy chủ thư.
+        // Lỗi dựng mẫu (thiếu APP_BASE_URL) hay lỗi gửi cũng không được làm đổi phản hồi. Log chỉ có loại email + mã lỗi.
+        safeMail.dispatch('passwordReset', () => ({
+          to: mailTo,
+          ...emailTemplates.passwordReset({ appBaseUrl: config.mail?.appBaseUrl, token, expiresMinutes: RESET_TTL_MS / 60000 })
+        }));
+      }
+      return { message: FORGOT_GENERIC_MESSAGE };
+    },
+
+    /**
+     * R2A — POST /auth/reset-password. Trong MỘT transaction: dùng token (UPDATE có điều kiện UsedAt IS NULL, kiểm số dòng
+     * → hai yêu cầu song song chỉ một cái thành công), đặt mật khẩu mới bằng đúng hàm băm/độ mạnh của đổi mật khẩu,
+     * xóa cờ mustChangePassword và thu hồi mọi phiên cũ (TokenVersion + 1, cùng cơ chế `token_revoked`).
+     * Token sai/hết hạn/đã dùng/tài khoản không còn active → cùng một lỗi 400 `invalid_or_expired_token`.
+     */
+    async resetPassword(input) {
+      const { errors, value } = validateResetPassword(input || {});
+      if (errors.token) throw new AppError(400, 'invalid_or_expired_token', RESET_INVALID_MESSAGE);
+      if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại mật khẩu mới.', errors);
+      if (!TOKEN_RE.test(value.token)) throw new AppError(400, 'invalid_or_expired_token', RESET_INVALID_MESSAGE);
+
+      const tokenHash = sha256Hex(value.token);
+      const newHash = await bcrypt.hash(value.newPassword, config.bcryptCost);
+      const now = clock().toISOString();
+      // Không ném lỗi bên trong transaction (tránh rollback trạng thái của yêu cầu song song); trả cờ rồi ném sau.
+      const done = await models.transaction(async (tx) => {
+        const used = await models.passwordResets.consume(tx, { tokenHash, now });
+        if (!used) return false;
+        const target = await models.users.findById(used.userId);
+        if (!target || target.status !== 'active') return false; // token đã bị đốt, tài khoản không còn dùng được
+        await models.users.updatePassword(used.userId, newHash, false, tx);
+        await models.audit.log({
+          actorUserId: used.userId, action: 'password_reset', targetType: 'user', targetId: used.userId, detail: null
+        }, tx);
+        return true;
+      });
+      if (!done) throw new AppError(400, 'invalid_or_expired_token', RESET_INVALID_MESSAGE);
+      return { message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập bằng mật khẩu mới.' };
     },
 
     async changePassword(userId, input) {

@@ -269,6 +269,19 @@ function validateChangePassword(input) {
   return { errors, value: { currentPassword, newPassword } };
 }
 
+/** R2A: đầu vào đặt lại mật khẩu. `errors.token` = token thiếu/quá dài (service đổi thành 400 chung, không lộ chi tiết). */
+function validateResetPassword(input) {
+  const token = str(input.token).trim();
+  const newPassword = str(input.newPassword);
+  const errors = {};
+  if (!token || token.length > 200) errors.token = 'invalid';
+  if (!newPassword) errors.newPassword = 'Vui lòng nhập mật khẩu mới.';
+  else if (!passwordOk(newPassword) || newPassword.length > 72) {
+    errors.newPassword = 'Mật khẩu mới cần ít nhất 8 ký tự, gồm cả chữ và số (tối đa 72 ký tự).';
+  }
+  return { errors, value: { token, newPassword } };
+}
+
 function parseWeight(raw, errors, key = 'weightKg') {
   if (raw === undefined || raw === null || raw === '') return null;
   const w = typeof raw === 'number' ? raw : Number(String(raw).replace(',', '.'));
@@ -559,7 +572,7 @@ function validateServiceInput(input = {}, isUpdate = false) {
 }
 
 module.exports = {
-  EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validatePet,
+  EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validateResetPassword, validatePet,
   validateWeight, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
   HEALTH_CATEGORIES, NEXT_VISIT_MAX_DAYS,
   SERVICE_CATEGORIES, SERVICE_LIMITS, getServiceOptions, validateServiceInput
