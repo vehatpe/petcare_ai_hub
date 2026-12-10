@@ -110,6 +110,41 @@ function loadConfig(env = process.env) {
     historyMaxChars: parseBoundedInt(env.CHAT_HISTORY_MAX_CHARS, 4000, 500, 20000, 'CHAT_HISTORY_MAX_CHARS')
   };
 
+  // R2A: email giao dịch. Mặc định TẮT (dev/test không cần SMTP). Không bao giờ đưa giá trị bí mật vào thông báo lỗi.
+  const mailEnabled = bool(env.MAIL_ENABLED, false);
+  const smtpHost = String(env.SMTP_HOST || '').trim();
+  const smtpSecure = bool(env.SMTP_SECURE, false);
+  const smtpPort = strictInt(env, 'SMTP_PORT', smtpSecure ? 465 : 587, 1, 65535);
+  const mailFrom = String(env.MAIL_FROM || '').trim();
+  const appBaseUrl = String(env.APP_BASE_URL || '').trim().replace(/\/+$/, '') || (nodeEnv === 'production' ? '' : `http://localhost:${int(env.PORT, 3000)}`);
+  if (appBaseUrl) {
+    let parsed = null;
+    try { parsed = new URL(appBaseUrl); } catch (_) { parsed = null; }
+    if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      throw new Error('APP_BASE_URL phải là địa chỉ http(s) hợp lệ, không kèm tham số hay thông tin đăng nhập.');
+    }
+    if (nodeEnv === 'production' && mailEnabled && parsed.protocol !== 'https:') {
+      throw new Error('APP_BASE_URL phải dùng https khi chạy production và bật email.');
+    }
+  }
+  if (nodeEnv === 'production' && mailEnabled) {
+    const missing = [];
+    if (!smtpHost) missing.push('SMTP_HOST');
+    if (!mailFrom) missing.push('MAIL_FROM');
+    if (!appBaseUrl) missing.push('APP_BASE_URL');
+    if (missing.length > 0) throw new Error(`Bật MAIL_ENABLED ở production nhưng thiếu cấu hình: ${missing.join(', ')}.`);
+  }
+  const mail = {
+    enabled: mailEnabled,
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpSecure,
+    user: String(env.SMTP_USER || '').trim(),
+    pass: String(env.SMTP_PASS || ''),
+    from: mailFrom,
+    appBaseUrl
+  };
+
   return {
     nodeEnv,
     port: int(env.PORT, 3000),
@@ -168,7 +203,12 @@ function loadConfig(env = process.env) {
       cacheTtlMs: int(env.RAG_CACHE_TTL_MS, 60000),
       requireApproved: bool(env.RAG_REQUIRE_APPROVED, false)
     },
-    chat
+    chat,
+    mail,
+    passwordReset: {
+      // Sàn thời gian phản hồi của POST /auth/forgot-password (ms): làm mờ chênh lệch giữa email có/không tồn tại.
+      minResponseMs: strictInt(env, 'FORGOT_PASSWORD_MIN_MS', 250, 0, 2000)
+    }
   };
 }
 
