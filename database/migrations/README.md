@@ -73,3 +73,9 @@ WHERE NOT (
 - Tạo `dbo.Notifications` (hộp thông báo mỗi người dùng), `FK_Notifications_Users` **ON DELETE CASCADE**, `CK_Notifications_LinkUrl` (chỉ đường dẫn nội bộ), 3 chỉ mục: `IX_Notifications_User_Created`, `IX_Notifications_User_Unread` (lọc `IsRead = 0`), `UX_Notifications_User_Dedupe` (unique lọc `DedupeKey IS NOT NULL`). Không đổi bảng nào khác.
 - Mọi script dọn dữ liệu thử không cần xóa `Notifications` trước `Users` (CASCADE).
 - Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–021.
+
+### Migration `023_Password_Resets.sql` (R2A)
+- Tạo `dbo.Password_Resets` (`ResetId`, `UserId`, `TokenHash CHAR(64)`, `ExpiresAt`, `UsedAt`, `CreatedAt`, `RequestIpHash`), `FK_Password_Resets_Users` **ON DELETE CASCADE**, `UX_Password_Resets_TokenHash` (unique), `IX_Password_Resets_User (UserId, CreatedAt DESC)`.
+- Chỉ lưu SHA-256 của token (token gốc chỉ nằm trong email); `RequestIpHash` là HMAC của IP, không lưu IP gốc.
+- Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–022.
+- Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` hai lần và `smoke-password-reset.js`).
