@@ -43,7 +43,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter, forgotPasswordLimiter, resetPasswordLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -60,6 +60,9 @@ function createRouter({ services, mw, config, models }) {
 
   r.post('/auth/register', authLimiter, c.auth.register);
   r.post('/auth/login', authLimiter, c.auth.login);
+  // R2A: quên/đặt lại mật khẩu — công khai (không authenticate), mỗi route một limiter riêng.
+  r.post('/auth/forgot-password', forgotPasswordLimiter, c.auth.forgotPassword);
+  r.post('/auth/reset-password', resetPasswordLimiter, c.auth.resetPassword);
   r.get('/auth/me', meLimiter, authenticate, c.auth.me);
   r.put('/auth/me', authenticate, profileLimiter, c.auth.updateMe);
   r.put('/auth/me/avatar', authenticate, uploadLimiter, uploadSingle('avatar', config), c.auth.setAvatar);
@@ -140,6 +143,7 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/reject', admin, uuidParam('id'), c.admin.reject);
   r.post('/admin/users/:id/disable', admin, uuidParam('id'), c.admin.disable);
   r.post('/admin/users/:id/enable', admin, uuidParam('id'), c.admin.enable);
+  r.post('/admin/users/:id/temp-password', admin, changePasswordLimiter, uuidParam('id'), c.admin.setTempPassword);
   r.post('/admin/users/:id/license-renewal/approve', admin, uuidParam('id'), c.admin.approveLicenseRenewal);
   r.post('/admin/users/:id/license-renewal/reject', admin, uuidParam('id'), c.admin.rejectLicenseRenewal);
   r.patch('/admin/users/:id/vet-license', admin, uuidParam('id'), c.admin.updateVetLicense);

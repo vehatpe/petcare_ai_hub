@@ -5,7 +5,11 @@ const { nowInTz, isValidYmd } = require('../utils/time');
 const { parseLegalField } = require('../utils/validators');
 const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
 const { createVetDocumentService } = require('./vet-document.service');
+const bcrypt = require('bcryptjs');
 const { createSafeNotifier } = require('../utils/safe-notifier');
+const { createSafeMail } = require('../utils/safe-mail');
+const emailTemplates = require('../utils/email-templates');
+const { generateTempPassword } = require('../utils/temp-password');
 const { NOTIFICATION_TYPES: NT, formatDate, formatWhen, MAX_WHEN_LIST } = require('../utils/notification-types');
 
 /**
@@ -51,8 +55,23 @@ const MIME_TO_EXT = {
   'image/jpeg': 'jpg'
 };
 
-function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null }) {
+function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null, mailer = null }) {
   const notifier = createSafeNotifier({ models, notificationService });
+  const safeMail = createSafeMail({ mailer, logger });
+  /**
+   * R2A (sau commit, best-effort): email quyết định duyệt/từ chối hồ sơ — kênh DUY NHẤT tới được người chưa đăng nhập được
+   * (chuông thông báo không tới). Không gửi cho tài khoản đã bị khóa; KHÔNG đưa lý do từ chối (do admin gõ tay) vào email.
+   */
+  async function emailAccountDecision(userId, role, kind) {
+    if (!safeMail.enabled) return;
+    try {
+      const u = await models.users.findById(userId);
+      if (!u || !u.email || u.status === 'disabled') return;
+      safeMail.dispatch(kind, () => ({ to: u.email, ...emailTemplates[kind]({ appBaseUrl: config.mail?.appBaseUrl, role }) }));
+    } catch (_) {
+      // best-effort: không ghi địa chỉ/nội dung vào log (quy tắc 14b)
+    }
+  }
   const adminModel = models.admin;
   /**
    * R1 (sau commit, best-effort theo F6): báo khách có lịch pending/confirmed từ hôm nay trở đi tại cơ sở vừa bị khóa.
@@ -142,7 +161,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
     },
 
     async approve(adminId, userId, { area } = {}) {
-      return adminModel.transaction(async (tx) => {
+      const approved = await adminModel.transaction(async (tx) => {
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần duyệt.');
 
@@ -258,6 +277,8 @@ function createAdminService({ models, config, storageService, clock = () => new 
           approvedAt
         };
       });
+      await emailAccountDecision(userId, approved.role, 'accountApproved');
+      return approved;
     },
 
     async reject(adminId, userId, { reason } = {}) {
@@ -311,6 +332,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
           logger?.warn?.('vet_docs_purge_failed');
         }
       }
+      await emailAccountDecision(userId, rejectedVet ? 'vet' : 'provider', 'accountRejected');
       return result;
     },
 
@@ -415,6 +437,41 @@ function createAdminService({ models, config, storageService, clock = () => new 
         ...counts,
         rag: { requireApproved: Boolean(config.rag.requireApproved) }
       };
+    },
+
+    /**
+     * R2A — dự phòng khi chưa có SMTP: admin đặt MẬT KHẨU TẠM cho người dùng đang hoạt động.
+     * Sinh 12 ký tự ngẫu nhiên (CSPRNG), băm bcrypt, bật mustChangePassword, thu hồi mọi phiên cũ (TokenVersion + 1),
+     * vô hiệu hóa các liên kết đặt lại mật khẩu còn hiệu lực, ghi AuditLog (KHÔNG ghi mật khẩu).
+     * Mật khẩu tạm được trả ĐÚNG MỘT LẦN trong phản hồi này. Không áp dụng cho chính admin gọi hay bất kỳ admin nào.
+     */
+    async setTempPassword(adminId, userId) {
+      if (String(adminId).toLowerCase() === String(userId).toLowerCase()) {
+        throw forbidden('Quản trị viên không thể tự đặt mật khẩu tạm cho chính mình. Hãy dùng chức năng đổi mật khẩu.');
+      }
+      const temporaryPassword = generateTempPassword(12);
+      const passwordHash = await bcrypt.hash(temporaryPassword, config.bcryptCost);
+      const now = clock().toISOString();
+      await adminModel.transaction(async (tx) => {
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role === 'admin') {
+          throw forbidden('Không thể đặt mật khẩu tạm cho tài khoản quản trị viên.');
+        }
+        if (user.status !== 'active') {
+          throw conflict('Chỉ có thể đặt mật khẩu tạm cho tài khoản đang hoạt động (active).', undefined, 'not_active');
+        }
+        await models.users.updatePassword(userId, passwordHash, true, tx);
+        if (models.passwordResets) await models.passwordResets.invalidateOpenForUser(tx, userId, now);
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'temp_password_set',
+          targetType: 'user',
+          targetId: userId,
+          detail: JSON.stringify({ role: user.role })
+        });
+      });
+      return { id: userId, temporaryPassword, mustChangePassword: true };
     },
 
     async setProviderParent(actorUser, id, input = {}) {

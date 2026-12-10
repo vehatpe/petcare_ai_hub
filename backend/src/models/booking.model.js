@@ -256,9 +256,11 @@ module.exports = (db) => {
     async getNotificationContext(id) {
       const [r] = await db.query(
         `SELECT b.BookingId, b.UserId, b.ProviderId, b.VetId, b.ServiceName, b.PetName,
-                CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status, p.Name AS ProviderName
+                CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status, p.Name AS ProviderName,
+                o.Email AS OwnerEmail, o.Status AS OwnerStatus
          FROM dbo.Bookings b
          LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
+         LEFT JOIN dbo.Users o ON o.UserId = b.UserId
          WHERE b.BookingId = @id`,
         { id: [T.guid, id] }
       );
@@ -273,7 +275,10 @@ module.exports = (db) => {
         petName: r.PetName || null,
         date: r.BookingDate,
         time: r.BookingTime,
-        status: r.Status
+        status: r.Status,
+        // R2A: chỉ dùng để gửi email cho khách (cùng một truy vấn với thông báo trong ứng dụng).
+        ownerEmail: r.OwnerEmail || null,
+        ownerStatus: r.OwnerStatus || null
       };
     },
     /**

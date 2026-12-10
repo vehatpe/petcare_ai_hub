@@ -11,6 +11,8 @@ const { isExpiredAt } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
+const { createSafeMail } = require('../utils/safe-mail');
+const emailTemplates = require('../utils/email-templates');
 
 const MAX_TRANSFERS = 2;
 const VET_NOT_APPLICABLE_MSG = 'Dịch vụ này không cần bác sĩ thú y.';
@@ -44,9 +46,10 @@ function newCode() {
   return s;
 }
 
-function createBookingService({ models, config, clock = () => new Date(), notificationService, logger = null }) {
+function createBookingService({ models, config, clock = () => new Date(), notificationService, logger = null, mailer = null }) {
   // F6-B: thông báo là ghi nhận phụ. Thiếu service (test cũ không truyền) -> no-op, không làm vỡ gì.
   const notifier = notificationService && typeof notificationService.notify === 'function' ? notificationService : null;
+  const safeMail = createSafeMail({ mailer, logger });
   const cancelWindowHours = Number.isInteger(config?.bookingCancelWindowHours)
     ? config.bookingCancelWindowHours
     : 2;
@@ -486,11 +489,16 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
      * Người nhận phải còn `active`; người thực hiện bị loại (`excludeUserId`). `notify` tự bắt lỗi; ngoài ra mọi bước
      * tra cứu ở đây cũng nằm trong try/catch nên lỗi thông báo KHÔNG làm đổi kết quả nghiệp vụ gốc.
      */
-    async _emit(type, bookingId, resolve, { actorUserId = null, dedupeKey, params = {} } = {}) {
-      if (!notifier || !models.notifications) return;
+    async _emit(type, bookingId, resolve, { actorUserId = null, dedupeKey, params = {}, email = null } = {}) {
+      const canNotify = Boolean(notifier && models.notifications);
+      const canMail = Boolean(email && safeMail.enabled);
+      if (!canNotify && !canMail) return;
       try {
         const ctx = await models.bookings.getNotificationContext(bookingId);
         if (!ctx) return;
+        // R2A: email cho KHÁCH dùng chung ngữ cảnh đã đọc ở trên (không thêm truy vấn). Gửi sau commit, không chờ SMTP.
+        if (canMail) this._emailCustomer(email, ctx, actorUserId);
+        if (!canNotify) return;
         const groups = await resolve(ctx);
         const base = {
           bookingId: ctx.id,
@@ -512,6 +520,25 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       } catch (_) {
         // best-effort: không ghi nội dung/tham số vào log (quy tắc 14b)
       }
+    },
+
+    /**
+     * R2A: email tới CHỦ LỊCH khi cơ sở xác nhận (`bookingConfirmed`) hoặc hủy (`bookingCancelled`). Không gửi khi chính khách
+     * là người thao tác, khi thiếu email, hoặc khi tài khoản khách không còn `active` (đã bị khóa). Nội dung chỉ gồm tên dịch vụ,
+     * tên cơ sở và giờ hẹn (dữ liệu hệ thống); KHÔNG có lý do hủy hay ghi chú do người dùng gõ.
+     */
+    _emailCustomer(kind, ctx, actorUserId) {
+      if (!ctx.ownerEmail || ctx.ownerStatus !== 'active') return;
+      if (actorUserId && ctx.ownerId === actorUserId) return;
+      safeMail.dispatch(kind, () => ({
+        to: ctx.ownerEmail,
+        ...emailTemplates[kind]({
+          appBaseUrl: config.mail?.appBaseUrl,
+          serviceName: ctx.serviceName,
+          providerName: ctx.providerName || '',
+          whenText: formatWhen(ctx.date, ctx.time)
+        })
+      }));
     },
 
     _providerUsers(providerId) {
@@ -583,11 +610,11 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         ...(ctx.vetId ? [{ audience: 'vet', userIds: [ctx.vetId] }] : [])
       ];
       if (to === 'confirmed') {
-        await this._emit(NT.BOOKING_CONFIRMED, id, withVet, { actorUserId, dedupeKey: `booking:${id}:confirmed` });
+        await this._emit(NT.BOOKING_CONFIRMED, id, withVet, { actorUserId, dedupeKey: `booking:${id}:confirmed`, email: 'bookingConfirmed' });
       } else if (to === 'completed') {
         await this._emit(NT.BOOKING_COMPLETED, id, (ctx) => [{ audience: 'customer', userIds: [ctx.ownerId] }], { actorUserId, dedupeKey: `booking:${id}:completed` });
       } else if (to === 'cancelled') {
-        await this._emit(NT.BOOKING_CANCELLED_BY_PROVIDER, id, withVet, { actorUserId, dedupeKey: `booking:${id}:cancelled_by_provider` });
+        await this._emit(NT.BOOKING_CANCELLED_BY_PROVIDER, id, withVet, { actorUserId, dedupeKey: `booking:${id}:cancelled_by_provider`, email: 'bookingCancelled' });
       }
     },
 

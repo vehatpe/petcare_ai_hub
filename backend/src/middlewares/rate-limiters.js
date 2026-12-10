@@ -94,7 +94,27 @@ function createRateLimiters(config) {
     handler
   });
 
-  return { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter };
+  // 9. Quên mật khẩu (R2A): HAI limiter RIÊNG (mỗi limiter có kho đếm riêng, không dùng chung với login/register), cùng nhóm auth
+  // (windowMs, authMax). Khóa theo IP: gửi email là thao tác tốn kém và không cần biết email để chặn lạm dụng; trần theo email
+  // (3 yêu cầu/giờ) do service đếm theo bảng. Không khóa theo email trong body để kẻ xấu không "đốt" hạn mức của người khác.
+  const forgotPasswordLimiter = rateLimit({
+    windowMs: config.rateLimit.windowMs,
+    max: config.rateLimit.authMax,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.ip,
+    handler
+  });
+  const resetPasswordLimiter = rateLimit({
+    windowMs: config.rateLimit.windowMs,
+    max: config.rateLimit.authMax,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.ip,
+    handler
+  });
+
+  return { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter, forgotPasswordLimiter, resetPasswordLimiter };
 }
 
 module.exports = { createRateLimiters };

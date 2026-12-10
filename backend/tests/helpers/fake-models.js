@@ -19,7 +19,7 @@ const { isAwaitingVet } = require('../../src/utils/vet-availability');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -431,6 +431,7 @@ function createFakeModels() {
           vetAbsences: clone(s.vetAbsences),
           vetDocuments: clone(s.vetDocuments),
           notifications: clone(s.notifications),
+          passwordResets: clone(s.passwordResets),
           seq
         });
         const outer = txStore.getStore();
@@ -468,6 +469,7 @@ function createFakeModels() {
           s.vetAbsences = snapshot.vetAbsences;
           s.vetDocuments = snapshot.vetDocuments;
           s.notifications = snapshot.notifications;
+          s.passwordResets = snapshot.passwordResets;
           seq = snapshot.seq;
           throw err;
         } finally {
@@ -1224,7 +1226,9 @@ function createFakeModels() {
         return {
           id: b.id, ownerId: b.ownerId, providerId: b.providerId, providerName: prov ? prov.name : null,
           vetId: b.vetId || null, serviceName: b.serviceName, petName: b.petName || null,
-          date: b.date, time: b.time, status: b.status
+          date: b.date, time: b.time, status: b.status,
+          ownerEmail: (s.users.find((u) => u.id === b.ownerId) || {}).email || null,
+          ownerStatus: (s.users.find((u) => u.id === b.ownerId) || {}).status || null
         };
       },
       async acquireVetLock(tx, vetId) { return fakeAcquireVetLock(tx, vetId); },
@@ -1966,6 +1970,35 @@ function createFakeModels() {
         s.chatSessions.splice(idx, 1);
         s.chatMessages = s.chatMessages.filter((m) => m.sessionId !== sessionId);
         return true;
+      }
+    },
+    /** R2A: yêu cầu đặt lại mật khẩu (mô phỏng UX_Password_Resets_TokenHash + UPDATE có điều kiện của model thật). */
+    passwordResets: {
+      async issue(tx, { userId, tokenHash, expiresAt, now, requestIpHash, maxPerHour }) { // eslint-disable-line no-unused-vars
+        if (!s.users.some((u) => u.id === userId)) return { issued: false };
+        const nowMs = new Date(now).getTime();
+        const recent = s.passwordResets.filter((r) => r.userId === userId && new Date(r.createdAt).getTime() > nowMs - 3600000).length;
+        if (recent >= maxPerHour) return { issued: false };
+        s.passwordResets.forEach((r) => { if (r.userId === userId && !r.usedAt) r.usedAt = now; });
+        s.passwordResets = s.passwordResets.filter((r) => !(r.userId === userId && new Date(r.expiresAt).getTime() < nowMs - 7 * 86400000));
+        if (s.passwordResets.some((r) => r.tokenHash === tokenHash)) {
+          const err = new Error('Violation of UNIQUE KEY constraint UX_Password_Resets_TokenHash.');
+          err.number = 2627;
+          throw err;
+        }
+        if (!/^[0-9a-f]{64}$/.test(String(tokenHash))) throw new Error('TokenHash must be CHAR(64) hex');
+        s.passwordResets.push({ resetId: `pr-${s.passwordResets.length + 1}-${Math.random().toString(16).slice(2, 8)}`, userId, tokenHash, expiresAt, usedAt: null, createdAt: now, requestIpHash: requestIpHash || null });
+        return { issued: true };
+      },
+      async consume(tx, { tokenHash, now }) { // eslint-disable-line no-unused-vars
+        const nowMs = new Date(now).getTime();
+        const r = s.passwordResets.find((x) => x.tokenHash === tokenHash && !x.usedAt && new Date(x.expiresAt).getTime() > nowMs);
+        if (!r) return null;
+        r.usedAt = now;
+        return { userId: r.userId };
+      },
+      async invalidateOpenForUser(tx, userId, now) { // eslint-disable-line no-unused-vars
+        s.passwordResets.forEach((r) => { if (r.userId === userId && !r.usedAt) r.usedAt = now; });
       }
     },
     async transaction(work) { return models.admin.transaction(work); },
