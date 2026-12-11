@@ -19,6 +19,16 @@
 
   const esc = Fmt.esc;
 
+  // R4: số điện thoại công khai của cơ sở. Chỉ thành liên kết `tel:` khi KHỚP NGUYÊN VĂN `+?` rồi 8-15 chữ số
+  // (không tự "làm sạch" chuỗi lạ); sai định dạng thì chỉ hiện chữ, không bao giờ vào `href`.
+  const TEL_RE = /^\+?\d{8,15}$/;
+  function callHtml(phone) {
+    const raw = typeof phone === 'string' ? phone.trim() : '';
+    if (!raw) return '';
+    const num = TEL_RE.test(raw) ? `<a href="tel:${esc(raw)}">${esc(raw)}</a>` : esc(raw);
+    return `<span class="booking-meta">Gọi cơ sở: ${num}</span>`;
+  }
+
   const TRANSFER_NOTE = 'Lịch sẽ chuyển về trạng thái chờ xác nhận tại chi nhánh mới.';
 
   /** Thông điệp theo `reason` do máy chủ trả khi transferable = false. */
@@ -507,6 +517,7 @@
       const serverError = st.error ? `<p class="form-alert form-alert-error xfer-alert" role="alert">${esc(st.error)}</p>` : '';
       if (!opts.transferable) {
         return `${open}${head}${serverError}<p class="form-alert form-alert-info xfer-alert" role="status">${esc(reasonMessage(opts.reason, opts.maxTransfers))}</p>
+          ${opts.reason === 'too_late' ? callHtml(opts.providerPhone) : ''}
           <div class="xfer-actions">${closeBtn}</div></div>`;
       }
 
@@ -536,5 +547,5 @@
     return { button, section, dismiss, isOpen: () => Boolean(st), isOpenFor: (id) => Boolean(st) && String(st.bookingId) === String(id) };
   }
 
-  window.BookingTransferPanel = { create, reasonMessage, priceDiffText };
+  window.BookingTransferPanel = { create, reasonMessage, priceDiffText, callHtml };
 })();

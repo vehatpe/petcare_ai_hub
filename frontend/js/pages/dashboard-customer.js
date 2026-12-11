@@ -249,10 +249,11 @@ document.addEventListener('DOMContentLoaded', () => {
       : '';
 
     let actionHtml = '';
-    if (b.status === 'pending' || (b.status === 'confirmed' && (b.facilitySuspended || canCancelConfirmed(b)))) {
+    if (b.status === 'pending' || (b.status === 'confirmed' && (b.facilitySuspended || (canCancelConfirmed(b) && !b.cancelWindowClosed)))) {
       actionHtml = `<button type="button" class="btn btn-ghost btn-sm" data-cancel-booking="${esc(b.id)}">Hủy lịch</button>`;
     } else if (b.status === 'confirmed') {
-      actionHtml = '<span class="booking-meta">Lịch sát giờ hẹn, vui lòng liên hệ cơ sở</span>';
+      actionHtml = '<span class="booking-meta">Lịch sát giờ hẹn, vui lòng liên hệ cơ sở</span>'
+        + window.BookingTransferPanel.callHtml(b.provider && b.provider.phone); // R4: số công khai của cơ sở
     }
     if (b.status === 'pending' || b.status === 'confirmed') {
       actionHtml += transferPanel.button(b); // khả năng chuyển do máy chủ quyết khi khách bấm
@@ -611,6 +612,17 @@ document.addEventListener('DOMContentLoaded', () => {
       refreshToday();
     } catch (err) {
       Toast.show({ title: 'Chưa hủy được lịch', message: err.message, type: 'danger' });
+      if (err && err.status === 409 && err.code === 'cancel_window') {
+        // R4: máy chủ quyết lịch đã sát giờ: hiện dòng "sát giờ" kèm nút gọi cơ sở trên chính thẻ (số từ envelope lỗi).
+        const item = bookingState.items.find((x) => x.id === cancelId);
+        if (item) {
+          item.cancelWindowClosed = true;
+          const phone = err.data && typeof err.data.providerPhone === 'string' ? err.data.providerPhone : null;
+          if (phone) item.provider = { ...(item.provider || {}), phone };
+          patchBookingItem(cancelId);
+        }
+        return;
+      }
       refreshBookings(); // trạng thái có thể đã đổi ở nơi khác: làm mới êm, không xóa danh sách
     }
   });
