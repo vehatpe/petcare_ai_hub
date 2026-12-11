@@ -16,10 +16,12 @@ async function main() {
   const app = createApp({ models, config, ai });
   const server = app.listen(config.port, () => console.log(`PetCare AI Hub API: http://localhost:${config.port}/api/v1`));
 
-  // R3: job nền trong tiến trình (tự hủy lịch pending quá hạn). Tắt bằng JOBS_ENABLED=false; mặc định tắt khi NODE_ENV=test.
+  // R3/R4: job nền trong tiến trình (tự hủy lịch pending quá hạn; nhắc lịch sắp tới). Tắt bằng JOBS_ENABLED=false; mặc định tắt khi NODE_ENV=test.
   const scheduler = createScheduler({ logger: console });
   if (config.jobs.enabled) {
     scheduler.every('expirePending', config.jobs.pendingExpiryEveryMs, () => app.app_services.bookingService.expirePending());
+    // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (mỗi lịch một lần; an toàn khi nhiều instance nhờ cờ ReminderSentAt).
+    scheduler.every('sendReminders', config.jobs.reminderEveryMs, () => app.app_services.bookingService.sendDueReminders());
     scheduler.start();
   }
 

@@ -492,9 +492,73 @@ async function run() {
     record('18h. R3: chạy song song confirm và expirePending -> hợp lệ duy nhất một trong hai', raceOk,
       `confirm=${raceConfirm.status} status=${raceRow.Status} expired=${raceExpire.expired}`);
 
+    // ===== R4: nhắc lịch trước giờ hẹn + số điện thoại cơ sở (SQL thật: migration 025, khóa READPAST, chạy song song) =====
+    const r4Col = (await pool.request().query(
+      "SELECT COL_LENGTH('dbo.Bookings', 'ReminderSentAt') AS len"
+    )).recordset[0];
+    const r4Ix = (await pool.request().query(
+      "SELECT has_filter, filter_definition FROM sys.indexes WHERE name = 'IX_Bookings_Reminder_Due' AND object_id = OBJECT_ID('dbo.Bookings')"
+    )).recordset[0];
+    record('19a. R4 migration 025: cột Bookings.ReminderSentAt + chỉ mục lọc IX_Bookings_Reminder_Due',
+      Boolean(r4Col && r4Col.len !== null && r4Ix && r4Ix.has_filter === true && /ReminderSentAt/.test(r4Ix.filter_definition || '')),
+      `column=${r4Col && r4Col.len !== null ? 'có' : 'không có'}; index=${r4Ix ? 'có' : 'không có'}. Nếu thiếu: chạy lại node backend/scripts/migrate.js --seed (migration 025)`);
+
+    const r4List = await api('GET', '/bookings?scope=all', { token: tokenCust });
+    const r4Items = (r4List.data && r4List.data.items) || r4List.data || [];
+    record('19b. R4: DTO lịch của khách có provider.phone (khóa luôn có; giá trị là số công khai của cơ sở hoặc null)',
+      r4List.status === 200 && r4Items.length > 0 && r4Items.every((x) => x.provider && 'phone' in x.provider));
+
+    // Đặt (ngày, giờ) hẹn của lịch ở thời điểm "bây giờ + N phút" theo giờ dự án để rơi đúng/ngoài cửa sổ nhắc.
+    const r4Move = (id, minutes) => {
+      const t = nowInTz(new Date(Date.now() + minutes * 60000), config.timezone);
+      return pool.request().input('id', sql.UniqueIdentifier, id).input('d', sql.Date, t.date).input('t', sql.VarChar(5), t.time)
+        .query('UPDATE dbo.Bookings SET BookingDate = @d, BookingTime = @t WHERE BookingId = @id');
+    };
+    const r4Row = async (id) => (await pool.request().input('id', sql.UniqueIdentifier, id)
+      .query('SELECT Status, ReminderSentAt FROM dbo.Bookings WHERE BookingId = @id')).recordset[0];
+    // Giờ đặt phải thuộc TIME_SLOTS của validators (08:30, 09:30, 10:30, 14:00, ...); dùng ngày riêng để không đụng lịch của R3.
+    const r4Date = addDaysYmd(todayYmd, 6);
+    const r4Statuses = [];
+    const r4Book = async (time) => {
+      const res = await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: r4Date, time } });
+      r4Statuses.push(res.status);
+      return res.data;
+    };
+    const rm1 = await r4Book('08:30'); // sau khi dời: còn ~5 giờ, confirmed -> nhắc
+    const rm2 = await r4Book('09:30'); // còn ~30 giờ -> chưa nhắc
+    const rm3 = await r4Book('10:30'); // còn ~30 phút -> không nhắc
+    const rm4 = await r4Book('14:00'); // còn ~7 giờ nhưng còn pending -> không nhắc
+    const r4Created = [rm1, rm2, rm3, rm4].every((x) => x && x.id);
+    record('19c. R4: tạo 4 lịch', r4Created, `status=${r4Statuses.join(',')}`);
+    if (!r4Created) throw new Error('R4: không tạo được lịch thử nghiệm (xem status ở 19c)');
+    for (const b of [rm1, rm2, rm3]) await api('PATCH', `/bookings/${b.id}/confirm`, { token: tokenPA });
+    await r4Move(rm1.id, 300);
+    await r4Move(rm2.id, 30 * 60);
+    await r4Move(rm3.id, 30);
+    await r4Move(rm4.id, 420);
+
+    // Chạy SONG SONG hai lần quét: mỗi lịch đúng một thông báo (cờ ReminderSentAt chiếm trong transaction).
+    const [sweepA, sweepB] = await Promise.all([r3Service.sendDueReminders(), r3Service.sendDueReminders()]);
+    const q1 = await r4Row(rm1.id);
+    const q2 = await r4Row(rm2.id);
+    const q3 = await r4Row(rm3.id);
+    const q4 = await r4Row(rm4.id);
+    record('19d. R4 sendDueReminders: chỉ lịch confirmed còn 1-24 giờ được đánh dấu nhắc',
+      q1.ReminderSentAt !== null && q2.ReminderSentAt === null && q3.ReminderSentAt === null && q4.ReminderSentAt === null && q4.Status === 'pending',
+      JSON.stringify({ sweepA, sweepB }));
+    const r4Noti = async (id) => (await pool.request().input('u', sql.UniqueIdentifier, custUserId).input('k', sql.VarChar(120), `booking:${id}:reminder:0`)
+      .query("SELECT COUNT(*) AS n FROM dbo.Notifications WHERE UserId = @u AND Type = 'booking.reminder' AND DedupeKey = @k")).recordset[0].n;
+    const nRm1 = await r4Noti(rm1.id);
+    const nOthers = (await r4Noti(rm2.id)) + (await r4Noti(rm3.id)) + (await r4Noti(rm4.id));
+    record('19e. R4: chạy song song hai lần quét -> đúng 1 thông báo booking.reminder cho lịch đến hạn, 0 cho lịch khác', nRm1 === 1 && nOthers === 0, `rm1=${nRm1} khác=${nOthers}`);
+    const sweepC = await r3Service.sendDueReminders();
+    record('19f. R4: quét lại không nhắc thêm lịch đã nhắc (vẫn 1 thông báo)', (await r4Noti(rm1.id)) === 1, JSON.stringify(sweepC));
+
     // Cơ sở còn hoạt động: lịch confirmed sát giờ không hủy được.
     const cancelActive = await api('PATCH', `/bookings/${fl1.id}/cancel`, { token: tokenCust, body: {} });
     record('17c. Cơ sở hoạt động: hủy lịch confirmed sát giờ -> 409 cancel_window', cancelActive.status === 409 && cancelActive.body.code === 'cancel_window');
+    record('17c2. R4: 409 cancel_window kèm data.providerPhone (khóa luôn có)',
+      cancelActive.status === 409 && cancelActive.body.data !== null && typeof cancelActive.body.data === 'object' && 'providerPhone' in cancelActive.body.data);
 
     // Admin khóa tài khoản cơ sở -> Provider.IsActive = 0 + 1 thông báo / khách.
     const lockRes = await api('POST', `/admin/users/${provAUserId}/disable`, { token: tokenAdmin });

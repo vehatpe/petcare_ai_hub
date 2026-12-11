@@ -149,12 +149,20 @@ function loadConfig(env = process.env) {
   const booking = {
     pendingTtlHours: strictInt(env, 'BOOKING_PENDING_TTL_HOURS', 24, 1, 168),
     minLeadMinutes: strictInt(env, 'BOOKING_MIN_LEAD_MINUTES', 120, 0, 1440),
-    graceMinutes: 30
+    graceMinutes: 30,
+    // R4: nhắc lịch `confirmed` MỘT lần khi còn <= reminderLeadHours giờ và còn > reminderMinMinutes phút tới giờ hẹn.
+    reminderLeadHours: strictInt(env, 'BOOKING_REMINDER_LEAD_HOURS', 24, 2, 168),
+    reminderMinMinutes: strictInt(env, 'BOOKING_REMINDER_MIN_MINUTES', 60, 0, 720)
   };
+  if (booking.reminderLeadHours * 60 <= booking.reminderMinMinutes) {
+    throw new Error('BOOKING_REMINDER_LEAD_HOURS (đổi ra phút) phải lớn hơn BOOKING_REMINDER_MIN_MINUTES.');
+  }
   // R3: job nền trong tiến trình. Mặc định BẬT, riêng NODE_ENV=test mặc định TẮT; JOBS_ENABLED=false để tắt hẳn.
   const jobs = {
     enabled: bool(env.JOBS_ENABLED, nodeEnv !== 'test'),
-    pendingExpiryEveryMs: strictInt(env, 'PENDING_EXPIRY_EVERY_MS', 5 * 60 * 1000, 10000, 3600000)
+    pendingExpiryEveryMs: strictInt(env, 'PENDING_EXPIRY_EVERY_MS', 5 * 60 * 1000, 10000, 3600000),
+    // R4: chu kỳ quét lịch cần nhắc (mặc định 10 phút).
+    reminderEveryMs: strictInt(env, 'REMINDER_EVERY_MS', 10 * 60 * 1000, 10000, 3600000)
   };
 
   return {

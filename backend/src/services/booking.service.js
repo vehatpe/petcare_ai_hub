@@ -11,6 +11,7 @@ const { isExpiredAt } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 const { policyFromConfig, expiryReason, expiresAt, candidateWindow } = require('../utils/booking-expiry');
+const reminderRules = require('../utils/booking-reminder');
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 const { createSafeMail } = require('../utils/safe-mail');
 const emailTemplates = require('../utils/email-templates');
@@ -25,6 +26,9 @@ const FACILITY_SUSPENDED_REASON = 'Cơ sở tạm ngừng hoạt động';
 const PENDING_EXPIRED_REASON = 'Quá hạn xác nhận';
 const EXPIRE_DEFAULT_LIMIT = 200;
 const EXPIRE_MAX_LIMIT = 1000;
+// R4: số lịch tối đa xử lý trong MỘT lần quét nhắc lịch (phần còn lại để lần quét kế tiếp).
+const REMINDER_DEFAULT_LIMIT = 200;
+const REMINDER_MAX_LIMIT = 1000;
 // R1: khóa bác sĩ hết hạn -> 409, thông điệp cố định (không lộ chi tiết khóa/bác sĩ).
 const BUSY_RETRY_MSG = 'Hệ thống đang bận, vui lòng thử lại.';
 const busyRetry = () => conflict(BUSY_RETRY_MSG, undefined, 'busy_retry');
@@ -60,6 +64,8 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
     : 2;
   // R3: quy tắc hết hạn xác nhận lịch `pending` (hạn 24h / sát giờ hẹn < 2h / ân hạn 30 phút) lấy từ config.
   const expiryPolicy = policyFromConfig(config);
+  // R4: quy tắc nhắc lịch (còn <= reminderLeadHours giờ và > reminderMinMinutes phút; theo config.timezone).
+  const reminderPolicy = reminderRules.policyFromConfig(config);
 
   return {
     async list(ownerId, query = {}) {
@@ -225,7 +231,8 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         if (b.status === 'confirmed' && facilityActive) {
           const remainingMinutes = minutesUntil(b.date, b.time, clock, config.timezone);
           if (remainingMinutes < cancelWindowHours * 60) {
-            throw conflict('Lịch sát giờ hẹn, vui lòng liên hệ cơ sở.', undefined, 'cancel_window');
+            // R4: kèm số điện thoại CÔNG KHAI của cơ sở (null nếu trống) để giao diện hiện nút gọi.
+            throw conflict('Lịch sát giờ hẹn, vui lòng liên hệ cơ sở.', undefined, 'cancel_window', { providerPhone: (b.provider && b.provider.phone) || null });
           }
         }
         const row = await models.bookings.transition(tx, id, {
@@ -288,7 +295,9 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         reason,
         transferCount: ctx.transferCount,
         maxTransfers: MAX_TRANSFERS,
-        branches
+        branches,
+        // R4: lịch sát giờ thì kèm số điện thoại công khai của cơ sở hiện tại để khách gọi.
+        ...(reason === 'too_late' ? { providerPhone: ctx.providerPhone || null } : {})
       };
     },
 
@@ -321,7 +330,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
           throw conflict(msg, undefined, 'not_transferable');
         }
         if (reason === 'too_late') {
-          throw conflict('Lịch sát giờ hẹn hoặc đã qua giờ, không thể chuyển sang chi nhánh khác.', undefined, 'transfer_too_late');
+          throw conflict('Lịch sát giờ hẹn hoặc đã qua giờ, không thể chuyển sang chi nhánh khác.', undefined, 'transfer_too_late', { providerPhone: ctx.providerPhone || null });
         }
         if (reason === 'limit') {
           throw conflict(`Mỗi lịch hẹn chỉ được chuyển tối đa ${MAX_TRANSFERS} lần.`, undefined, 'transfer_limit');
@@ -497,13 +506,15 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
      * Người nhận phải còn `active`; người thực hiện bị loại (`excludeUserId`). `notify` tự bắt lỗi; ngoài ra mọi bước
      * tra cứu ở đây cũng nằm trong try/catch nên lỗi thông báo KHÔNG làm đổi kết quả nghiệp vụ gốc.
      */
-    async _emit(type, bookingId, resolve, { actorUserId = null, dedupeKey, params = {}, email = null } = {}) {
+    async _emit(type, bookingId, resolve, { actorUserId = null, dedupeKey, params = {}, email = null, onlyIfStatus = null } = {}) {
       const canNotify = Boolean(notifier && models.notifications);
       const canMail = Boolean(email && safeMail.enabled);
       if (!canNotify && !canMail) return;
       try {
         const ctx = await models.bookings.getNotificationContext(bookingId);
         if (!ctx) return;
+        // R4: nhắc lịch chỉ phát khi lịch VẪN ở trạng thái mong đợi (khách/cơ sở có thể vừa hủy sau lúc chiếm cờ nhắc).
+        if (onlyIfStatus && ctx.status !== onlyIfStatus) return;
         // R2A: email cho KHÁCH dùng chung ngữ cảnh đã đọc ở trên (không thêm truy vấn). Gửi sau commit, không chờ SMTP.
         if (canMail) this._emailCustomer(email, ctx, actorUserId);
         if (!canNotify) return;
@@ -522,7 +533,8 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
           await notifier.notify(ids, {
             type,
             params: { ...base, ...(group.params || {}), audience: group.audience },
-            dedupeKey
+            // R4: khóa chống trùng có thể phụ thuộc ngữ cảnh lịch (vd. số lần chuyển chi nhánh).
+            dedupeKey: typeof dedupeKey === 'function' ? dedupeKey(ctx) : dedupeKey
           }, { excludeUserId: actorUserId });
         }
       } catch (_) {
@@ -544,7 +556,8 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
           appBaseUrl: config.mail?.appBaseUrl,
           serviceName: ctx.serviceName,
           providerName: ctx.providerName || '',
-          whenText: formatWhen(ctx.date, ctx.time)
+          whenText: formatWhen(ctx.date, ctx.time),
+          providerPhone: ctx.providerPhone || null // chỉ mẫu nhắc lịch dùng; các mẫu khác bỏ qua
         })
       }));
     },
@@ -760,6 +773,52 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
           { audience: 'customer', userIds: [ctx.ownerId] },
           { audience: 'provider', userIds: await this._providerUsers(ctx.providerId) }
         ], { dedupeKey: `booking:${id}:expired` });
+      }
+      return result;
+    },
+
+    /**
+     * R4: nhắc lịch `confirmed` còn <= reminderLeadHours giờ và > reminderMinMinutes phút tới giờ hẹn, MỖI LỊCH MỘT LẦN
+     * (job nền gọi định kỳ; nhiều instance/chạy song song vẫn an toàn nhờ cờ `ReminderSentAt` chiếm trong transaction).
+     * Vòng lọc thô bằng MỘT truy vấn có chỉ mục, rồi mỗi lịch một transaction riêng (khóa dòng + kiểm lại `isReminderDue`).
+     * Thông báo/email phát SAU commit, best-effort: lỗi phát KHÔNG làm mất dấu đã nhắc (chấp nhận mất một lần nhắc còn hơn
+     * nhắc trùng). Lỗi của một lịch KHÔNG chặn các lịch khác (đếm vào `skipped`, log chỉ mã lỗi).
+     * Người nhận: khách (kèm số điện thoại công khai của cơ sở nếu có) + bác sĩ được gắn; tài khoản đã bị khóa không nhận.
+     * @returns {Promise<{checked:number, reminded:number, skipped:number}>}
+     */
+    async sendDueReminders({ limit = REMINDER_DEFAULT_LIMIT } = {}) {
+      const max = Number.isInteger(limit) && limit >= 1 ? Math.min(limit, REMINDER_MAX_LIMIT) : REMINDER_DEFAULT_LIMIT;
+      const now = clock();
+      const ids = await models.bookings.listReminderCandidates({ ...reminderRules.candidateWindow(now, reminderPolicy), limit: max });
+      const result = { checked: ids.length, reminded: 0, skipped: 0 };
+      const claimed = [];
+      for (const id of ids) {
+        try {
+          const res = await models.bookings.claimReminderOne(id, {
+            sentAt: now.toISOString(),
+            decide: (row) => reminderRules.isReminderDue(row, now, reminderPolicy)
+          });
+          if (res && res.ok) {
+            result.reminded += 1;
+            claimed.push(id);
+          } else {
+            result.skipped += 1;
+          }
+        } catch (e) {
+          result.skipped += 1;
+          logger?.warn?.('[booking] send_reminder_failed', { code: safeErrorCode(e) });
+        }
+      }
+      for (const id of claimed) {
+        await this._emit(NT.BOOKING_REMINDER, id, async (ctx) => [
+          { audience: 'customer', userIds: [ctx.ownerId], params: ctx.providerPhone ? { providerPhone: ctx.providerPhone } : {} },
+          ...(ctx.vetId ? [{ audience: 'vet', userIds: [ctx.vetId] }] : [])
+        ], {
+          // Lịch chuyển chi nhánh rồi xác nhận lại là một lần nhắc MỚI: khóa theo số lần chuyển để không bị coi là trùng.
+          dedupeKey: (ctx) => `booking:${id}:reminder:${ctx.transferCount || 0}`,
+          email: 'bookingReminder',
+          onlyIfStatus: 'confirmed'
+        });
       }
       return result;
     },

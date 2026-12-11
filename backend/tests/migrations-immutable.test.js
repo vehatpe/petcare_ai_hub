@@ -32,7 +32,8 @@ const EXPECTED_HASHES = {
   'database/migrations/021_Vet_Documents.sql': '2bb329c845a6eea6b97f8e1292ab944ecb4b002a20e6c308dfa09ec4421e8d1a',
   'database/migrations/022_Notifications.sql': '482d2fdca3cc859ee8066e2b31522423065e22315f31d0e196574e796bf1f013',
   'database/migrations/023_Password_Resets.sql': 'ca847c33000923ff4078a380297079364e126a030080c725a9deb17f927c3779',
-  'database/migrations/024_Booking_System_Cancel.sql': 'b05fcbc9c578eb13db9486c2aed7c2a73e6744d1e9dade8266fbe8393398bccb'
+  'database/migrations/024_Booking_System_Cancel.sql': 'b05fcbc9c578eb13db9486c2aed7c2a73e6744d1e9dade8266fbe8393398bccb',
+  'database/migrations/025_Booking_Reminders.sql': 'a631d891ed67552a6c4c36650385d5727985a4819ef268d441cfe68b5733d9f5'
 };
 
 function computeChecksum(filePath) {
@@ -40,7 +41,7 @@ function computeChecksum(filePath) {
   return crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
 }
 
-test('Applied migrations 001-024 are immutable (SHA-256 matches)', () => {
+test('Applied migrations 001-025 are immutable (SHA-256 matches)', () => {
   for (const [relPath, expected] of Object.entries(EXPECTED_HASHES)) {
     const absPath = path.join(ROOT, relPath);
     assert.ok(fs.existsSync(absPath), `Missing migration file: ${relPath}`);

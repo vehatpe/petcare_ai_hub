@@ -25,7 +25,7 @@ const SELECT = `
          b.PetName, b.ServiceName, b.ProviderLabel, b.PriceVnd,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CancelReason,
-         b.CreatedAt, p.IsSample AS ProviderIsSample, p.IsActive AS ProviderIsActive,
+         b.CreatedAt, p.IsSample AS ProviderIsSample, p.IsActive AS ProviderIsActive, p.Phone AS ProviderPhone,
          b.HealthDeclaration, b.HealthNotes,
          CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS AwaitingVet,
          pv.FullName AS PreferredVetName,
@@ -55,6 +55,9 @@ const mapCustomer = (r) => r && ({
   providerId: r.ProviderId,
   providerName: r.ProviderLabel,
   providerIsSample: Boolean(r.ProviderIsSample),
+  // R4: CHỈ số điện thoại công khai của cơ sở (Providers.Phone; null nếu trống) để khách gọi khi lịch sát giờ.
+  // Không bao giờ là số cá nhân của bác sĩ/chủ cơ sở (các số đó không có trong truy vấn này).
+  provider: { phone: r.ProviderPhone ? String(r.ProviderPhone).trim() || null : null },
   priceVnd: r.PriceVnd,
   date: r.BookingDate,
   time: r.BookingTime,
@@ -257,6 +260,8 @@ module.exports = (db) => {
       const [r] = await db.query(
         `SELECT b.BookingId, b.UserId, b.ProviderId, b.VetId, b.ServiceName, b.PetName,
                 CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status, p.Name AS ProviderName,
+                p.Phone AS ProviderPhone,
+                (SELECT COUNT(*) FROM dbo.Booking_Transfers bt WHERE bt.BookingId = b.BookingId) AS TransferCount,
                 o.Email AS OwnerEmail, o.Status AS OwnerStatus
          FROM dbo.Bookings b
          LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
@@ -276,6 +281,10 @@ module.exports = (db) => {
         date: r.BookingDate,
         time: r.BookingTime,
         status: r.Status,
+        // R4: số điện thoại CÔNG KHAI của cơ sở (chỉ loại thông báo/email nhắc lịch gửi khách mới đưa vào nội dung) và
+        // số lần chuyển chi nhánh (khóa chống trùng nhắc lịch sau khi lịch được chuyển rồi xác nhận lại).
+        providerPhone: r.ProviderPhone ? String(r.ProviderPhone).trim() || null : null,
+        transferCount: Number(r.TransferCount) || 0,
         // R2A: chỉ dùng để gửi email cho khách (cùng một truy vấn với thông báo trong ứng dụng).
         ownerEmail: r.OwnerEmail || null,
         ownerStatus: r.OwnerStatus || null
@@ -485,6 +494,58 @@ module.exports = (db) => {
         return { ok: true, reason };
       });
     },
+    /**
+     * R4: vòng lọc THÔ lịch `confirmed` chưa nhắc có (ngày, giờ) hẹn trong [from, to] (giờ dự án, hai đầu ĐÓNG), sớm nhất trước.
+     * Một truy vấn, khớp chỉ mục lọc IX_Bookings_Reminder_Due (điều kiện `Status = 'confirmed' AND ReminderSentAt IS NULL` viết
+     * nguyên văn, không tham số hóa). Chỉ trả id; điều kiện chốt do `isReminderDue` (hàm thuần) quyết định lại từng lịch.
+     */
+    async listReminderCandidates({ fromDate, fromTime, toDate, toTime, limit }) {
+      const rows = await db.query(
+        `SELECT TOP (@limit) b.BookingId
+         FROM dbo.Bookings b
+         WHERE b.Status = 'confirmed' AND b.ReminderSentAt IS NULL
+           AND (b.BookingDate > CAST(@fromDate AS DATE) OR (b.BookingDate = CAST(@fromDate AS DATE) AND b.BookingTime >= @fromTime))
+           AND (b.BookingDate < CAST(@toDate AS DATE) OR (b.BookingDate = CAST(@toDate AS DATE) AND b.BookingTime <= @toTime))
+         ORDER BY b.BookingDate, b.BookingTime, b.BookingId`,
+        {
+          limit: [T.int, limit],
+          fromDate: [T.ymd, fromDate],
+          fromTime: [T.vstr(5), fromTime],
+          toDate: [T.ymd, toDate],
+          toTime: [T.vstr(5), toTime]
+        }
+      );
+      return rows.map((r) => lc(r.BookingId));
+    },
+    /**
+     * R4: CHIẾM quyền nhắc MỘT lịch trong transaction riêng (chống nhắc hai lần khi nhiều tiến trình/chạy song song).
+     * Khóa dòng `UPDLOCK, READPAST, ROWLOCK` (đang bị bên khác giữ khóa -> bỏ qua, bên kia đang xử lý), đọc lại trạng thái,
+     * `decide(row)` (hàm thuần, chạy lại trên dữ liệu MỚI đọc) quyết định còn cần nhắc không, rồi UPDATE kèm
+     * `AND Status = 'confirmed' AND ReminderSentAt IS NULL` và kiểm số dòng: chỉ MỘT bên thắng.
+     * Trả { ok:true } | { ok:false, skipped:'not_due'|'lost_race' }. Việc phát thông báo/email làm SAU khi hàm này commit.
+     */
+    async claimReminderOne(id, { sentAt, decide }) {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.query(
+          `SELECT b.BookingId, b.Status, CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime
+           FROM dbo.Bookings b WITH (UPDLOCK, READPAST, ROWLOCK)
+           WHERE b.BookingId = @id AND b.Status = 'confirmed' AND b.ReminderSentAt IS NULL`,
+          { id: [T.guid, id] }
+        );
+        if (!row) return { ok: false, skipped: 'not_due' };
+        if (!decide({ status: row.Status, date: row.BookingDate, time: row.BookingTime, reminderSentAt: null })) {
+          return { ok: false, skipped: 'not_due' };
+        }
+        const r = await tx.exec(
+          `UPDATE dbo.Bookings
+           SET ReminderSentAt = @sentAt, UpdatedAt = SYSUTCDATETIME()
+           WHERE BookingId = @id AND Status = 'confirmed' AND ReminderSentAt IS NULL`,
+          { id: [T.guid, id], sentAt: [T.dt, new Date(sentAt)] }
+        );
+        if (!r.rowsAffected || r.rowsAffected[0] === 0) return { ok: false, skipped: 'lost_race' };
+        return { ok: true };
+      });
+    },
     /** `today` (YYYY-MM-DD, giờ dự án) dùng tính `needsReassign`; bỏ trống => cờ luôn false. */
     async getByIdForProvider(id, providerId, today = null) {
       const rows = await db.query(
@@ -588,7 +649,7 @@ module.exports = (db) => {
                 b.PetName AS PetName, b.ServiceId AS ServiceId, b.ProviderId AS ProviderId, b.VetId AS VetId,
                 b.PreferredVetId AS PreferredVetId, b.PriceVnd AS PriceVnd,
                 CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime AS BookingTime, b.Status AS Status,
-                s.Category AS Category, cp.Name AS ProviderName, cp.IsActive AS ProviderIsActive,
+                s.Category AS Category, cp.Name AS ProviderName, cp.IsActive AS ProviderIsActive, cp.Phone AS ProviderPhone,
                 COALESCE(cp.ParentProviderId, cp.ProviderId) AS RootId,
                 (SELECT COUNT(*) FROM dbo.Booking_Transfers bt WHERE bt.BookingId = b.BookingId) AS TransferCount,
                 CASE WHEN EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId) THEN 1 ELSE 0 END AS HasMedicalRecord
@@ -605,6 +666,7 @@ module.exports = (db) => {
         serviceId: r.ServiceId, providerId: r.ProviderId, vetId: lc(r.VetId) || null, preferredVetId: lc(r.PreferredVetId) || null,
         priceVnd: r.PriceVnd, date: r.BookingDate, time: r.BookingTime, status: r.Status, category: r.Category,
         providerName: r.ProviderName, providerIsActive: Boolean(r.ProviderIsActive), rootId: r.RootId,
+        providerPhone: r.ProviderPhone ? String(r.ProviderPhone).trim() || null : null,
         transferCount: Number(r.TransferCount) || 0, hasMedicalRecord: Boolean(r.HasMedicalRecord)
       };
     },
@@ -692,7 +754,7 @@ module.exports = (db) => {
             `UPDATE dbo.Bookings
              SET ProviderId = @toProvider, ServiceId = @svc, ServiceName = @svcName, ProviderLabel = @label, PriceVnd = @price,
                  BookingDate = CAST(@d AS DATE), BookingTime = @t, Status = 'pending', VetId = NULL, PreferredVetId = @pref,
-                 ConfirmedAt = NULL, UpdatedAt = SYSUTCDATETIME()
+                 ConfirmedAt = NULL, ReminderSentAt = NULL, UpdatedAt = SYSUTCDATETIME()
              WHERE BookingId = @self`,
             {
               ...p, toProvider: [T.vstr(50), target.providerId], svcName: [T.str(200), target.serviceName],

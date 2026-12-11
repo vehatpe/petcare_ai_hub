@@ -6,6 +6,9 @@
  * Quy tắc quyền riêng tư (bắt buộc cho mọi loại):
  *  - `params` CHỈ nhận id, tên dịch vụ/cơ sở/bác sĩ và ngày giờ đã định dạng.
  *  - KHÔNG nhận ghi chú tự do, bình luận, nội dung chat, số điện thoại, email.
+ *    Ngoại lệ DUY NHẤT (R4): `booking.reminder` gửi KHÁCH nhận `providerPhone` = số điện thoại CÔNG KHAI của cơ sở
+ *    (`Providers.Phone`), chỉ khi qua `optPhone` (đúng định dạng số điện thoại, nếu không thì bỏ qua). Không bao giờ
+ *    nhận số cá nhân của bác sĩ/chủ cơ sở/khách.
  *  - Mỗi loại khai báo danh sách `allowed`; khóa lạ trong `params` làm `build` ném lỗi (không âm thầm bỏ qua).
  *  - Mọi chuỗi đưa vào nội dung đều bị bỏ ký tự điều khiển và cắt độ dài.
  */
@@ -31,6 +34,8 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
   BOOKING_EXPIRED: 'booking.expired',
+  // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (khách và bác sĩ được gắn)
+  BOOKING_REMINDER: 'booking.reminder',
   // F6-C: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
   VETLINK_REQUESTED: 'vetlink.requested',
   VETLINK_APPROVED: 'vetlink.approved',
@@ -163,6 +168,47 @@ function bookingDef({ title, link, extraAllowed = [], lead }) {
     }
   });
 }
+
+// Số điện thoại công khai của cơ sở để HIỂN THỊ (không tạo liên kết): chỉ chữ số và + ( ) . - khoảng trắng, 6-20 ký tự, có >= 8 chữ số.
+const PHONE_TEXT_RE = /^\+?[0-9][0-9 ().-]{5,19}$/;
+function optPhone(params, key) {
+  const v = params[key];
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v !== 'string') throw new Error(`invalid_param:${key}`);
+  const s = v.trim();
+  if (!PHONE_TEXT_RE.test(s) || s.replace(/\D/g, '').length < 8) return ''; // sai định dạng -> bỏ qua, không làm mất thông báo
+  return s;
+}
+
+/** R4: nhắc lịch. Khách: dịch vụ · cơ sở · giờ hẹn (+ số cơ sở); bác sĩ được gắn: "Bạn có lịch khám lúc ...". */
+const BOOKING_REMINDER_DEF = Object.freeze({
+  testOnly: false,
+  allowed: Object.freeze([...BOOKING_PARAMS, 'providerPhone']),
+  build(params) {
+    const audience = reqAudience(params);
+    if (audience === 'provider') throw new Error('invalid_param:audience');
+    const bookingId = reqId(params, 'bookingId');
+    const serviceName = reqName(params, 'serviceName');
+    const providerName = reqName(params, 'providerName');
+    const when = reqWhen(params, 'whenText');
+    const petName = optName(params, 'petName');
+    const what = petName ? `${serviceName} cho ${petName}` : serviceName;
+    let body;
+    if (audience === 'vet') {
+      body = `Bạn có lịch khám lúc ${when} · ${what} · ${providerName}`;
+    } else {
+      const phone = optPhone(params, 'providerPhone');
+      body = `${what} · ${providerName} · ${when}${phone ? ` · Gọi cơ sở: ${phone}` : ''}`;
+    }
+    return {
+      title: audience === 'vet' ? 'Bạn có lịch khám sắp tới' : 'Nhắc lịch hẹn sắp tới',
+      body,
+      linkUrl: bookingLink(audience, bookingId),
+      entityType: 'booking',
+      entityId: bookingId
+    };
+  }
+});
 
 // ---------- F6-C ----------
 const MAX_WHEN_LIST = 3;
@@ -411,6 +457,7 @@ const DEFINITIONS = Object.freeze({
       : 'Lịch chờ xác nhận đã hết hạn'),
     link: () => ({})
   }),
+  [NOTIFICATION_TYPES.BOOKING_REMINDER]: BOOKING_REMINDER_DEF,
   ...F6C_DEFINITIONS
 });
 
