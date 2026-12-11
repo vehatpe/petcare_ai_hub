@@ -148,6 +148,8 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/license-renewal/reject', admin, uuidParam('id'), c.admin.rejectLicenseRenewal);
   r.patch('/admin/users/:id/vet-license', admin, uuidParam('id'), c.admin.updateVetLicense);
   r.get('/admin/users/:id/vet-documents/:type', admin, uuidParam('id'), docTypeParam, documentViewLimiter, c.vetDocument.adminGet);
+  r.get('/admin/bookings', admin, c.admin.listBookings);
+  r.get('/admin/bookings/:id', admin, uuidParam('id'), c.admin.getBooking);
   r.get('/admin/providers', admin, c.admin.listProviders);
   r.get('/admin/providers/:id/license-document', admin, providerIdParam, c.admin.getProviderLicenseDocument);
   r.patch('/admin/providers/:id/parent', admin, providerIdParam, c.admin.setProviderParent);

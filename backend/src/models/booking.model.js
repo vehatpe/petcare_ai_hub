@@ -87,6 +87,47 @@ const mapCustomer = (r) => r && ({
   } : null
 });
 
+// R5 Việc 3: DTO CHỈ ĐỌC cho quản trị viên. Truy vấn (ADMIN_SELECT) KHÔNG lấy email/SĐT khách, Notes, HealthNotes hay
+// CancelReason của khách/cơ sở; lý do hủy chỉ có khi lịch do HỆ THỐNG tự hủy (thông điệp cố định, không phải chữ người dùng gõ).
+const mapAdminBooking = (r) => r && ({
+  id: lc(r.BookingId),
+  code: r.BookingCode,
+  status: r.Status,
+  date: r.BookingDate,
+  time: r.BookingTime,
+  serviceName: r.ServiceName,
+  priceVnd: r.PriceVnd,
+  petName: r.PetName,
+  customerName: r.CustomerName || null,
+  provider: {
+    id: r.ProviderId,
+    name: r.ProviderName || r.ProviderLabel || null,
+    isActive: r.ProviderIsActive === null || r.ProviderIsActive === undefined ? null : Boolean(r.ProviderIsActive)
+  },
+  vet: r.VetId ? { id: lc(r.VetId), name: r.VetName || null } : null,
+  cancelledBy: r.CancelledBy || null,
+  cancelReason: r.CancelledBy === 'system' ? (r.SystemCancelReason || null) : null,
+  transferCount: Number(r.TransferCount) || 0,
+  createdAt: iso(r.CreatedAt),
+  confirmedAt: iso(r.ConfirmedAt),
+  completedAt: iso(r.CompletedAt),
+  noShowAt: iso(r.NoShowAt),
+  cancelledAt: iso(r.CancelledAt)
+});
+
+const ADMIN_SELECT = `
+  SELECT b.BookingId, b.BookingCode, b.ProviderId, b.PetName, b.ServiceName, b.ProviderLabel, b.PriceVnd,
+         CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status,
+         b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CreatedAt, b.VetId,
+         CASE WHEN b.CancelledBy = 'system' THEN b.CancelReason ELSE NULL END AS SystemCancelReason,
+         p.Name AS ProviderName, p.IsActive AS ProviderIsActive,
+         cu.FullName AS CustomerName, vu.FullName AS VetName,
+         (SELECT COUNT(*) FROM dbo.Booking_Transfers bt WHERE bt.BookingId = b.BookingId) AS TransferCount
+  FROM dbo.Bookings b
+  LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
+  LEFT JOIN dbo.Users cu ON cu.UserId = b.UserId
+  LEFT JOIN dbo.Users vu ON vu.UserId = b.VetId`;
+
 const upcomingExpr = (a = '') => {
   const p = a ? `${a}.` : '';
   return `CASE WHEN ${p}Status IN ('pending','confirmed') AND (${p}BookingDate > CAST(@today AS DATE) OR (${p}BookingDate = CAST(@today AS DATE) AND ${p}BookingTime >= @time)) THEN 1 ELSE 0 END`;
@@ -554,6 +595,61 @@ module.exports = (db) => {
       );
       return mapProvider(rows[0]);
     },
+    /**
+     * R5 Việc 3 — admin xem lịch toàn hệ thống (chỉ đọc). Một truy vấn đếm + một truy vấn dữ liệu (JOIN, không N+1).
+     * Thứ tự (ngày giảm dần, giờ giảm dần, BookingId) là toàn phần nên OFFSET/FETCH không trùng/không sót dòng.
+     * `q` chỉ khớp mã lịch / tên dịch vụ / tên cơ sở. Mọi tham số có kiểu (VARCHAR ↔ T.vstr, NVARCHAR ↔ T.str).
+     */
+    async listForAdmin(filters = {}, { offset = 0, limit = 20 } = {}) {
+      const where = ['1 = 1'];
+      const params = {};
+      if (filters.status) {
+        where.push('b.Status = @status');
+        params.status = [T.vstr(15), filters.status];
+      }
+      if (filters.providerId) {
+        where.push('b.ProviderId = @providerId');
+        params.providerId = [T.vstr(50), filters.providerId];
+      }
+      if (filters.from) {
+        where.push('b.BookingDate >= CAST(@from AS DATE)');
+        params.from = [T.ymd, filters.from];
+      }
+      if (filters.to) {
+        where.push('b.BookingDate <= CAST(@to AS DATE)');
+        params.to = [T.ymd, filters.to];
+      }
+      if (filters.q) {
+        const like = `%${String(filters.q).replace(/[\\%_[]/g, (ch) => `\\${ch}`)}%`;
+        where.push(`(b.BookingCode LIKE @qCode ESCAPE '\\' OR b.ServiceName LIKE @qName ESCAPE '\\'
+                     OR b.ProviderLabel LIKE @qName ESCAPE '\\' OR p.Name LIKE @qName ESCAPE '\\')`);
+        params.qCode = [T.vstr(110), like];
+        params.qName = [T.str(110), like];
+      }
+      const whereSql = where.join(' AND ');
+      const [countRow] = await db.query(
+        `SELECT COUNT(*) AS total
+         FROM dbo.Bookings b
+         LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
+         WHERE ${whereSql}`,
+        params
+      );
+      const rows = await db.query(
+        `${ADMIN_SELECT}
+         WHERE ${whereSql}
+         ORDER BY b.BookingDate DESC, b.BookingTime DESC, b.BookingId ASC
+         OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
+        { ...params, offset: [T.int, offset], limit: [T.int, limit] }
+      );
+      return { rows: rows.map(mapAdminBooking), total: countRow ? Number(countRow.total) || 0 : 0 };
+    },
+
+    /** R5 Việc 3 — chi tiết một lịch cho admin (cùng DTO an toàn); null nếu không có. */
+    async getForAdmin(id) {
+      const row = (await db.query(`${ADMIN_SELECT} WHERE b.BookingId = @id`, { id: [T.guid, id] }))[0];
+      return mapAdminBooking(row) || null;
+    },
+
     async listByProvider(providerId, filters = {}, { offset = 0, limit = 20 } = {}) {
       const dateWhere = ['b.ProviderId = @providerId'];
       const params = { providerId: [T.vstr(50), providerId] };

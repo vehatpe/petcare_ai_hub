@@ -39,7 +39,9 @@ function createApp({ models, config, ai, storageService, mailer, clock = () => n
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        // R5: KHÔNG 'unsafe-inline'. Frontend không còn style=""/<style>/setAttribute('style') (check-frontend-csp.js khóa lại);
+        // gán qua CSSOM (el.style.x = ..., style.setProperty) vẫn được phép. Không có thư viện bên thứ ba nhúng style động.
+        styleSrc: ["'self'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://images.unsplash.com', 'https://res.cloudinary.com'],
         connectSrc: ["'self'"],

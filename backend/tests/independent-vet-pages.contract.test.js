@@ -111,7 +111,7 @@ function formSetup(fieldNames, roles) {
     document.__form = form;
   };
 }
-const REG_FIELDS = ['fullName', 'email', 'phone', 'password', 'orgName', 'orgType', 'orgArea', 'licenseNo', 'taxCode', 'vetLicenseNo', 'vetOrgArea'];
+const REG_FIELDS = ['fullName', 'email', 'phone', 'password', 'orgName', 'orgType', 'orgArea', 'licenseNo', 'taxCode', 'vetLicenseNo', 'vetOrgArea', 'remember'];
 const pickRole = (form, role) => form.radios.forEach((r) => { r.checked = r.value === role; });
 const submit = async (form) => { form.fire('submit', { preventDefault() {} }); await wait(120); };
 const fillVet = (form, over = {}) => [
@@ -161,7 +161,9 @@ test('B3d-FE đăng ký: payload vet sạch, lỗi theo trường, 409, trang ch
     await submit(form);
     const call = page.calls.find((c) => c.path === '/auth/register');
     assert.ok(call, 'không gọi /auth/register');
-    assert.deepEqual(Object.keys(call.body).sort(), ['email', 'fullName', 'licenseNo', 'orgArea', 'password', 'phone', 'role']);
+    // R5: payload đăng ký luôn mang `remember` (boolean, mặc định không tích → false) để máy chủ chọn thời hạn token.
+    assert.deepEqual(Object.keys(call.body).sort(), ['email', 'fullName', 'licenseNo', 'orgArea', 'password', 'phone', 'remember', 'role']);
+    assert.equal(call.body.remember, false);
     assert.equal(call.body.role, 'vet');
     assert.equal(call.body.licenseNo, '123/CCHN-TY');
     assert.equal(call.body.orgArea, 'Quận 1, TP.HCM');
@@ -481,4 +483,47 @@ test('B3d-FE dashboard-vet với providerId null: không in "null", nhắc liên
   assert.ok(!/>null<|undefined/.test(html));
   assert.ok(!page.calls.some((c) => JSON.stringify(c.query).includes('"providerId":""')), 'gọi API với providerId rỗng');
   assert.doesNotMatch(page.el('vetDashSubtitle').textContent, /null|undefined/);
+});
+
+// ---------- R5 Việc 2: `remember` thống nhất giữa đăng ký và đăng nhập ----------
+test('R5 đăng ký: ô "Duy trì đăng nhập" cùng mặc định với đăng nhập, và quyết định nơi lưu phiên', async (t) => {
+  await t.test('tĩnh: register.html có ô remember tích sẵn giống login.html', () => {
+    const reg = read('pages/register.html');
+    const login = read('pages/login.html');
+    const box = (html) => /<input[^>]*type="checkbox"[^>]*id="remember"[^>]*>/.exec(html);
+    assert.ok(box(reg), 'register.html thiếu ô remember');
+    assert.ok(box(login), 'login.html thiếu ô remember');
+    assert.equal(/\schecked(\s|>|=)/.test(box(reg)[0]), /\schecked(\s|>|=)/.test(box(login)[0]), 'mặc định checked phải giống nhau');
+    const ids = [...reg.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, 'id trùng nhau trong register.html');
+  });
+
+  const customerRegister = async (remember) => {
+    const page = await boot('register.html', {
+      setup: formSetup(REG_FIELDS, ['customer', 'provider', 'vet']),
+      handler: () => json(201, { success: true, data: { user: { role: 'customer', status: 'active', fullName: 'Khách', email: 'k@example.com' }, token: 'tok-r5' } })
+    });
+    const form = page.el('registerForm');
+    Object.entries({ fullName: 'Khách Hàng', email: 'k@example.com', phone: '0912345678', password: 'matkhau123' }).forEach(([k, v]) => { form[k].value = v; });
+    if (remember !== undefined) form.remember.checked = remember;
+    await submit(form);
+    return { page, call: page.calls.find((c) => c.path === '/auth/register') };
+  };
+
+  await t.test('không tích: gửi remember=false và KHÔNG ghi phiên vào localStorage', async () => {
+    const { page, call } = await customerRegister(false);
+    assert.equal(call.body.remember, false);
+    assert.equal(page.store.has('petcare_session'), false);
+  });
+
+  await t.test('tích rõ ràng: gửi remember=true và phiên vào localStorage', async () => {
+    const { page, call } = await customerRegister(true);
+    assert.equal(call.body.remember, true);
+    assert.ok(JSON.parse(page.store.get('petcare_session')).token === 'tok-r5');
+  });
+
+  await t.test('mã nguồn: không còn mặc định `remember !== false` ở frontend', () => {
+    assert.ok(!/remember\s*!==\s*false/.test(read('js/services/auth.service.js')));
+    assert.ok(!/remember\s*!==\s*false/.test(read('js/pages/auth.js')));
+  });
 });
