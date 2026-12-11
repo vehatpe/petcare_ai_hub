@@ -123,8 +123,8 @@ async function run() {
         .input('reason', sql.NVarChar(300), cancelled ? SECRET_REASON : null)
         .input('cby', sql.VarChar(10), cancelled ? 'customer' : null)
         .query(`INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, PetName, ServiceName, ProviderLabel,
-                                          PriceVnd, BookingDate, BookingTime, Notes, HealthNotes, Status, CancelledAt, CancelledBy, CancelReason)
-                VALUES (@id, @code, @cid, @pet, @sid, @pid, N'Milo Smoke', @sname, @label, 150000, @date, @time, @notes, @health, @status,
+                                          PriceVnd, BookingDate, BookingTime, Notes, HealthDeclaration, HealthNotes, Status, CancelledAt, CancelledBy, CancelReason)
+                VALUES (@id, @code, @cid, @pet, @sid, @pid, N'Milo Smoke', @sname, @label, 150000, @date, @time, @notes, 1, @health, @status,
                         CASE WHEN @status = 'cancelled' THEN SYSUTCDATETIME() ELSE NULL END, @cby, @reason)`);
     }
 
