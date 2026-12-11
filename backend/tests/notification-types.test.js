@@ -13,9 +13,10 @@ const bookingParams = (audience, extra = {}) => ({
   audience, bookingId: BOOKING_ID, serviceName: 'Khám tổng quát', providerName: 'Phòng khám A', petName: 'Bơ', whenText: '15/06/2026 09:30', ...extra
 });
 // 8 loại F6-B có bookingId; `booking.facility_suspended` (R1) gom theo khách nên có bộ tham số riêng bên dưới;
-// `booking.expired` (R3) có tiêu đề theo người nhận nên có test riêng ở cuối tệp.
+// `booking.expired` (R3) và `booking.reminder` (R4) có tiêu đề/nội dung theo người nhận nên có test riêng ở cuối tệp.
 const BOOKING_TYPES = Object.values(NOTIFICATION_TYPES).filter((t) => t.startsWith('booking.')
-  && t !== NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED && t !== NOTIFICATION_TYPES.BOOKING_EXPIRED);
+  && t !== NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED && t !== NOTIFICATION_TYPES.BOOKING_EXPIRED
+  && t !== NOTIFICATION_TYPES.BOOKING_REMINDER);
 const sampleParams = {
   [NOTIFICATION_TYPES.SYSTEM_TEST]: {},
   [NOTIFICATION_TYPES.SYSTEM_TEST_BOOKING]: {
@@ -31,6 +32,7 @@ const sampleParams = {
   'vetdoc.renewal_rejected': {},
   'vetdoc.practice_license_replaced': { vetName: 'BS Minh', vetId: BOOKING_ID },
   'booking.expired': bookingParams('customer'),
+  'booking.reminder': bookingParams('customer', { providerPhone: '0912345678' }),
   'booking.facility_suspended': { audience: 'customer', providerId: 'pc-1', providerName: 'Phòng khám A', whenList: ['15/06/2026 09:30'], moreCount: 0 },
   'schedule.absence_affected': { audience: 'customer', absenceId: BOOKING_ID, providerName: 'Phòng khám A', whenList: ['15/06/2026 09:30', '16/06/2026 10:00'], moreCount: 2 },
   ...Object.fromEntries(BOOKING_TYPES.map((t) => [t, bookingParams('customer', t === NOTIFICATION_TYPES.BOOKING_TRANSFERRED ? { fromProviderName: 'Chi nhánh Một', toProviderName: 'Chi nhánh Hai' } : {})]))
@@ -230,4 +232,37 @@ test('booking.expired (R3): tiêu đề theo người nhận, liên kết đúng
     assert.throws(() => build('booking.expired', { ...bookingParams('customer'), [forbidden]: 'SECRET-NOTE' }), new RegExp(`param_not_allowed:${forbidden}`), forbidden);
   }
   assert.throws(() => build('booking.expired', bookingParams('admin')), /invalid_param:audience/);
+});
+
+test('booking.reminder (R4): nội dung theo người nhận, số cơ sở chỉ cho khách và chỉ khi hợp lệ, chỉ dữ liệu hệ thống', () => {
+  const customer = build('booking.reminder', bookingParams('customer', { providerPhone: '0912345678' }));
+  assert.equal(customer.title, 'Nhắc lịch hẹn sắp tới');
+  assert.equal(customer.body, 'Khám tổng quát cho Bơ · Phòng khám A · 15/06/2026 09:30 · Gọi cơ sở: 0912345678');
+  assert.equal(customer.linkUrl, 'customer-dashboard.html#bookingList');
+  assert.equal(customer.entityType, 'booking');
+  assert.equal(customer.entityId, BOOKING_ID);
+  // Không có số -> không có đoạn "Gọi cơ sở".
+  assert.equal(build('booking.reminder', bookingParams('customer')).body, 'Khám tổng quát cho Bơ · Phòng khám A · 15/06/2026 09:30');
+  // Số sai định dạng bị bỏ qua (không làm mất thông báo, không lọt vào nội dung).
+  for (const bad of ['javascript:alert(1)', '<b>0912345678</b>', 'abc', '12345', '0912 345 678\n9', 'x'.repeat(30)]) {
+    const out = build('booking.reminder', bookingParams('customer', { providerPhone: bad }));
+    assert.ok(!/Gọi cơ sở/.test(out.body), bad);
+  }
+  // Bác sĩ được gắn: câu riêng, KHÔNG nhận số điện thoại.
+  const vet = build('booking.reminder', bookingParams('vet'));
+  assert.equal(vet.title, 'Bạn có lịch khám sắp tới');
+  assert.equal(vet.body, 'Bạn có lịch khám lúc 15/06/2026 09:30 · Khám tổng quát cho Bơ · Phòng khám A');
+  assert.equal(vet.linkUrl, `vet-booking.html?id=${BOOKING_ID}`);
+  assert.ok(!/Gọi cơ sở/.test(build('booking.reminder', bookingParams('vet', { providerPhone: '0912345678' })).body));
+  // Cơ sở/quản trị không phải người nhận.
+  for (const aud of ['provider', 'admin']) assert.throws(() => build('booking.reminder', bookingParams(aud)), /invalid_param:audience/);
+  assert.equal(isTestOnlyType('booking.reminder'), false);
+  assert.ok('booking.reminder'.length <= 50);
+  // Khóa lạ vẫn bị từ chối (số điện thoại là ngoại lệ DUY NHẤT của `providerPhone`).
+  for (const forbidden of ['note', 'notes', 'cancelReason', 'reason', 'phone', 'email', 'customerName', 'healthNotes']) {
+    assert.throws(() => build('booking.reminder', { ...bookingParams('customer'), [forbidden]: 'SECRET-NOTE' }), new RegExp(`param_not_allowed:${forbidden}`), forbidden);
+  }
+  assert.throws(() => build('booking.reminder', { ...bookingParams('customer'), whenText: '15/06 <b>' }), /invalid_param:whenText/);
+  // Loại khác KHÔNG nhận providerPhone.
+  assert.throws(() => build('booking.confirmed', bookingParams('customer', { providerPhone: '0912345678' })), /param_not_allowed:providerPhone/);
 });

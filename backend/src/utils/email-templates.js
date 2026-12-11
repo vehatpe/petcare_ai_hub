@@ -127,4 +127,24 @@ function bookingCancelled({ appBaseUrl, serviceName, providerName, whenText } = 
   });
 }
 
-module.exports = { passwordReset, accountApproved, accountRejected, bookingConfirmed, bookingCancelled, esc };
+const PHONE_TEXT_RE = /^\+?[0-9][0-9 ().-]{5,19}$/;
+
+/**
+ * R4: nhắc lịch cho KHÁCH. Chỉ dữ liệu hệ thống (dịch vụ, cơ sở, giờ hẹn) + số điện thoại CÔNG KHAI của cơ sở nếu hợp lệ
+ * (hiển thị dạng chữ, không tạo liên kết `tel:`). Không đưa ghi chú/lý do do người dùng gõ.
+ */
+function bookingReminder({ appBaseUrl, serviceName, providerName, whenText, providerPhone } = {}) {
+  const base = baseUrlOf(appBaseUrl);
+  const phone = typeof providerPhone === 'string' && PHONE_TEXT_RE.test(providerPhone.trim()) && providerPhone.replace(/\D/g, '').length >= 8
+    ? providerPhone.trim()
+    : '';
+  const paragraphs = ['Bạn có lịch hẹn sắp tới.', ...bookingLines({ serviceName, providerName, whenText })];
+  if (phone) paragraphs.push(`Gọi cơ sở: ${phone}`);
+  return build(`${BRAND}: nhắc lịch hẹn sắp tới`, {
+    heading: 'Nhắc lịch hẹn sắp tới',
+    paragraphs,
+    cta: { label: 'Xem lịch hẹn', url: `${base}/pages/customer-dashboard.html` }
+  });
+}
+
+module.exports = { passwordReset, accountApproved, accountRejected, bookingConfirmed, bookingCancelled, bookingReminder, esc };

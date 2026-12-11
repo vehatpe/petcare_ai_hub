@@ -109,7 +109,7 @@ function createFakeModels() {
   };
   const bookingOut = (b) => {
     if (!b) return null;
-    const { ownerId, vetId, preferredVetId, healthDeclaredAt, ...rest } = b; // eslint-disable-line no-unused-vars
+    const { ownerId, vetId, preferredVetId, healthDeclaredAt, reminderSentAt, ...rest } = b; // eslint-disable-line no-unused-vars
     const prov = s.providers.find((p) => p.id === b.providerId);
     const prefU = preferredVetId ? s.users.find((u) => u.id === preferredVetId) : null;
     const rev = s.reviews.find((r) => r.bookingId === b.id);
@@ -121,6 +121,8 @@ function createFakeModels() {
       healthDeclaration: Boolean(b.healthDeclaration),
       healthNotes: b.healthNotes || null,
       providerIsSample: prov ? Boolean(prov.isSample) : false,
+      // R4: số điện thoại CÔNG KHAI của cơ sở (Providers.Phone), null nếu trống; phản chiếu mapCustomer thật.
+      provider: { phone: prov && prov.phone ? String(prov.phone).trim() || null : null },
       transferCount: transferInfo(b).transferCount,
       transferredFrom: transferInfo(b).transferredFrom,
       confirmedAt: b.confirmedAt || null,
@@ -1227,6 +1229,8 @@ function createFakeModels() {
           id: b.id, ownerId: b.ownerId, providerId: b.providerId, providerName: prov ? prov.name : null,
           vetId: b.vetId || null, serviceName: b.serviceName, petName: b.petName || null,
           date: b.date, time: b.time, status: b.status,
+          providerPhone: prov && prov.phone ? String(prov.phone).trim() || null : null,
+          transferCount: s.transfers.filter((t) => t.bookingId === b.id).length,
           ownerEmail: (s.users.find((u) => u.id === b.ownerId) || {}).email || null,
           ownerStatus: (s.users.find((u) => u.id === b.ownerId) || {}).status || null
         };
@@ -1296,6 +1300,23 @@ function createFakeModels() {
         b.cancelledAt = cancelledAt;
         b.cancelReason = cancelReason;
         return { ok: true, reason };
+      },
+      // R4: phản chiếu booking.model.listReminderCandidates / claimReminderOne (cùng điều kiện, cùng thứ tự, cùng kiểu trả về).
+      async listReminderCandidates({ fromDate, fromTime, toDate, toTime, limit }) {
+        const after = (b) => b.date > fromDate || (b.date === fromDate && b.time >= fromTime);
+        const before = (b) => b.date < toDate || (b.date === toDate && b.time <= toTime);
+        return s.bookings
+          .filter((b) => b.status === 'confirmed' && !b.reminderSentAt && after(b) && before(b))
+          .sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id))
+          .slice(0, limit)
+          .map((b) => b.id);
+      },
+      async claimReminderOne(id, { sentAt, decide }) {
+        const b = s.bookings.find((x) => x.id === id);
+        if (!b || b.status !== 'confirmed' || b.reminderSentAt) return { ok: false, skipped: 'not_due' };
+        if (!decide({ status: b.status, date: b.date, time: b.time, reminderSentAt: null })) return { ok: false, skipped: 'not_due' };
+        b.reminderSentAt = sentAt; // kiểm-và-đặt đồng bộ (không await) = nguyên tử như UPDATE ... WHERE ReminderSentAt IS NULL
+        return { ok: true };
       },
       async getByIdForProvider(id, providerId, today = null) {
         const b = s.bookings.find((x) => x.id === id && x.providerId === providerId);
@@ -1401,6 +1422,7 @@ function createFakeModels() {
           serviceId: b.serviceId, providerId: b.providerId, vetId: b.vetId || null, preferredVetId: b.preferredVetId || null,
           priceVnd: b.priceVnd, date: b.date, time: b.time, status: b.status, category: sv ? sv.category : null,
           providerName: pr ? pr.name : null, providerIsActive: Boolean(pr && pr.isActive !== false),
+          providerPhone: pr && pr.phone ? String(pr.phone).trim() || null : null,
           rootId: pr ? (pr.parentProviderId || pr.id) : b.providerId,
           transferCount: s.transfers.filter((t) => t.bookingId === b.id).length,
           hasMedicalRecord: s.records.some((r) => r.bookingId === b.id)
@@ -1460,7 +1482,8 @@ function createFakeModels() {
           Object.assign(b, {
             providerId: target.providerId, serviceId: target.serviceId, serviceName: target.serviceName,
             providerName: `${target.providerName} (${target.providerArea})`, priceVnd: target.priceVnd,
-            date, time, status: 'pending', vetId: null, preferredVetId: preferredVetId || null, confirmedAt: null
+            date, time, status: 'pending', vetId: null, preferredVetId: preferredVetId || null, confirmedAt: null,
+            reminderSentAt: null // R4: lịch chuyển chi nhánh được nhắc lại sau khi xác nhận
           });
           s.transfers.push({
             id: `tr-${s.transfers.length + 1}`, bookingId, fromProviderId: before.providerId, toProviderId: target.providerId,
