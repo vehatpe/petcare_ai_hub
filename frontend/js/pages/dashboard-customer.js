@@ -213,9 +213,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let cancelNote = '';
     if (cancelled) {
-      const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : 'Bạn đã hủy';
-      cancelNote = `<p class="booking-meta">${esc(byLabel)}${b.cancelReason ? `: ${esc(b.cancelReason)}` : ''}</p>`;
+      if (b.cancelledBy === 'system') {
+        // R3: hệ thống tự hủy vì cơ sở chưa xác nhận kịp (lý do cố định, không in thêm).
+        cancelNote = '<p class="booking-meta">Tự hủy: quá hạn xác nhận</p>';
+      } else {
+        const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : 'Bạn đã hủy';
+        cancelNote = `<p class="booking-meta">${esc(byLabel)}${b.cancelReason ? `: ${esc(b.cancelReason)}` : ''}</p>`;
+      }
     }
+
+    // R3: hạn cơ sở phải xác nhận (máy chủ tính, chỉ có khi lịch còn `pending`).
+    const expiresText = b.status === 'pending' && b.expiresAt ? Fmt.dateTime(b.expiresAt).replace(/\/\d{4}/, '') : '';
+    const expiryNote = expiresText
+      ? `<p class="booking-meta">Cơ sở cần xác nhận trước ${esc(expiresText)}</p>`
+      : '';
 
     const sampleNote = b.providerIsSample
       ? '<p class="booking-meta">Cơ sở minh họa — lịch chỉ để trải nghiệm, không được xác nhận</p>'
@@ -261,6 +272,7 @@ document.addEventListener('DOMContentLoaded', () => {
           ${prefVetNote}
           ${awaitingVetNote}
           ${suspendedNote}
+          ${expiryNote}
           ${sampleNote}
           ${cancelNote}
           <div class="booking-foot">

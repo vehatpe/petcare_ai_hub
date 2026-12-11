@@ -145,6 +145,18 @@ function loadConfig(env = process.env) {
     appBaseUrl
   };
 
+  // R3: lịch `pending` treo tự hủy. Hằng `graceMinutes` (ân hạn cho lịch đặt gấp) cố định, không đọc từ môi trường.
+  const booking = {
+    pendingTtlHours: strictInt(env, 'BOOKING_PENDING_TTL_HOURS', 24, 1, 168),
+    minLeadMinutes: strictInt(env, 'BOOKING_MIN_LEAD_MINUTES', 120, 0, 1440),
+    graceMinutes: 30
+  };
+  // R3: job nền trong tiến trình. Mặc định BẬT, riêng NODE_ENV=test mặc định TẮT; JOBS_ENABLED=false để tắt hẳn.
+  const jobs = {
+    enabled: bool(env.JOBS_ENABLED, nodeEnv !== 'test'),
+    pendingExpiryEveryMs: strictInt(env, 'PENDING_EXPIRY_EVERY_MS', 5 * 60 * 1000, 10000, 3600000)
+  };
+
   return {
     nodeEnv,
     port: int(env.PORT, 3000),
@@ -152,6 +164,8 @@ function loadConfig(env = process.env) {
     vetLicenseExpiringDays: parseBoundedInt(env.VET_LICENSE_EXPIRING_DAYS, 30, 1, 365, 'VET_LICENSE_EXPIRING_DAYS'),
     vetScheduleNoticeDays: parseBoundedInt(env.VET_SCHEDULE_NOTICE_DAYS, 7, 1, 60, 'VET_SCHEDULE_NOTICE_DAYS'),
     bookingCancelWindowHours,
+    booking,
+    jobs,
     // Dev convenience: allow VS Code Live Server (5500/5501) when CORS_ORIGIN is not set. Never in production.
     corsOrigin: env.CORS_ORIGIN || (nodeEnv === 'production' ? '' : 'http://localhost:5500,http://127.0.0.1:5500,http://localhost:5501,http://127.0.0.1:5501'),
     serveFrontend: bool(env.SERVE_FRONTEND, true),

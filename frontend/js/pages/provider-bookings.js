@@ -155,6 +155,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const transferHtml = from
       ? `<p class="pet-summary"><strong>Chuyển từ</strong> ${esc(from.providerName || 'cơ sở khác')}${fromWhen ? ` lúc ${esc(fromWhen)}` : ''}</p>`
       : '';
+    // R3: hạn cơ sở phải xác nhận (máy chủ tính); hủy hệ thống hiện nhãn riêng thay vì lý do.
+    const expiresText = b.status === 'pending' && b.expiresAt ? Fmt.dateTime(b.expiresAt).replace(/\/\d{4}/, '') : '';
+    const expiryHtml = expiresText
+      ? `<p class="pet-summary"><strong>Cơ sở cần xác nhận trước</strong> ${esc(expiresText)}</p>`
+      : '';
+    const cancelHtml = b.cancelledBy === 'system'
+      ? '<p class="pet-summary"><strong>Tự hủy:</strong> quá hạn xác nhận</p>'
+      : (b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : '');
     const customerParts = [];
     if (b.customerName) customerParts.push(esc(b.customerName));
     if (b.customerPhone) customerParts.push(`<a href="tel:${esc(b.customerPhone)}" class="tel-link">${esc(b.customerPhone)}</a>`);
@@ -186,7 +194,8 @@ document.addEventListener('DOMContentLoaded', () => {
           ${prefHtml}
           ${prefNote}
           <p class="pet-summary"><strong>Khách hàng:</strong> ${customerHtml}</p>
-          ${b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : ''}
+          ${expiryHtml}
+          ${cancelHtml}
         </div>
         <div class="pet-actions">
           ${buildActions(b)}

@@ -257,6 +257,7 @@ Các điểm hợp đồng chưa nói rõ; backend chọn cách hiểu đơn gi�
 | :--- | :--- | :--- |
 | Customer | `GET /bookings` | Danh sách lịch hẹn của chủ nuôi (kèm `cancelWindowHours`, ẩn `vetId`, có `providerIsSample`) |
 | Customer | `POST /bookings` | Đặt lịch mới (`status: "pending"`) |
+| Hệ thống | _(job nền, không có endpoint)_ | R3: tự hủy lịch `pending` khi chờ xác nhận quá `BOOKING_PENDING_TTL_HOURS` (mặc định 24h) hoặc còn dưới `BOOKING_MIN_LEAD_MINUTES` (mặc định 120 phút) tới giờ hẹn (đặt gấp được ân hạn 30 phút kể từ lúc tạo hoặc lần chuyển chi nhánh gần nhất). Lịch có `cancelledBy = 'system'`, `cancelReason = 'Quá hạn xác nhận'`; thông báo `booking.expired` cho khách và cơ sở. DTO lịch của khách và cơ sở thêm `expiresAt` (ISO, hạn cơ sở phải xác nhận; `null` khi không còn `pending`) |
 | Customer | `PATCH /bookings/:id/cancel` | Hủy lịch (`pending` bất kỳ lúc nào; `confirmed` cần ≥ `BOOKING_CANCEL_WINDOW_HOURS`, mặc định 2h) |
 | Provider | `GET /provider/bookings` | Danh sách lịch hẹn của cơ sở (lọc theo `status`, `from`, `to`, `vetId`, `search`, phân trang `page`, `limit` + `meta` cấp ngoài) |
 | Provider | `PATCH /bookings/:id/confirm` | Xác nhận lịch `pending → confirmed` (chặn nếu `slot_passed` hoặc `IsSample = 1`) |

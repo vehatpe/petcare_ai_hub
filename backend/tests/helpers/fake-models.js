@@ -1269,6 +1269,34 @@ function createFakeModels() {
         if (fields.vetId !== undefined) b.vetId = fields.vetId;
         return bookingOut(b);
       },
+      // R3: phản chiếu booking.model.listPendingExpiryCandidates / expirePendingOne (cùng điều kiện, cùng thứ tự, cùng kiểu trả về).
+      async listPendingExpiryCandidates({ staleBefore, graceBefore, closeDate, closeTime, limit }) {
+        const sinceMs = (b) => {
+          const last = s.transfers.filter((t) => t.bookingId === b.id).map((t) => Date.parse(t.createdAt)).filter(Number.isFinite);
+          const created = Date.parse(b.createdAt);
+          return last.length ? Math.max(created, ...last) : created;
+        };
+        return s.bookings
+          .filter((b) => b.status === 'pending' && (
+            sinceMs(b) < staleBefore.getTime()
+            || (sinceMs(b) < graceBefore.getTime() && (b.date < closeDate || (b.date === closeDate && b.time < closeTime)))
+          ))
+          .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)))
+          .slice(0, limit)
+          .map((b) => b.id);
+      },
+      async expirePendingOne(id, { cancelledAt, cancelReason, decide }) {
+        const b = s.bookings.find((x) => x.id === id);
+        if (!b || b.status !== 'pending') return { ok: false, skipped: 'not_pending' };
+        const last = s.transfers.filter((t) => t.bookingId === id).map((t) => t.createdAt).sort().pop() || null;
+        const reason = decide({ status: b.status, date: b.date, time: b.time, createdAt: b.createdAt, transferredAt: last });
+        if (!reason) return { ok: false, skipped: 'not_expired' };
+        b.status = 'cancelled';
+        b.cancelledBy = 'system';
+        b.cancelledAt = cancelledAt;
+        b.cancelReason = cancelReason;
+        return { ok: true, reason };
+      },
       async getByIdForProvider(id, providerId, today = null) {
         const b = s.bookings.find((x) => x.id === id && x.providerId === providerId);
         if (!b) return null;

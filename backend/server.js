@@ -4,6 +4,7 @@ const { loadConfig } = require('./src/config');
 const { createApp } = require('./src/app');
 const { createSqlModels } = require('./src/models');
 const { createGeminiClient } = require('./src/services/gemini-client');
+const { createScheduler } = require('./src/jobs/scheduler');
 
 async function main() {
   const config = loadConfig(); // throws in production without a strong JWT_SECRET
@@ -15,7 +16,20 @@ async function main() {
   const app = createApp({ models, config, ai });
   const server = app.listen(config.port, () => console.log(`PetCare AI Hub API: http://localhost:${config.port}/api/v1`));
 
-  const stop = () => server.close(() => pool.close().finally(() => process.exit(0)));
+  // R3: job nền trong tiến trình (tự hủy lịch pending quá hạn). Tắt bằng JOBS_ENABLED=false; mặc định tắt khi NODE_ENV=test.
+  const scheduler = createScheduler({ logger: console });
+  if (config.jobs.enabled) {
+    scheduler.every('expirePending', config.jobs.pendingExpiryEveryMs, () => app.app_services.bookingService.expirePending());
+    scheduler.start();
+  }
+
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    await scheduler.stop(); // chờ lần quét đang dở xong rồi mới đóng pool
+    server.close(() => pool.close().finally(() => process.exit(0)));
+  };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 }

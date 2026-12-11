@@ -412,6 +412,79 @@ module.exports = (db) => {
       }
       return db.transaction(runInTx);
     },
+    /**
+     * R3: vòng lọc THÔ lịch `pending` ứng viên hết hạn (tối đa `limit`, cũ nhất trước) bằng MỘT truy vấn.
+     * Mốc bắt đầu chờ = muộn hơn giữa CreatedAt và lần chuyển chi nhánh gần nhất (chuyển đưa lịch về `pending`).
+     * Chỉ trả id; điều kiện chốt do `expiryReason` (hàm thuần) quyết định lại trong transaction từng lịch.
+     * Ngưỡng tính ở tầng ứng dụng (`candidateWindow`) nên SQL không phụ thuộc múi giờ máy chủ DB.
+     */
+    async listPendingExpiryCandidates({ staleBefore, graceBefore, closeDate, closeTime, limit }) {
+      const rows = await db.query(
+        `SELECT TOP (@limit) b.BookingId
+         FROM dbo.Bookings b
+         OUTER APPLY (
+           SELECT CASE WHEN x.LastTransferAt > b.CreatedAt THEN x.LastTransferAt ELSE b.CreatedAt END AS Since
+           FROM (SELECT MAX(t.CreatedAt) AS LastTransferAt FROM dbo.Booking_Transfers t WHERE t.BookingId = b.BookingId) x
+         ) ps
+         WHERE b.Status = 'pending'
+           AND (
+             ps.Since < @staleBefore
+             OR (ps.Since < @graceBefore
+                 AND (b.BookingDate < CAST(@closeDate AS DATE)
+                      OR (b.BookingDate = CAST(@closeDate AS DATE) AND b.BookingTime < @closeTime)))
+           )
+         ORDER BY b.CreatedAt, b.BookingId`,
+        {
+          limit: [T.int, limit],
+          staleBefore: [T.dt, staleBefore],
+          graceBefore: [T.dt, graceBefore],
+          closeDate: [T.ymd, closeDate],
+          closeTime: [T.vstr(5), closeTime]
+        }
+      );
+      return rows.map((r) => lc(r.BookingId));
+    },
+    /**
+     * R3: hủy MỘT lịch `pending` quá hạn trong transaction riêng.
+     * Khóa dòng `UPDLOCK, READPAST` (đang bị bên khác giữ khóa -> bỏ qua, lần quét sau xử lý), đọc lại trạng thái,
+     * `decide(row)` (hàm thuần, chạy lại trên dữ liệu MỚI đọc) quyết định có hủy không, rồi UPDATE kèm `AND Status = 'pending'`
+     * và kiểm số dòng (chống chạy đua với cơ sở/khách vừa xác nhận hoặc hủy: bên commit trước thắng).
+     * Giải phóng chỗ giống `cancel`: các truy vấn sức chứa và unique index chỉ tính lịch `Status <> 'cancelled'`.
+     * Trả { ok:true, reason } | { ok:false, skipped:'not_pending'|'not_expired'|'lost_race' }.
+     */
+    async expirePendingOne(id, { cancelledAt, cancelReason, decide }) {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.query(
+          `SELECT b.BookingId, b.Status, CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.CreatedAt,
+                  (SELECT MAX(t.CreatedAt) FROM dbo.Booking_Transfers t WHERE t.BookingId = b.BookingId) AS LastTransferAt
+           FROM dbo.Bookings b WITH (UPDLOCK, READPAST, ROWLOCK)
+           WHERE b.BookingId = @id AND b.Status = 'pending'`,
+          { id: [T.guid, id] }
+        );
+        if (!row) return { ok: false, skipped: 'not_pending' };
+        const reason = decide({
+          status: row.Status,
+          date: row.BookingDate,
+          time: row.BookingTime,
+          createdAt: iso(row.CreatedAt),
+          transferredAt: row.LastTransferAt ? iso(row.LastTransferAt) : null
+        });
+        if (!reason) return { ok: false, skipped: 'not_expired' };
+        const r = await tx.exec(
+          `UPDATE dbo.Bookings
+           SET Status = 'cancelled', CancelledBy = 'system', CancelledAt = @cancelledAt, CancelReason = @cancelReason,
+               UpdatedAt = SYSUTCDATETIME()
+           WHERE BookingId = @id AND Status = 'pending'`,
+          {
+            id: [T.guid, id],
+            cancelledAt: [T.dt, new Date(cancelledAt)],
+            cancelReason: [T.str(300), cancelReason]
+          }
+        );
+        if (!r.rowsAffected || r.rowsAffected[0] === 0) return { ok: false, skipped: 'lost_race' };
+        return { ok: true, reason };
+      });
+    },
     /** `today` (YYYY-MM-DD, giờ dự án) dùng tính `needsReassign`; bỏ trống => cờ luôn false. */
     async getByIdForProvider(id, providerId, today = null) {
       const rows = await db.query(
