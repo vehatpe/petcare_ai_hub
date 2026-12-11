@@ -66,6 +66,7 @@ async function run() {
   const adminId = crypto.randomUUID();
   const custId = crypto.randomUUID();
   const petId = crypto.randomUUID();
+  const petIdB = crypto.randomUUID(); // thú cưng riêng cho cơ sở B: tránh đụng UX_Bookings_Pet_Slot khi trùng ngày+giờ với A
   const SECRET_NOTE = `GHI-CHU-BI-MAT-${tag}`;
   const SECRET_HEALTH = `SUC-KHOE-BI-MAT-${tag}`;
   const SECRET_REASON = `LY-DO-KHACH-${tag}`;
@@ -99,22 +100,24 @@ async function run() {
               (@aid, N'Admin Smoke', @ae, @ap, @hash, 'admin', 'active', NULL, 1),
               (@cid, N'Khách Smoke Riêng Tư', @ce, @cp, @hash, 'customer', 'active', NULL, 1)`);
     await pool.request()
-      .input('pet', sql.UniqueIdentifier, petId).input('cid', sql.UniqueIdentifier, custId)
-      .query(`INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Breed, Sex, BirthDate)
-              VALUES (@pet, @cid, N'Milo Smoke', 'dog', N'Poodle', 'male', '2024-01-01')`);
+      .input('pet', sql.UniqueIdentifier, petId).input('petb', sql.UniqueIdentifier, petIdB).input('cid', sql.UniqueIdentifier, custId)
+      .query(`INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Breed, Sex, BirthDate) VALUES
+              (@pet, @cid, N'Milo Smoke', 'dog', N'Poodle', 'male', '2024-01-01'),
+              (@petb, @cid, N'Milo Smoke', 'dog', N'Poodle', 'male', '2024-01-01')`);
 
     // 15 lịch: 9 ở A (ngày -4..+4), 6 ở B; nhiều lịch trùng ngày+giờ để kiểm thứ tự toàn phần.
     const spec = [];
     const statuses = ['pending', 'confirmed', 'completed', 'cancelled', 'no_show'];
-    for (let i = 0; i < 9; i += 1) spec.push({ prov: provA, svc: svcA, label: 'Cơ sở Smoke Alpha', sname: 'Khám Smoke Alpha', off: i - 4, time: i % 3 === 0 ? '09:00' : '10:30', status: statuses[i % 5] });
-    for (let i = 0; i < 6; i += 1) spec.push({ prov: provB, svc: svcB, label: 'Cơ sở Smoke Beta', sname: 'Spa Smoke Beta', off: i - 2, time: '09:00', status: statuses[(i + 2) % 5] });
-    spec.forEach((s, i) => { s.id = crypto.randomUUID(); s.code = `SMKAB${String(i).padStart(3, '0')}`; });
+    for (let i = 0; i < 9; i += 1) spec.push({ pet: petId, prov: provA, svc: svcA, label: 'Cơ sở Smoke Alpha', sname: 'Khám Smoke Alpha', off: i - 4, time: i % 3 === 0 ? '09:00' : '10:30', status: statuses[i % 5] });
+    for (let i = 0; i < 6; i += 1) spec.push({ pet: petIdB, prov: provB, svc: svcB, label: 'Cơ sở Smoke Beta', sname: 'Spa Smoke Beta', off: i - 2, time: '09:00', status: statuses[(i + 2) % 5] });
+    // Mã đúng 11 ký tự: BookingCode là CHAR(11), mã ngắn hơn sẽ bị đệm dấu cách khi đọc lại.
+    spec.forEach((s, i) => { s.id = crypto.randomUUID(); s.code = `SMKAB${String(i).padStart(6, '0')}`; });
 
     for (const s of spec) {
       const cancelled = s.status === 'cancelled';
       await pool.request()
         .input('id', sql.UniqueIdentifier, s.id).input('code', sql.VarChar(11), s.code)
-        .input('cid', sql.UniqueIdentifier, custId).input('pet', sql.UniqueIdentifier, petId)
+        .input('cid', sql.UniqueIdentifier, custId).input('pet', sql.UniqueIdentifier, s.pet)
         .input('sid', sql.VarChar(50), s.svc).input('pid', sql.VarChar(50), s.prov)
         .input('label', sql.NVarChar(260), s.label).input('sname', sql.NVarChar(200), s.sname)
         .input('date', sql.Date, day(s.off)).input('time', sql.VarChar(5), s.time)
@@ -150,8 +153,10 @@ async function run() {
       assertOk(r.status === 200, `list ${qs}`);
       return r.body.data.items.map((x) => x.code).sort();
     };
-    assertOk(JSON.stringify(await only(provA)) === JSON.stringify(expectCodes((s) => s.prov === provA)), 'filter by provider A');
-    assertOk(JSON.stringify(await only(provB)) === JSON.stringify(expectCodes((s) => s.prov === provB)), 'filter by provider B');
+    const sameCodes = (got, want, label) => assertOk(JSON.stringify(got) === JSON.stringify(want),
+      `${label}\n  expected (${want.length}): ${want.join(',')}\n  got      (${got.length}): ${got.join(',')}`);
+    sameCodes(await only(provA), expectCodes((s) => s.prov === provA), 'filter by provider A');
+    sameCodes(await only(provB), expectCodes((s) => s.prov === provB), 'filter by provider B');
     for (const st of statuses) {
       assertOk(JSON.stringify(await only(provA, `&status=${st}`)) === JSON.stringify(expectCodes((s) => s.prov === provA && s.status === st)), `filter status ${st}`);
     }
