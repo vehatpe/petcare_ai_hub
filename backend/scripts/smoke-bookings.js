@@ -424,6 +424,74 @@ async function run() {
     const badFilter = await api('GET', '/provider/bookings?awaitingVet=2', { token: tokenPA });
     record('17b. awaitingVet=2 -> 422', badFilter.status === 422);
 
+    // ===== R3: lịch pending quá hạn xác nhận tự hủy (SQL thật: migration 024, UPDLOCK/READPAST, chạy đua) =====
+    // Đặt TRƯỚC bước khóa cơ sở (17d) để tài khoản cơ sở A còn xác nhận được.
+    const r3Service = app.app_services.bookingService;
+    const r3Date = addDaysYmd(todayYmd, 3);
+    const r3Book = async (time) => (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: r3Date, time } })).data;
+    const r3Backdate = (id, hours) => pool.request()
+      .input('id', sql.UniqueIdentifier, id)
+      .input('h', sql.Int, hours)
+      .query('UPDATE dbo.Bookings SET CreatedAt = DATEADD(HOUR, -@h, SYSUTCDATETIME()) WHERE BookingId = @id');
+    const r3Row = async (id) => (await pool.request().input('id', sql.UniqueIdentifier, id)
+      .query('SELECT Status, CancelledBy, CancelReason, CancelledAt FROM dbo.Bookings WHERE BookingId = @id')).recordset[0];
+
+    const ck = (await pool.request().query(
+      "SELECT definition FROM sys.check_constraints WHERE name = 'CK_Bookings_Cancel_Pair' AND parent_object_id = OBJECT_ID('dbo.Bookings')"
+    )).recordset[0];
+    const ix = (await pool.request().query(
+      "SELECT has_filter FROM sys.indexes WHERE name = 'IX_Bookings_Pending_Expiry' AND object_id = OBJECT_ID('dbo.Bookings')"
+    )).recordset[0];
+    record('18a. R3 migration 024: CK_Bookings_Cancel_Pair cho phép system + có chỉ mục lọc IX_Bookings_Pending_Expiry',
+      Boolean(ck && /system/.test(ck.definition) && ix && ix.has_filter === true),
+      `constraint=${ck ? (/system/.test(ck.definition) ? 'có system' : 'THIẾU system') : 'không có'}; index=${ix ? 'có' : 'không có'}. Nếu thiếu: chạy lại node backend/scripts/migrate.js --seed (migration 024)`);
+
+    const e1 = await r3Book('08:30'); // quá 24h -> bị hủy
+    const e2 = await r3Book('09:30'); // quá 24h nhưng đã confirmed -> giữ nguyên
+    const e3 = await r3Book('10:30'); // mới tạo -> giữ nguyên
+    const e4 = await r3Book('14:00'); // quá 24h -> hủy, sau đó đặt lại đúng khung giờ
+    record('18b. R3: tạo 4 lịch pending', Boolean(e1 && e2 && e3 && e4 && e1.id && e2.id && e3.id && e4.id));
+    await r3Backdate(e1.id, 25);
+    await r3Backdate(e2.id, 25);
+    await r3Backdate(e4.id, 25);
+    const e2c = await api('PATCH', `/bookings/${e2.id}/confirm`, { token: tokenPA });
+    await r3Backdate(e2.id, 48);
+
+    const expRes1 = await r3Service.expirePending();
+    const x1 = await r3Row(e1.id);
+    const x2 = await r3Row(e2.id);
+    const x3 = await r3Row(e3.id);
+    const x4 = await r3Row(e4.id);
+    record('18c. R3 expirePending: hủy lịch pending quá 24h (CancelledBy=system, lý do cố định, CancelledAt có giá trị)',
+      x1.Status === 'cancelled' && x1.CancelledBy === 'system' && x1.CancelReason === 'Quá hạn xác nhận' && x1.CancelledAt !== null
+      && x4.Status === 'cancelled' && x4.CancelledBy === 'system' && expRes1.expired >= 2, JSON.stringify(expRes1));
+    record('18d. R3: lịch đã confirmed và lịch mới tạo không bị hủy',
+      e2c.status === 200 && x2.Status === 'confirmed' && x2.CancelledBy === null && x3.Status === 'pending');
+
+    const reBook = await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: r3Date, time: '08:30' } });
+    record('18e. R3: slot được giải phóng - đặt lại đúng khung giờ của lịch đã tự hủy -> 201', reBook.status === 201, `status=${reBook.status}`);
+
+    const notiE1 = (await pool.request().input('u', sql.UniqueIdentifier, custUserId).input('k', sql.VarChar(120), `booking:${e1.id}:expired`)
+      .query("SELECT COUNT(*) AS n FROM dbo.Notifications WHERE UserId = @u AND Type = 'booking.expired' AND DedupeKey = @k")).recordset[0].n;
+    const notiProv = (await pool.request().input('u', sql.UniqueIdentifier, provAUserId).input('k', sql.VarChar(120), `booking:${e1.id}:expired`)
+      .query("SELECT COUNT(*) AS n FROM dbo.Notifications WHERE UserId = @u AND Type = 'booking.expired' AND DedupeKey = @k")).recordset[0].n;
+    record('18f. R3: thông báo booking.expired đúng 1 bản cho khách và cho cơ sở (dedupeKey)', notiE1 === 1 && notiProv === 1, `customer=${notiE1} provider=${notiProv}`);
+    const again = await r3Service.expirePending();
+    record('18g. R3: quét lại không hủy/phát thêm lịch đã xử lý', again.expired === 0);
+
+    // Chạy đua: lịch pending quá hạn, xác nhận và expirePending cùng lúc -> đúng một bên thắng.
+    const race = await r3Book('15:30');
+    await r3Backdate(race.id, 30);
+    const [raceConfirm, raceExpire] = await Promise.all([
+      api('PATCH', `/bookings/${race.id}/confirm`, { token: tokenPA }),
+      r3Service.expirePending()
+    ]);
+    const raceRow = await r3Row(race.id);
+    const raceOk = (raceConfirm.status === 200 && raceRow.Status === 'confirmed' && raceRow.CancelledBy === null)
+      || (raceConfirm.status === 409 && raceRow.Status === 'cancelled' && raceRow.CancelledBy === 'system' && raceExpire.expired >= 1);
+    record('18h. R3: chạy song song confirm và expirePending -> hợp lệ duy nhất một trong hai', raceOk,
+      `confirm=${raceConfirm.status} status=${raceRow.Status} expired=${raceExpire.expired}`);
+
     // Cơ sở còn hoạt động: lịch confirmed sát giờ không hủy được.
     const cancelActive = await api('PATCH', `/bookings/${fl1.id}/cancel`, { token: tokenCust, body: {} });
     record('17c. Cơ sở hoạt động: hủy lịch confirmed sát giờ -> 409 cancel_window', cancelActive.status === 409 && cancelActive.body.code === 'cancel_window');

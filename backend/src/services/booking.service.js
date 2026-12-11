@@ -10,6 +10,7 @@ const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability')
 const { isExpiredAt } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { assertTransition, minutesUntil, isAwaitingClose, TERMINAL_STATUSES, VALID_BOOKING_STATUSES } = require('../utils/booking-state');
+const { policyFromConfig, expiryReason, expiresAt, candidateWindow } = require('../utils/booking-expiry');
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 const { createSafeMail } = require('../utils/safe-mail');
 const emailTemplates = require('../utils/email-templates');
@@ -20,6 +21,10 @@ const vetNotApplicable = (field) => new AppError(422, 'vet_not_applicable', VET_
 const VACCINATION_LIMIT = 10;
 // R1: lý do hệ thống khi khách hủy lịch tại cơ sở đang bị khóa mà không tự nhập lý do.
 const FACILITY_SUSPENDED_REASON = 'Cơ sở tạm ngừng hoạt động';
+// R3: lý do ghi trên lịch `pending` bị hệ thống tự hủy (CancelledBy = 'system'). Chỉ là câu cố định, không có dữ liệu người dùng.
+const PENDING_EXPIRED_REASON = 'Quá hạn xác nhận';
+const EXPIRE_DEFAULT_LIMIT = 200;
+const EXPIRE_MAX_LIMIT = 1000;
 // R1: khóa bác sĩ hết hạn -> 409, thông điệp cố định (không lộ chi tiết khóa/bác sĩ).
 const BUSY_RETRY_MSG = 'Hệ thống đang bận, vui lòng thử lại.';
 const busyRetry = () => conflict(BUSY_RETRY_MSG, undefined, 'busy_retry');
@@ -53,6 +58,8 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
   const cancelWindowHours = Number.isInteger(config?.bookingCancelWindowHours)
     ? config.bookingCancelWindowHours
     : 2;
+  // R3: quy tắc hết hạn xác nhận lịch `pending` (hạn 24h / sát giờ hẹn < 2h / ân hạn 30 phút) lấy từ config.
+  const expiryPolicy = policyFromConfig(config);
 
   return {
     async list(ownerId, query = {}) {
@@ -75,6 +82,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       return {
         items: rows.map((b) => ({
           ...b,
+          expiresAt: expiresAt(b, expiryPolicy),
           cancelWindowHours,
           canReview: b.status === 'completed'
             && !b.review
@@ -173,7 +181,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         { audience: 'provider', userIds: await this._providerUsers(ctx.providerId) },
         ...(ctx.vetId ? [{ audience: 'vet', userIds: [ctx.vetId] }] : [])
       ], { actorUserId: ownerId, dedupeKey: `booking:${res.booking.id}:created` });
-      return res.booking;
+      return this._withExpiry(res.booking);
     },
 
     async cancel(actor, id, input = {}) {
@@ -250,7 +258,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         ...(ctx.vetId ? [{ audience: 'vet', userIds: [ctx.vetId] }] : [])
       ], { actorUserId: ownerId, dedupeKey: `booking:${id}:cancelled_by_customer` });
 
-      return updated;
+      return this._withExpiry(updated);
     },
 
     // ---------- B3c: chuyển lịch sang chi nhánh khác trong cùng chuỗi (khách là người khởi xướng) ----------
@@ -388,7 +396,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         params: { fromProviderName: res.fromProviderName, toProviderName: res.toProviderName }
       });
       return {
-        ...res.booking,
+        ...this._withExpiry(res.booking),
         cancelWindowHours,
         canReview: false,
         transfer: { fromProviderName: res.fromProviderName, toProviderName: res.toProviderName }
@@ -701,12 +709,59 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       });
     },
 
+    // Trang cơ sở/bác sĩ: thêm cờ `awaitingClose` và (R3) `expiresAt` (null khi không còn `pending`).
     _withAwaitingClose(item) {
       if (!item) return item;
       return {
         ...item,
-        awaitingClose: isAwaitingClose({ status: item.status, date: item.date, time: item.time }, clock, config.timezone)
+        awaitingClose: isAwaitingClose({ status: item.status, date: item.date, time: item.time }, clock, config.timezone),
+        expiresAt: expiresAt(item, expiryPolicy)
       };
+    },
+
+    /** R3: thêm `expiresAt` (ISO, hạn cơ sở phải xác nhận) vào DTO lịch của khách; null khi không phải `pending`. */
+    _withExpiry(item) {
+      if (!item) return item;
+      return { ...item, expiresAt: expiresAt(item, expiryPolicy) };
+    },
+
+    /**
+     * R3: tự hủy các lịch `pending` quá hạn xác nhận (job nền gọi định kỳ; nhiều instance chạy cùng lúc vẫn an toàn).
+     * Vòng lọc thô bằng MỘT truy vấn có chỉ mục, rồi mỗi lịch một transaction riêng (khóa dòng + kiểm lại `pending` + `expiryReason`).
+     * Lỗi của một lịch KHÔNG chặn các lịch khác (đếm vào `skipped`, log chỉ mã lỗi). Thông báo phát SAU commit, best-effort.
+     * @returns {Promise<{checked:number, expired:number, skipped:number}>}
+     */
+    async expirePending({ limit = EXPIRE_DEFAULT_LIMIT } = {}) {
+      const max = Number.isInteger(limit) && limit >= 1 ? Math.min(limit, EXPIRE_MAX_LIMIT) : EXPIRE_DEFAULT_LIMIT;
+      const now = clock();
+      const ids = await models.bookings.listPendingExpiryCandidates({ ...candidateWindow(now, expiryPolicy), limit: max });
+      const result = { checked: ids.length, expired: 0, skipped: 0 };
+      const expiredIds = [];
+      for (const id of ids) {
+        try {
+          const res = await models.bookings.expirePendingOne(id, {
+            cancelledAt: now.toISOString(),
+            cancelReason: PENDING_EXPIRED_REASON,
+            decide: (row) => expiryReason(row, now, expiryPolicy)
+          });
+          if (res && res.ok) {
+            result.expired += 1;
+            expiredIds.push(id);
+          } else {
+            result.skipped += 1;
+          }
+        } catch (e) {
+          result.skipped += 1;
+          logger?.warn?.('[booking] expire_pending_failed', { code: safeErrorCode(e) });
+        }
+      }
+      for (const id of expiredIds) {
+        await this._emit(NT.BOOKING_EXPIRED, id, async (ctx) => [
+          { audience: 'customer', userIds: [ctx.ownerId] },
+          { audience: 'provider', userIds: await this._providerUsers(ctx.providerId) }
+        ], { dedupeKey: `booking:${id}:expired` });
+      }
+      return result;
     },
 
     async completeByVet(vetUser, id) {

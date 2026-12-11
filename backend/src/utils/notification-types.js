@@ -29,6 +29,8 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_VET_UNASSIGNED: 'booking.vet_unassigned',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
+  // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
+  BOOKING_EXPIRED: 'booking.expired',
   // F6-C: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
   VETLINK_REQUESTED: 'vetlink.requested',
   VETLINK_APPROVED: 'vetlink.approved',
@@ -151,7 +153,8 @@ function bookingDef({ title, link, extraAllowed = [], lead }) {
       const parts = [petName ? `${serviceName} cho ${petName}` : serviceName, providerName, when];
       const body = lead ? `${lead(params)} · ${parts.join(' · ')}` : parts.join(' · ');
       return {
-        title,
+        // `title` có thể là hàm theo người nhận (R3: khách và cơ sở đọc hai câu khác nhau).
+        title: typeof title === 'function' ? title(audience) : title,
         body,
         linkUrl: bookingLink(audience, bookingId, link(audience)),
         entityType: 'booking',
@@ -402,6 +405,12 @@ const DEFINITIONS = Object.freeze({
     link: () => ({ list: true })
   }),
   [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,
+  [NOTIFICATION_TYPES.BOOKING_EXPIRED]: bookingDef({
+    title: (audience) => (audience === 'customer'
+      ? 'Lịch hẹn đã tự hủy vì cơ sở chưa xác nhận kịp'
+      : 'Lịch chờ xác nhận đã hết hạn'),
+    link: () => ({})
+  }),
   ...F6C_DEFINITIONS
 });
 

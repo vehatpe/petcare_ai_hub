@@ -12,8 +12,10 @@ const BOOKING_ID = '3f2a9c1e-6b7d-4e58-9a10-2c4d5e6f7a8b';
 const bookingParams = (audience, extra = {}) => ({
   audience, bookingId: BOOKING_ID, serviceName: 'Khám tổng quát', providerName: 'Phòng khám A', petName: 'Bơ', whenText: '15/06/2026 09:30', ...extra
 });
-// 8 loại F6-B có bookingId; `booking.facility_suspended` (R1) gom theo khách nên có bộ tham số riêng bên dưới.
-const BOOKING_TYPES = Object.values(NOTIFICATION_TYPES).filter((t) => t.startsWith('booking.') && t !== NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED);
+// 8 loại F6-B có bookingId; `booking.facility_suspended` (R1) gom theo khách nên có bộ tham số riêng bên dưới;
+// `booking.expired` (R3) có tiêu đề theo người nhận nên có test riêng ở cuối tệp.
+const BOOKING_TYPES = Object.values(NOTIFICATION_TYPES).filter((t) => t.startsWith('booking.')
+  && t !== NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED && t !== NOTIFICATION_TYPES.BOOKING_EXPIRED);
 const sampleParams = {
   [NOTIFICATION_TYPES.SYSTEM_TEST]: {},
   [NOTIFICATION_TYPES.SYSTEM_TEST_BOOKING]: {
@@ -28,6 +30,7 @@ const sampleParams = {
   'vetdoc.renewal_approved': { expiresText: '15/06/2030' },
   'vetdoc.renewal_rejected': {},
   'vetdoc.practice_license_replaced': { vetName: 'BS Minh', vetId: BOOKING_ID },
+  'booking.expired': bookingParams('customer'),
   'booking.facility_suspended': { audience: 'customer', providerId: 'pc-1', providerName: 'Phòng khám A', whenList: ['15/06/2026 09:30'], moreCount: 0 },
   'schedule.absence_affected': { audience: 'customer', absenceId: BOOKING_ID, providerName: 'Phòng khám A', whenList: ['15/06/2026 09:30', '16/06/2026 10:00'], moreCount: 2 },
   ...Object.fromEntries(BOOKING_TYPES.map((t) => [t, bookingParams('customer', t === NOTIFICATION_TYPES.BOOKING_TRANSFERRED ? { fromProviderName: 'Chi nhánh Một', toProviderName: 'Chi nhánh Hai' } : {})]))
@@ -207,4 +210,24 @@ test('R1 booking.facility_suspended: nêu tên cơ sở + tối đa 3 mốc + "v
   assert.throws(() => build('booking.facility_suspended', { audience: 'customer', providerName: 'A', whenList: [] }), /invalid_param:whenList/);
   assert.throws(() => build('booking.facility_suspended', { audience: 'customer', providerName: 'A', whenList: ['15/06/2026 09:30'], reason: 'x' }), /param_not_allowed:reason/);
   assert.ok('booking.facility_suspended'.length <= 50);
+});
+
+test('booking.expired (R3): tiêu đề theo người nhận, liên kết đúng trang, chỉ dữ liệu hệ thống', () => {
+  const customer = build('booking.expired', bookingParams('customer'));
+  assert.equal(customer.title, 'Lịch hẹn đã tự hủy vì cơ sở chưa xác nhận kịp');
+  assert.equal(customer.linkUrl, 'customer-dashboard.html#bookingList');
+  assert.match(customer.body, /^Khám tổng quát cho Bơ · Phòng khám A · 15\/06\/2026 09:30$/);
+  assert.equal(customer.entityType, 'booking');
+  assert.equal(customer.entityId, BOOKING_ID);
+
+  const provider = build('booking.expired', bookingParams('provider'));
+  assert.equal(provider.title, 'Lịch chờ xác nhận đã hết hạn');
+  assert.equal(provider.linkUrl, 'provider-bookings.html');
+
+  assert.equal(isTestOnlyType('booking.expired'), false);
+  assert.ok('booking.expired'.length <= 50);
+  for (const forbidden of ['note', 'notes', 'cancelReason', 'reason', 'phone', 'email', 'customerName']) {
+    assert.throws(() => build('booking.expired', { ...bookingParams('customer'), [forbidden]: 'SECRET-NOTE' }), new RegExp(`param_not_allowed:${forbidden}`), forbidden);
+  }
+  assert.throws(() => build('booking.expired', bookingParams('admin')), /invalid_param:audience/);
 });

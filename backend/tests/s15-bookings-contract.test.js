@@ -108,6 +108,7 @@ function makeFmt() {
     initials: (s) => String(s || 'U').slice(0, 2).toUpperCase(),
     dateLong: (d) => String(d || ''),
     dateShort: (d) => String(d || ''),
+    dateTime: (d) => String(d || ''), // R3: hạn xác nhận (expiresAt) được định dạng bằng Fmt.dateTime
     parseDate: (d) => (d ? new Date(`${d}T00:00:00Z`) : null),
     todayIso: () => '2026-06-15',
     vnd: (n) => `${Number(n || 0).toLocaleString('vi-VN')} đ`
