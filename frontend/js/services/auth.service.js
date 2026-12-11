@@ -176,9 +176,12 @@
         delete data.taxCode;
       }
 
+      // R5: mặc định KHÔNG ghi nhớ (như đăng nhập). Chỉ ghi nhớ khi người dùng tích rõ ràng; cùng một giá trị cho
+      // thời hạn token (máy chủ: 1 ngày / 30 ngày) và nơi lưu phiên (sessionStorage / localStorage).
+      const remember = Boolean(input.remember);
       try {
-        const res = await Api.post('/auth/register', data, { auth: false });
-        if (res.token) Api.session.set({ token: res.token, user: res.user }, input.remember !== false);
+        const res = await Api.post('/auth/register', { ...data, remember }, { auth: false });
+        if (res.token) Api.session.set({ token: res.token, user: res.user }, remember);
         return res.user;
       } catch (err) {
         throw toAuthError(err);

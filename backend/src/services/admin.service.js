@@ -1,6 +1,7 @@
 'use strict';
 const { notFound, conflict, validation, forbidden, AppError, DuplicateError } = require('../utils/errors');
-const { parsePagination } = require('../utils/pagination');
+const { parsePagination, buildMeta } = require('../utils/pagination');
+const { VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 const { nowInTz, isValidYmd } = require('../utils/time');
 const { parseLegalField } = require('../utils/validators');
 const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
@@ -546,6 +547,54 @@ function createAdminService({ models, config, storageService, clock = () => new 
       }
       if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại bộ lọc.', errors);
       return adminModel.listProviders({ q, chain, page, limit });
+    },
+
+    /**
+     * R5 Việc 3 — GET /admin/bookings (chỉ đọc). `limit` bị chặn ở 50 (parsePagination). Không trả email/SĐT khách,
+     * ghi chú của khách hay lý do hủy do người dùng gõ (xem mapAdminBooking). Không ghi AuditLog cho danh sách.
+     */
+    async listBookings(query = {}) {
+      const { page, limit, offset } = parsePagination(query, { defaultLimit: 20, maxLimit: 50 });
+      const errors = {};
+      const text = (v) => (typeof v === 'string' ? v.trim() : v);
+      const filters = {};
+      const status = text(query.status);
+      if (status !== undefined && status !== '') {
+        if (typeof status !== 'string' || !VALID_BOOKING_STATUSES.has(status)) errors.status = 'Trạng thái lịch hẹn không hợp lệ.';
+        else filters.status = status;
+      }
+      const providerId = text(query.providerId);
+      if (providerId !== undefined && providerId !== '') {
+        if (typeof providerId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,49}$/.test(providerId)) errors.providerId = 'Mã cơ sở không hợp lệ.';
+        else filters.providerId = providerId;
+      }
+      for (const key of ['from', 'to']) {
+        const v = text(query[key]);
+        if (v === undefined || v === '') continue;
+        if (typeof v !== 'string' || !isValidYmd(v)) errors[key] = 'Ngày không hợp lệ (YYYY-MM-DD).';
+        else filters[key] = v;
+      }
+      if (filters.from && filters.to && filters.from > filters.to) errors.to = 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.';
+      const q = text(query.q);
+      if (q !== undefined && q !== '') {
+        if (typeof q !== 'string') errors.q = 'Từ khóa tìm kiếm không hợp lệ.';
+        else if (q.length > 100) errors.q = 'Từ khóa tìm kiếm tối đa 100 ký tự.';
+        else filters.q = q;
+      }
+      if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại bộ lọc.', errors);
+      const { rows, total } = await models.bookings.listForAdmin(filters, { offset, limit });
+      return { items: rows, meta: buildMeta({ page, limit, total }) };
+    },
+
+    /**
+     * R5 Việc 3 — GET /admin/bookings/:id. Mỗi lần xem ghi AuditLog (id admin + id lịch, `detail` = null, không nội dung).
+     * Ghi nhật ký TRƯỚC khi trả dữ liệu: ghi lỗi thì không trả chi tiết (không có lượt xem nào thiếu dấu vết).
+     */
+    async getBooking(adminId, bookingId) {
+      const booking = await models.bookings.getForAdmin(bookingId);
+      if (!booking) throw notFound('Không tìm thấy lịch hẹn.');
+      await models.audit.log({ actorUserId: adminId, action: 'admin_booking_view', targetType: 'booking', targetId: booking.id, detail: null });
+      return { booking };
     },
 
     async listProviderBranches(id) {

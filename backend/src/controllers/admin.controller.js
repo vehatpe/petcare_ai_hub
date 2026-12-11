@@ -54,6 +54,19 @@ module.exports = ({ adminService }) => ({
     ok(res, { items }, 'Lấy danh sách cơ sở thành công.', 200, meta);
   }),
 
+  // R5: lịch hẹn cho admin (chỉ đọc). no-store: dữ liệu vận hành, không cache ở trình duyệt/proxy.
+  listBookings: wrap(async (req, res) => {
+    const { items, meta } = await adminService.listBookings(req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, { items }, 'Lấy danh sách lịch hẹn thành công.', 200, meta);
+  }),
+
+  getBooking: wrap(async (req, res) => {
+    const data = await adminService.getBooking(req.user.id, req.params.id);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Lấy chi tiết lịch hẹn thành công.');
+  }),
+
   setProviderParent: wrap(async (req, res) =>
     ok(res, await adminService.setProviderParent(req.user, req.params.id, req.body), 'Đã cập nhật cơ sở cha.')),
 

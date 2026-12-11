@@ -107,6 +107,32 @@ function createFakeModels() {
         : null
     };
   };
+  // R5 Việc 3: DTO admin — CHỈ các trường an toàn (không email/SĐT khách, không notes/healthNotes, lý do hủy chỉ khi hệ thống hủy).
+  const adminBookingOut = (b) => {
+    if (!b) return null;
+    const prov = s.providers.find((p) => p.id === b.providerId);
+    const owner = s.users.find((u) => u.id === b.ownerId);
+    const vet = b.vetId ? s.users.find((u) => u.id === b.vetId) : null;
+    return {
+      id: b.id, code: b.code, status: b.status, date: b.date, time: b.time,
+      serviceName: b.serviceName, priceVnd: b.priceVnd, petName: b.petName,
+      customerName: owner ? owner.fullName : null,
+      provider: {
+        id: b.providerId,
+        name: (prov && prov.name) || b.providerName || null,
+        isActive: prov ? !(prov.isActive === false || prov.active === false) : null
+      },
+      vet: b.vetId ? { id: b.vetId, name: vet ? vet.fullName : null } : null,
+      cancelledBy: b.cancelledBy || null,
+      cancelReason: b.cancelledBy === 'system' ? (b.cancelReason || null) : null,
+      transferCount: transferInfo(b).transferCount,
+      createdAt: b.createdAt || null,
+      confirmedAt: b.confirmedAt || null,
+      completedAt: b.completedAt || null,
+      noShowAt: b.noShowAt || null,
+      cancelledAt: b.cancelledAt || null
+    };
+  };
   const bookingOut = (b) => {
     if (!b) return null;
     const { ownerId, vetId, preferredVetId, healthDeclaredAt, reminderSentAt, ...rest } = b; // eslint-disable-line no-unused-vars
@@ -1372,6 +1398,28 @@ function createFakeModels() {
       },
       async countNeedsReassign(providerId, today) {
         return s.bookings.filter((b) => b.providerId === providerId && needsReassignOf(b, today)).length;
+      },
+      // R5 Việc 3: phản chiếu booking.model.listForAdmin/getForAdmin (cùng bộ lọc, cùng thứ tự toàn phần, cùng DTO an toàn).
+      async listForAdmin(filters = {}, { offset = 0, limit = 20 } = {}) {
+        countCall('bookings.listForAdmin');
+        const like = filters.q ? String(filters.q).toLowerCase() : null;
+        const rows = s.bookings.filter((b) => {
+          if (filters.status && b.status !== filters.status) return false;
+          if (filters.providerId && b.providerId !== filters.providerId) return false;
+          if (filters.from && b.date < filters.from) return false;
+          if (filters.to && b.date > filters.to) return false;
+          if (like) {
+            const prov = s.providers.find((p) => p.id === b.providerId);
+            const hay = [b.code, b.serviceName, b.providerName, prov ? prov.name : null].filter(Boolean).map((x) => String(x).toLowerCase());
+            if (!hay.some((x) => x.includes(like))) return false;
+          }
+          return true;
+        }).sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time) || a.id.localeCompare(b.id));
+        return { rows: rows.slice(offset, offset + limit).map(adminBookingOut), total: rows.length };
+      },
+      async getForAdmin(id) {
+        countCall('bookings.getForAdmin');
+        return adminBookingOut(s.bookings.find((b) => b.id === id));
       },
       async listByProvider(providerId, filters = {}, { offset = 0, limit = 20 } = {}) {
         const dateFiltered = s.bookings.filter((b) => {

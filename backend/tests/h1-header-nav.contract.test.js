@@ -38,7 +38,8 @@ const EXPECTED = {
     HOME,
     { link: 'Tổng quan quản trị', href: 'admin-dashboard.html' },
     { group: 'Đối tác', items: [['Duyệt đối tác', 'admin-partners.html'], ['Chuỗi chi nhánh', 'admin-providers.html']] },
-    { link: 'Quản lý tài khoản', href: 'admin-users.html' }
+    { link: 'Quản lý tài khoản', href: 'admin-users.html' },
+    { link: 'Lịch hẹn', href: 'admin-bookings.html' } // R5
   ]
 };
 const DEFAULT_LINKS = [

@@ -145,7 +145,7 @@ function createAuthService({ models, config, storageService, logger = console, c
           });
         });
       }
-      return { user: toPublicUser(user), token: user.status === 'active' ? sign(user, input.remember !== false) : null };
+      return { user: toPublicUser(user), token: user.status === 'active' ? sign(user, Boolean(input && input.remember)) : null };
     },
 
     async login(input) {

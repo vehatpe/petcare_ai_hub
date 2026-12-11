@@ -2707,3 +2707,7 @@
 .vdoc-renewal {
   margin-bottom: var(--space-3);
 }
+
+/* ---------- R5: admin-bookings (không dùng style="") ---------- */
+.dialog-backdrop[hidden] { display: none; }
+.abk-dialog { max-width: 640px; }
