@@ -216,7 +216,7 @@ test('booking.html slots reason contract', async (t) => {
 
       await app.call('PUT', '/provider/schedule', {
         token: provLogin.data.token,
-        body: { custom: true, weekly: [{ weekday: 6, slots: ['08:30', '09:30', '10:30'] }] }
+        body: { custom: true, weekly: [{ weekday: 6, slots: ['07:00', '08:30', '10:00'] }] }
       });
       await app.call('POST', '/provider/days-off', { token: provLogin.data.token, body: { date: '2026-12-13' } });
 
@@ -249,7 +249,7 @@ test('booking.html slots reason contract', async (t) => {
         query: `?service=${svc.id}`,
         fetchOverride: async ({ path: p }) => {
           if (p.includes('/slots')) {
-            return { status: 200, body: { success: true, data: [{ time: '08:30', available: false }] } };
+            return { status: 200, body: { success: true, data: [{ time: '07:00', available: false }] } };
           }
           return null;
         }
@@ -277,7 +277,7 @@ test('booking.html slots reason contract', async (t) => {
       // Cơ sở đổi lịch sau khi khách đã chọn giờ.
       const put = await app.call('PUT', '/provider/schedule', {
         token: provLogin.data.token,
-        body: { custom: true, weekly: [{ weekday: 6, slots: ['08:30'] }] }
+        body: { custom: true, weekly: [{ weekday: 6, slots: ['07:00'] }] }
       });
       assert.equal(put.status, 200);
 

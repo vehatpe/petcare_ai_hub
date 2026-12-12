@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startTestApp } = require('./helpers/harness');
 
-const SLOTS = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+const { TIME_SLOTS: SLOTS } = require('../src/utils/time-slots');
 
 test('catalog + slots', async (t) => {
   const app = await startTestApp(); // now = 2026-06-10 10:00 (Asia/Ho_Chi_Minh)
@@ -27,8 +27,9 @@ test('catalog + slots', async (t) => {
 
   await t.test('slots: fixed list; passed times today unavailable; future day all available', async () => {
     const today = await call('GET', '/services/medical-general/slots?date=2026-06-10');
-    assert.deepEqual(today.data.map((s) => s.time), SLOTS);
-    assert.deepEqual(today.data.map((s) => s.available), [false, false, true, true, true, true, true, true]); // now is 10:00 local: 08:30/09:30 passed, 10:30 still open
+    assert.deepEqual(today.data.map((s) => s.time), [...SLOTS]);
+    assert.equal(today.data.length, 6, 'SLOT-0: đúng 6 khung');
+    assert.deepEqual(today.data.map((s) => s.available), [false, false, false, true, true, true]); // now is 10:00 local: 07:00/08:30/10:00 đã qua (<= giờ hiện tại), chiều còn mở
   });
 
   await t.test('slots: boundary follows APP_TIMEZONE, not server zone', async () => {
@@ -78,7 +79,7 @@ test('bookings', async (t) => {
     assert.equal(past.status, 422); assert.ok(past.body.errors.date);
     const badTime = await book(A.token, { time: '13:00' });
     assert.equal(badTime.status, 422); assert.ok(badTime.body.errors.time);
-    const passedToday = await book(A.token, { date: '2026-06-10', time: '08:30' });
+    const passedToday = await book(A.token, { date: '2026-06-10', time: '07:00' });
     assert.equal(passedToday.status, 422); assert.ok(passedToday.body.errors.time);
     assert.equal((await book(A.token, { date: '2026-02-30' })).status, 422);
     assert.equal((await book(A.token, { petId: 'x' })).status, 422);
@@ -159,12 +160,12 @@ test('dashboard numbers come from rows', async (t) => {
     const a = await app.createPet(token, { name: 'A' });
     const b = await app.createPet(token, { name: 'B' });
     const mk = (petId, date, time) => call('POST', '/bookings', { token, body: { petId, serviceId: 'spa-combo', date, time, healthDeclaration: true } });
-    const later = (await mk(a.id, '2026-06-15', '09:30')).data;
+    const later = (await mk(a.id, '2026-06-15', '08:30')).data;
     const sooner = (await mk(a.id, '2026-06-10', '14:00')).data;
-    const cancelled = (await mk(b.id, '2026-06-11', '09:30')).data;
+    const cancelled = (await mk(b.id, '2026-06-11', '08:30')).data;
     await call('PATCH', `/bookings/${cancelled.id}/cancel`, { token });
     // a booking earlier today that has already passed (inserted directly; the API would refuse it)
-    app.testHelpers.state.bookings.push({ ...later, id: '44444444-4444-4444-8444-444444444444', code: 'BK-PASTPAST', date: '2026-06-10', time: '08:30', ownerId: app.testHelpers.state.pets.find((p) => p.id === a.id).ownerId, petId: null, status: 'confirmed' });
+    app.testHelpers.state.bookings.push({ ...later, id: '44444444-4444-4444-8444-444444444444', code: 'BK-PASTPAST', date: '2026-06-10', time: '07:00', ownerId: app.testHelpers.state.pets.find((p) => p.id === a.id).ownerId, petId: null, status: 'confirmed' });
     const vacc = (petId, body) => call('POST', `/pets/${petId}/vaccinations`, { token, body });
     await vacc(a.id, { vaccineName: 'Dại', administeredOn: '2025-06-01', nextDueOn: '2026-06-01' }); // overdue
     await vacc(b.id, { vaccineName: 'Dại', administeredOn: '2025-06-20', nextDueOn: '2026-06-25' }); // due soon

@@ -177,8 +177,8 @@ async function run() {
     const tomorrowYmd = addDaysYmd(todayYmd, 1);
 
     // 2. Customer creates 3 bookings: bk1 (complete flow), bk2 (cancel flow), bk3 (race confirm)
-    const bk1 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '08:30' } })).data;
-    const bk2 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '10:30' } })).data;
+    const bk1 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '07:00' } })).data;
+    const bk2 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '10:00' } })).data;
     const bk3 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '14:00' } })).data;
     record('2. Customer created 3 bookings', Boolean(bk1?.id && bk2?.id && bk3?.id));
 
@@ -388,9 +388,9 @@ async function run() {
       `);
     const tokenAdmin = (await api('POST', '/auth/login', { body: { identifier: adminEmail, password: 'SmokePass123!' } })).data.token;
 
-    const fl1 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '16:30' } })).data;
-    const fl2 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '18:00' } })).data;
-    const fl3 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '19:30' } })).data;
+    const fl1 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '15:30' } })).data;
+    const fl2 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '17:00' } })).data;
+    const fl3 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '14:00' } })).data;
     const cf1 = await api('PATCH', `/bookings/${fl1.id}/confirm`, { token: tokenPA });
     const cf2 = await api('PATCH', `/bookings/${fl2.id}/confirm`, { token: tokenPA });
     // Đưa 2 lịch đã xác nhận về "sát giờ hẹn" (hôm nay, giờ hiện tại) để kích hoạt cửa sổ hủy.
@@ -446,9 +446,9 @@ async function run() {
       Boolean(ck && /system/.test(ck.definition) && ix && ix.has_filter === true),
       `constraint=${ck ? (/system/.test(ck.definition) ? 'có system' : 'THIẾU system') : 'không có'}; index=${ix ? 'có' : 'không có'}. Nếu thiếu: chạy lại node backend/scripts/migrate.js --seed (migration 024)`);
 
-    const e1 = await r3Book('08:30'); // quá 24h -> bị hủy
-    const e2 = await r3Book('09:30'); // quá 24h nhưng đã confirmed -> giữ nguyên
-    const e3 = await r3Book('10:30'); // mới tạo -> giữ nguyên
+    const e1 = await r3Book('07:00'); // quá 24h -> bị hủy
+    const e2 = await r3Book('08:30'); // quá 24h nhưng đã confirmed -> giữ nguyên
+    const e3 = await r3Book('10:00'); // mới tạo -> giữ nguyên
     const e4 = await r3Book('14:00'); // quá 24h -> hủy, sau đó đặt lại đúng khung giờ
     record('18b. R3: tạo 4 lịch pending', Boolean(e1 && e2 && e3 && e4 && e1.id && e2.id && e3.id && e4.id));
     await r3Backdate(e1.id, 25);
@@ -468,7 +468,7 @@ async function run() {
     record('18d. R3: lịch đã confirmed và lịch mới tạo không bị hủy',
       e2c.status === 200 && x2.Status === 'confirmed' && x2.CancelledBy === null && x3.Status === 'pending');
 
-    const reBook = await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: r3Date, time: '08:30' } });
+    const reBook = await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: r3Date, time: '07:00' } });
     record('18e. R3: slot được giải phóng - đặt lại đúng khung giờ của lịch đã tự hủy -> 201', reBook.status === 201, `status=${reBook.status}`);
 
     const notiE1 = (await pool.request().input('u', sql.UniqueIdentifier, custUserId).input('k', sql.VarChar(120), `booking:${e1.id}:expired`)
@@ -516,7 +516,7 @@ async function run() {
     };
     const r4Row = async (id) => (await pool.request().input('id', sql.UniqueIdentifier, id)
       .query('SELECT Status, ReminderSentAt FROM dbo.Bookings WHERE BookingId = @id')).recordset[0];
-    // Giờ đặt phải thuộc TIME_SLOTS của validators (08:30, 09:30, 10:30, 14:00, ...); dùng ngày riêng để không đụng lịch của R3.
+    // Giờ đặt phải thuộc TIME_SLOTS của validators (07:00, 08:30, 10:00, 14:00, ...); dùng ngày riêng để không đụng lịch của R3.
     const r4Date = addDaysYmd(todayYmd, 6);
     const r4Statuses = [];
     const r4Book = async (time) => {
@@ -524,9 +524,9 @@ async function run() {
       r4Statuses.push(res.status);
       return res.data;
     };
-    const rm1 = await r4Book('08:30'); // sau khi dời: còn ~5 giờ, confirmed -> nhắc
-    const rm2 = await r4Book('09:30'); // còn ~30 giờ -> chưa nhắc
-    const rm3 = await r4Book('10:30'); // còn ~30 phút -> không nhắc
+    const rm1 = await r4Book('07:00'); // sau khi dời: còn ~5 giờ, confirmed -> nhắc
+    const rm2 = await r4Book('08:30'); // còn ~30 giờ -> chưa nhắc
+    const rm3 = await r4Book('10:00'); // còn ~30 phút -> không nhắc
     const rm4 = await r4Book('14:00'); // còn ~7 giờ nhưng còn pending -> không nhắc
     const r4Created = [rm1, rm2, rm3, rm4].every((x) => x && x.id);
     record('19c. R4: tạo 4 lịch', r4Created, `status=${r4Statuses.join(',')}`);

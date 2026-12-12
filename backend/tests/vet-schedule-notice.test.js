@@ -76,16 +76,16 @@ test('PUT /vet/schedule: chặn 409 schedule_notice_7_days khi có lịch trong 
     preferredVetId: null,
     petName: 'Miu',
     date: targetDate,
-    time: '08:30',
+    time: '07:00',
     status: 'confirmed'
   });
 
-  const res = await putSchedule(app, token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '08:30') });
+  const res = await putSchedule(app, token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '07:00') });
 
   assert.equal(res.status, 409);
   assert.equal(res.body.code, 'schedule_notice_7_days');
   assert.equal(res.body.data.lockedTotal, 1);
-  assert.deepEqual(res.body.data.lockedBookings, [{ date: targetDate, time: '08:30', petName: 'Miu' }]);
+  assert.deepEqual(res.body.data.lockedBookings, [{ date: targetDate, time: '07:00', petName: 'Miu' }]);
 
   const vf = state.vetFacilities.find((x) => x.vetId === vetId && x.providerId === 'prv_hcm_01');
   assert.equal(vf.scheduleCustom, false);
@@ -105,16 +105,16 @@ test('PUT /vet/schedule: > N ngày yêu cầu confirmAffected:true, thành công
     preferredVetId: vetId,
     petName: 'Bông',
     date: targetDate,
-    time: '09:30',
+    time: '08:30',
     status: 'pending'
   });
 
-  const body = { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '09:30') };
+  const body = { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '08:30') };
   const res409 = await putSchedule(app, token, body);
   assert.equal(res409.status, 409);
   assert.equal(res409.body.code, 'schedule_affected_confirm');
   assert.equal(res409.body.data.affectedTotal, 1);
-  assert.deepEqual(res409.body.data.affectedBookings, [{ date: targetDate, time: '09:30', petName: 'Bông' }]);
+  assert.deepEqual(res409.body.data.affectedBookings, [{ date: targetDate, time: '08:30', petName: 'Bông' }]);
 
   const res200 = await putSchedule(app, token, { ...body, confirmAffected: true });
   assert.equal(res200.status, 200);
@@ -138,18 +138,18 @@ test('PUT /vet/schedule: biên 7/8 ngày và múi giờ APP_TIMEZONE', async () 
   const vn = setupVetEnv({ clockDate: instant, timezone: 'Asia/Ho_Chi_Minh' });
   vn.state.bookings.push({
     id: 'bk-tz-vn', customerId: 'u-cust-1', providerId: 'prv_hcm_01', serviceId: 'svc-1',
-    vetId: vn.vetId, preferredVetId: null, petName: 'Cún', date: bookingDate, time: '10:30', status: 'confirmed'
+    vetId: vn.vetId, preferredVetId: null, petName: 'Cún', date: bookingDate, time: '10:00', status: 'confirmed'
   });
-  const resVn = await putSchedule(vn.app, vn.token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '10:30') });
+  const resVn = await putSchedule(vn.app, vn.token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '10:00') });
   assert.equal(resVn.status, 409);
   assert.equal(resVn.body.code, 'schedule_notice_7_days');
 
   const ny = setupVetEnv({ clockDate: instant, timezone: 'America/New_York' });
   ny.state.bookings.push({
     id: 'bk-tz-ny', customerId: 'u-cust-1', providerId: 'prv_hcm_01', serviceId: 'svc-1',
-    vetId: ny.vetId, preferredVetId: null, petName: 'Cún', date: bookingDate, time: '10:30', status: 'confirmed'
+    vetId: ny.vetId, preferredVetId: null, petName: 'Cún', date: bookingDate, time: '10:00', status: 'confirmed'
   });
-  const resNy = await putSchedule(ny.app, ny.token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '10:30') });
+  const resNy = await putSchedule(ny.app, ny.token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '10:00') });
   assert.equal(resNy.status, 409);
   assert.equal(resNy.body.code, 'schedule_affected_confirm');
 });
@@ -160,11 +160,11 @@ test('PUT /vet/schedule: giới hạn 20 dòng + tổng, bỏ qua lịch đã qu
   const targetDate = addDays('2026-06-01', 2);
   const wd = weekdayOf(targetDate);
 
-  // Hôm nay đã qua giờ (09:30 < 10:00) & cancelled & cơ sở khác -> không tính
+  // Hôm nay đã qua giờ (08:30 < 10:00) & cancelled & cơ sở khác -> không tính
   state.bookings.push(
-    { id: 'bk-past', customerId: 'u1', providerId: 'prv_hcm_01', serviceId: 's1', vetId, preferredVetId: null, petName: 'Past', date: '2026-06-01', time: '09:30', status: 'confirmed' },
-    { id: 'bk-cancel', customerId: 'u1', providerId: 'prv_hcm_01', serviceId: 's1', vetId, preferredVetId: null, petName: 'Can', date: targetDate, time: '08:30', status: 'cancelled' },
-    { id: 'bk-other', customerId: 'u1', providerId: 'prv_other', serviceId: 's1', vetId, preferredVetId: null, petName: 'Oth', date: targetDate, time: '08:30', status: 'confirmed' }
+    { id: 'bk-past', customerId: 'u1', providerId: 'prv_hcm_01', serviceId: 's1', vetId, preferredVetId: null, petName: 'Past', date: '2026-06-01', time: '08:30', status: 'confirmed' },
+    { id: 'bk-cancel', customerId: 'u1', providerId: 'prv_hcm_01', serviceId: 's1', vetId, preferredVetId: null, petName: 'Can', date: targetDate, time: '07:00', status: 'cancelled' },
+    { id: 'bk-other', customerId: 'u1', providerId: 'prv_other', serviceId: 's1', vetId, preferredVetId: null, petName: 'Oth', date: targetDate, time: '07:00', status: 'confirmed' }
   );
 
   // 25 lịch hợp lệ trong 7 ngày -> trả tối đa 20 dòng, lockedTotal = 25
@@ -178,7 +178,7 @@ test('PUT /vet/schedule: giới hạn 20 dòng + tổng, bỏ qua lịch đã qu
       preferredVetId: null,
       petName: `Pet${i}`,
       date: targetDate,
-      time: '08:30',
+      time: '07:00',
       status: 'confirmed'
     });
   }
@@ -187,7 +187,7 @@ test('PUT /vet/schedule: giới hạn 20 dòng + tổng, bỏ qua lịch đã qu
   assert.equal(res422.status, 422);
   assert.ok(res422.body.errors.confirmAffected);
 
-  const res = await putSchedule(app, token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '08:30') });
+  const res = await putSchedule(app, token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '07:00') });
   assert.equal(res.status, 409);
   assert.equal(res.body.code, 'schedule_notice_7_days');
   assert.equal(res.body.data.lockedTotal, 25);
@@ -213,14 +213,14 @@ test('PUT /vet/schedule: phát sinh lịch trong 7 ngày giữa 2 lần đọc t
         preferredVetId: null,
         petName: 'RacePet',
         date: targetDate,
-        time: '08:30',
+        time: '07:00',
         status: 'confirmed'
       });
     }
     return origList(...args);
   };
 
-  const res = await putSchedule(app, token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '08:30') });
+  const res = await putSchedule(app, token, { providerId: 'prv_hcm_01', custom: true, weekly: makeFullCustomWeeklyExcluding(wd, '07:00') });
   assert.equal(res.status, 409);
   assert.equal(res.body.code, 'schedule_notice_7_days');
   assert.equal(calls, 2);

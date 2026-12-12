@@ -213,11 +213,11 @@ async function run() {
       assert.ok(s1.data.weekly.every((d) => d.slots.length === 8));
       assert.ok(!JSON.stringify(s1.body).includes('reason'));
       // custom=true ở cơ sở 2 → chỉ khung đã chọn; cơ sở 1 (chính) không bị ảnh hưởng
-      const put = await api('PUT', '/vet/schedule', { token: tok.vet, body: { providerId: pChild, custom: true, weekly: [{ weekday: 2, slots: ['09:30'] }] } });
+      const put = await api('PUT', '/vet/schedule', { token: tok.vet, body: { providerId: pChild, custom: true, weekly: [{ weekday: 2, slots: ['08:30'] }] } });
       assert.equal(put.status, 200, JSON.stringify(put.body));
       const s2 = await api('GET', `/provider/vet-links/${users.vet.id}/schedule`, { token: tok.prov2 });
       assert.equal(s2.data.custom, true);
-      assert.deepEqual(s2.data.weekly.find((d) => d.weekday === 2).slots, ['09:30']);
+      assert.deepEqual(s2.data.weekly.find((d) => d.weekday === 2).slots, ['08:30']);
       assert.equal(s2.data.weekly.find((d) => d.weekday === 1).slots.length, 0);
       const s3 = await api('GET', `/provider/vet-links/${users.vet.id}/schedule`, { token: tok.prov1 });
       assert.equal(s3.status, 200);
@@ -241,8 +241,8 @@ async function run() {
     const pet1 = (await api('POST', '/pets', { token: tok.cust, body: { name: 'SmokeVL1', species: 'dog', sex: 'male', birthDate: '2024-01-01' } })).data;
     const pet2 = (await api('POST', '/pets', { token: tok.cust, body: { name: 'SmokeVL2', species: 'cat', sex: 'female', birthDate: '2024-01-01' } })).data;
     assert.ok(pet1?.id && pet2?.id, 'pet creation failed');
-    const bkChild = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet1.id, serviceId: svcChild, date: futureDate, time: '08:30' } })).data;
-    const bkParent = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet2.id, serviceId: svcParent, date: futureDate, time: '08:30' } })).data;
+    const bkChild = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet1.id, serviceId: svcChild, date: futureDate, time: '07:00' } })).data;
+    const bkParent = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet2.id, serviceId: svcParent, date: futureDate, time: '07:00' } })).data;
     assert.ok(bkChild?.id && bkParent?.id, 'booking creation failed');
     assert.equal((await api('PATCH', `/bookings/${bkChild.id}/confirm`, { token: tok.prov2 })).status, 200);
     assert.equal((await api('PATCH', `/bookings/${bkParent.id}/confirm`, { token: tok.prov1 })).status, 200);

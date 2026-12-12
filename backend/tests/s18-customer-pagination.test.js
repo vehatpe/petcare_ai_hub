@@ -20,15 +20,15 @@ test('S18: GET /bookings pagination, scope, petId, ordering, authz, and dashboar
     // 1. Future confirmed (later)
     { id: '00000000-0000-4000-8000-000000000001', code: 'BK-UP2', ownerId: A.user.id, petId: pet1.id, petName: pet1.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-12', time: '14:00', notes: null, status: 'confirmed', createdAt: '2026-06-01T00:00:00.000Z' },
     // 2. Future pending (sooner)
-    { id: '00000000-0000-4000-8000-000000000002', code: 'BK-UP1', ownerId: A.user.id, petId: pet2.id, petName: pet2.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-11', time: '09:30', notes: null, status: 'pending', createdAt: '2026-06-01T00:00:00.000Z' },
-    // 3. Today but time already passed (08:30 < 10:00) -> history
-    { id: '00000000-0000-4000-8000-000000000003', code: 'BK-TDY', ownerId: A.user.id, petId: pet1.id, petName: pet1.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-10', time: '08:30', notes: null, status: 'confirmed', createdAt: '2026-06-01T00:00:00.000Z' },
+    { id: '00000000-0000-4000-8000-000000000002', code: 'BK-UP1', ownerId: A.user.id, petId: pet2.id, petName: pet2.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-11', time: '08:30', notes: null, status: 'pending', createdAt: '2026-06-01T00:00:00.000Z' },
+    // 3. Today but time already passed (07:00 < 10:00) -> history
+    { id: '00000000-0000-4000-8000-000000000003', code: 'BK-TDY', ownerId: A.user.id, petId: pet1.id, petName: pet1.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-10', time: '07:00', notes: null, status: 'confirmed', createdAt: '2026-06-01T00:00:00.000Z' },
     // 4. Future but cancelled -> history
-    { id: '00000000-0000-4000-8000-000000000004', code: 'BK-CAN', ownerId: A.user.id, petId: pet1.id, petName: pet1.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-15', time: '10:30', notes: null, status: 'cancelled', createdAt: '2026-06-01T00:00:00.000Z' },
+    { id: '00000000-0000-4000-8000-000000000004', code: 'BK-CAN', ownerId: A.user.id, petId: pet1.id, petName: pet1.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-15', time: '10:00', notes: null, status: 'cancelled', createdAt: '2026-06-01T00:00:00.000Z' },
     // 5. Past completed -> history
     { id: '00000000-0000-4000-8000-000000000005', code: 'BK-OLD', ownerId: A.user.id, petId: pet2.id, petName: pet2.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-05', time: '15:30', notes: null, status: 'completed', createdAt: '2026-06-01T00:00:00.000Z' },
     // 6. User B's booking
-    { id: '00000000-0000-4000-8000-000000000006', code: 'BK-BBB', ownerId: B.user.id, petId: petB.id, petName: petB.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-11', time: '08:30', notes: null, status: 'pending', createdAt: '2026-06-01T00:00:00.000Z' }
+    { id: '00000000-0000-4000-8000-000000000006', code: 'BK-BBB', ownerId: B.user.id, petId: petB.id, petName: petB.name, serviceId: 'medical-general', serviceName: 'Khám tổng quát', providerName: 'Phòng khám A (Quận 1)', priceVnd: 250000, date: '2026-06-11', time: '07:00', notes: null, status: 'pending', createdAt: '2026-06-01T00:00:00.000Z' }
   );
 
   // scope=all: upcoming ascending (BK-UP1, BK-UP2), then history descending (BK-CAN, BK-TDY, BK-OLD)

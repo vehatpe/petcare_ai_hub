@@ -15,8 +15,8 @@ Base URL: `/api/v1`. Backend (Express) phục vụ cả thư mục `frontend/` �
 User     { id, role: "customer"|"provider"|"vet"|"admin", status: "active"|"pending"|"disabled"|"rejected",
            fullName, email, phone, providerId?, mustChangePassword?, orgName?, orgType?, orgArea?, licenseNo?, taxCode?, hasLegalInfo?, createdAt }
            (provider đã duyệt: `orgName`/`orgType`/`orgArea` — kể cả ở `GET /auth/me` — lấy từ `Providers`; chỉ provider, vet/khác vẫn như cũ.)
-Provider { id, name, area, type: "clinic"|"spa"|"hotel"|"emergency", address|null, phone|null, description|null, isSample, updatedAt|null }
-Service  { id, category: "medical"|"grooming"|"hotel"|"emergency", categoryLabel, providerId, providerName,
+Provider { id, name, area, type: "clinic"|"spa"|"hotel", address|null, phone|null, description|null, isSample, updatedAt|null }
+Service  { id, category: "medical"|"grooming"|"hotel", categoryLabel, providerId, providerName,
            providerArea, providerAddress|null, providerPhone|null, providerDescription|null, name, description, priceVnd, unit, isSample }
 Pet      { id, name, species: "dog"|"cat"|"rabbit"|"hamster"|"bird"|"fish"|"reptile"|"other", breed, sex: "male"|"female", birthDate, weightKg|null,
            color, neutered: "yes"|"no"|"unknown", microchip, conditions, photo|null, createdAt, updatedAt }
@@ -139,7 +139,7 @@ Mọi endpoint yêu cầu xác thực (`Authorization: Bearer <jwt>`) và tài k
 | GET | `/providers` | `Provider[]` đang hoạt động (trần tối đa `500` dòng, không phân trang, không `meta`) |
 | GET | `/services?category=&providerId=&q=` | `Service[]` đang hoạt động (trần tối đa `500` dòng, không phân trang, không `meta`) |
 | GET | `/services/:id` | `Service` |
-| GET | `/services/:id/slots?date=YYYY-MM-DD` | `[{time, available}]`. Khung giờ cố định: 08:30 09:30 10:30 14:00 15:30 16:30 18:00 19:30. `available=false` khi đủ `SlotCapacity` lịch chưa hủy, hoặc giờ đã qua (ngày hôm nay, múi giờ `APP_TIMEZONE`). Ngày quá khứ → 422. |
+| GET | `/services/:id/slots?date=YYYY-MM-DD` | `[{time, available}]`. Lưới cố định 6 khung × 90 phút (SLOT-0): 07:00 08:30 10:00 (sáng, kết thúc 11:30) và 14:00 15:30 17:00 (chiều, kết thúc 18:30); `time` = giờ mở khung. Đặt mới/chuyển chi nhánh/lịch làm việc chỉ nhận 6 khung này (giờ cũ → 422); lịch đã đặt ở giờ cũ vẫn xem/hủy/xác nhận/hoàn tất bình thường. `available=false` khi đủ `SlotCapacity` lịch chưa hủy, hoặc giờ đã qua (ngày hôm nay, múi giờ `APP_TIMEZONE`). Ngày quá khứ → 422. |
 
 `isSample=true` nghĩa là dữ liệu minh họa do seed; frontend phải gắn nhãn "minh họa" dựa trên cờ này, không hard-code.
 
@@ -732,12 +732,12 @@ Một lịch hẹn giữ chỗ bác sĩ `X` khi `COALESCE(VetId, PreferredVetId)
 
 ## Giai đoạn F-6 (S41-BE): sàng lọc sức khỏe, ngày tái khám, điều phối khi bác sĩ vắng
 
-Migration `019_Health_Screening_And_NextVisit.sql`. Nhóm dịch vụ: `grooming` = tắm/spa, `hotel` = lưu trú (cần khai báo, không có bác sĩ); `medical`, `emergency` có bác sĩ (`VET_CATEGORIES`).
+Migration `019_Health_Screening_And_NextVisit.sql`. Nhóm dịch vụ: `grooming` = tắm/spa, `hotel` = lưu trú (cần khai báo, không có bác sĩ); `medical` có bác sĩ (`VET_CATEGORIES`); nhóm `emergency` đã bị gỡ (migration 027).
 
 ### Khai báo sức khỏe khi đặt lịch — `POST /bookings`
 - Hai trường tùy chọn: `healthDeclaration` (boolean), `healthNotes` (chuỗi).
 - `grooming`/`hotel`: `healthDeclaration` bắt buộc đúng `true` (thiếu/`false`/sai kiểu → `422`, `errors.healthDeclaration` = "Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này."). `healthNotes`: cắt khoảng trắng, ≤ 500 ký tự (dài hơn → `422 errors.healthNotes`), chuỗi rỗng → `null`. Backend **không lọc HTML** (lưu và trả nguyên văn, giao diện phải escape). `HealthDeclaredAt` = giờ server khi `true`.
-- `medical`/`emergency`: bỏ qua cả hai trường (không lỗi); lưu `HealthDeclaration = 0`, `HealthNotes = NULL`, `HealthDeclaredAt = NULL`.
+- `medical`: bỏ qua cả hai trường (không lỗi); lưu `HealthDeclaration = 0`, `HealthNotes = NULL`, `HealthDeclaredAt = NULL`.
 - DTO: khách (`GET /bookings`, kết quả đặt/hủy/chuyển chi nhánh) và cơ sở (`GET /provider/bookings`, các PATCH của cơ sở) có `healthDeclaration` (boolean) và `healthNotes` (string|null). Bác sĩ (`/vet/*`) và API công khai **không** có các trường này. `healthDeclaredAt` chỉ ở `health-screening`.
 - Chuyển chi nhánh (`transfer-branch`) giữ nguyên khai báo (không ghi lại các cột này). Dữ liệu cũ: `healthDeclaration = false`, không backfill.
 

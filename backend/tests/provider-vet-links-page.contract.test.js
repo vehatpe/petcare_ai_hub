@@ -213,7 +213,7 @@ test('B3a provider-vet-links page contract (e,f,g)', async (t) => {
     link(primary, fac, 'active');
     link(free, fac, 'active');
     link(busy, fac, 'active');
-    state.bookings.push({ id: 'bk-pl-1', providerId: fac.id, vetId: busy.id, status: 'confirmed', date: addDays(today, 2), time: '09:30' });
+    state.bookings.push({ id: 'bk-pl-1', providerId: fac.id, vetId: busy.id, status: 'confirmed', date: addDays(today, 2), time: '08:30' });
 
     const page = await open(fac.user);
     page.click(ROOT, 'set-status', { status: 'active' });

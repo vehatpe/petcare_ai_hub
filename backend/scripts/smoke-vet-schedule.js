@@ -135,24 +135,24 @@ async function run() {
     const d2 = addDays(now.date, 4);
     const wd1 = weekdayOf(d1);
 
-    // (b) Vet custom schedule: only 08:30 & 09:30 on wd1
+    // (b) Vet custom schedule: only 07:00 & 08:30 on wd1
     const putSched = await req(baseUrl, 'PUT', '/vet/schedule', tVet, {
       providerId: p1Id,
       custom: true,
-      weekly: [{ weekday: wd1, slots: ['08:30', '09:30'] }]
+      weekly: [{ weekday: wd1, slots: ['07:00', '08:30'] }]
     });
     assert.equal(putSched.status, 200);
     const pubVets = await req(baseUrl, 'GET', `/services/${s1Id}/vets?date=${d1}`);
     assert.equal(pubVets.status, 200);
     const vEntry = pubVets.json.data.vets.find((v) => v.vetId === vetId.toLowerCase());
     assert.ok(vEntry, 'Vet should appear in public list');
-    assert.equal(vEntry.slots.find((s) => s.time === '08:30').available, true);
-    assert.equal(vEntry.slots.find((s) => s.time === '10:30').reason, 'vet_off');
+    assert.equal(vEntry.slots.find((s) => s.time === '07:00').available, true);
+    assert.equal(vEntry.slots.find((s) => s.time === '10:00').reason, 'vet_off');
 
     const resetSched = await req(baseUrl, 'PUT', '/vet/schedule', tVet, { providerId: p1Id, custom: false });
     assert.equal(resetSched.status, 200);
     const pubVets2 = await req(baseUrl, 'GET', `/services/${s1Id}/vets?date=${d1}`);
-    assert.equal(pubVets2.json.data.vets[0].slots.find((s) => s.time === '10:30').available, true);
+    assert.equal(pubVets2.json.data.vets[0].slots.find((s) => s.time === '10:00').available, true);
     console.log('[b] Vet custom schedule & reset verified');
 
     // (c) Vet absences (closed & custom) + no reason leaked
@@ -171,21 +171,21 @@ async function run() {
 
     // (d) Customer A books with preferredVetId; Customer B concurrent/same slot -> 409 vet_slot_taken
     const b1 = await req(baseUrl, 'POST', '/bookings', tCust1, {
-      petId: pet1Id, serviceId: s1Id, date: d1, time: '08:30', preferredVetId: vetId
+      petId: pet1Id, serviceId: s1Id, date: d1, time: '07:00', preferredVetId: vetId
     });
     assert.equal(b1.status, 201);
     createdBookingIds.push(b1.json.data.id);
 
     const b2 = await req(baseUrl, 'POST', '/bookings', tCust2, {
-      petId: pet2Id, serviceId: s1bId, date: d1, time: '08:30', preferredVetId: vetId
+      petId: pet2Id, serviceId: s1bId, date: d1, time: '07:00', preferredVetId: vetId
     });
     assert.equal(b2.status, 409);
     assert.equal(b2.json.code, 'vet_slot_taken');
 
-    // Concurrent race on 09:30
+    // Concurrent race on 08:30
     const [r1, r2] = await Promise.all([
-      req(baseUrl, 'POST', '/bookings', tCust1, { petId: pet1Id, serviceId: s1Id, date: d1, time: '09:30', preferredVetId: vetId }),
-      req(baseUrl, 'POST', '/bookings', tCust2, { petId: pet2Id, serviceId: s1bId, date: d1, time: '09:30', preferredVetId: vetId })
+      req(baseUrl, 'POST', '/bookings', tCust1, { petId: pet1Id, serviceId: s1Id, date: d1, time: '08:30', preferredVetId: vetId }),
+      req(baseUrl, 'POST', '/bookings', tCust2, { petId: pet2Id, serviceId: s1bId, date: d1, time: '08:30', preferredVetId: vetId })
     ]);
     const statuses = [r1.status, r2.status].sort();
     assert.deepEqual(statuses, [201, 409], 'Concurrent booking must allow exactly one');
@@ -195,7 +195,7 @@ async function run() {
 
     // (e) Pending booking holds vet for assignVet; cancelling releases slot
     const bNoVet = await req(baseUrl, 'POST', '/bookings', tCust2, {
-      petId: pet2Id, serviceId: s1bId, date: d1, time: '08:30'
+      petId: pet2Id, serviceId: s1bId, date: d1, time: '07:00'
     });
     assert.equal(bNoVet.status, 201);
     createdBookingIds.push(bNoVet.json.data.id);
@@ -207,7 +207,7 @@ async function run() {
     const cancelB1 = await req(baseUrl, 'PATCH', `/bookings/${b1.json.data.id}/cancel`, tCust1, {});
     assert.equal(cancelB1.status, 200);
     const pubAfterCancel = await req(baseUrl, 'GET', `/services/${s1Id}/vets?date=${d1}`);
-    assert.equal(pubAfterCancel.json.data.vets[0].slots.find((s) => s.time === '08:30').available, true);
+    assert.equal(pubAfterCancel.json.data.vets[0].slots.find((s) => s.time === '07:00').available, true);
     console.log('[e] Pending hold & cancel release verified');
 
     // (f) Link vet to p2; busy at p1 -> vet_busy at p2
@@ -217,7 +217,7 @@ async function run() {
     const appLink = await req(baseUrl, 'POST', `/provider/vet-links/${vetId}/approve`, tProv2, {});
     assert.equal(appLink.status, 200);
     const pubP2 = await req(baseUrl, 'GET', `/services/${s2Id}/vets?date=${d1}`);
-    assert.equal(pubP2.json.data.vets[0].slots.find((s) => s.time === '09:30').reason, 'vet_busy');
+    assert.equal(pubP2.json.data.vets[0].slots.find((s) => s.time === '08:30').reason, 'vet_busy');
     console.log('[f] Cross-facility vet_busy verified');
 
     // (g) Absence added AFTER pending booking -> confirm still 200 without assigning; valid -> auto-assigns
@@ -255,7 +255,7 @@ async function run() {
     const pastDate = addDays(now.date, -1);
     await pool.request().query(`
       INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status)
-      VALUES ('${pastBookingId}', 'BK-SMKB2001', '${cust1Id}', '${pet1Id}', '${s2Id}', '${p2Id}', '${vetId}', N'Milo', N'Khám P2 B2', N'Smoke B2 Clinic 2', 200000, '${pastDate}', '08:30', 'confirmed');
+      VALUES ('${pastBookingId}', 'BK-SMKB2001', '${cust1Id}', '${pet1Id}', '${s2Id}', '${p2Id}', '${vetId}', N'Milo', N'Khám P2 B2', N'Smoke B2 Clinic 2', 200000, '${pastDate}', '07:00', 'confirmed');
     `);
     const compRes = await req(baseUrl, 'PATCH', `/vet/bookings/${pastBookingId}/complete`, tVet, {});
     assert.equal(compRes.status, 200);
@@ -275,11 +275,11 @@ async function run() {
       ('${pOv1Id}', N'Smoke F8 Cơ sở A', 'clinic', N'Q1', 1, 0),
       ('${pOv2Id}', N'Smoke F8 Cơ sở B', 'clinic', N'Q2', 1, 0);
     `);
-    // Cơ sở A có lịch riêng: chỉ mở 08:30 và 09:30 vào thứ wd1. Cơ sở B mở đủ.
+    // Cơ sở A có lịch riêng: chỉ mở 07:00 và 08:30 vào thứ wd1. Cơ sở B mở đủ.
     await pool.request().query(`UPDATE dbo.Providers SET ScheduleCustom = 1 WHERE ProviderId = '${pOv1Id}';`);
     await pool.request().query(`
       INSERT INTO dbo.ProviderSchedules (ProviderId, Weekday, SlotTime) VALUES
-      ('${pOv1Id}', ${wd1}, '08:30'), ('${pOv1Id}', ${wd1}, '09:30');
+      ('${pOv1Id}', ${wd1}, '07:00'), ('${pOv1Id}', ${wd1}, '08:30');
     `);
     await pool.request().query(`
       INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, Role, Status, FullName, ProviderId)
@@ -293,9 +293,9 @@ async function run() {
     `);
     const tVetOv = await login(`smk-b2-ov-${tag}@test.local`);
 
-    // Tại A bác sĩ chọn lịch riêng: 08:30 (trong giờ mở) và 14:00 (NGOÀI giờ mở). Tại B theo lịch cơ sở.
+    // Tại A bác sĩ chọn lịch riêng: 07:00 (trong giờ mở) và 14:00 (NGOÀI giờ mở). Tại B theo lịch cơ sở.
     const putOv = await req(baseUrl, 'PUT', '/vet/schedule', tVetOv, {
-      providerId: pOv1Id, custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '14:00'] }]
+      providerId: pOv1Id, custom: true, weekly: [{ weekday: wd1, slots: ['07:00', '14:00'] }]
     });
     assert.equal(putOv.status, 200, JSON.stringify(putOv.json));
 
@@ -307,8 +307,8 @@ async function run() {
     const ovB = ovFacs[1];
     const wdSlots = (f, key) => f[key].find((d) => d.weekday === wd1).slots;
     assert.equal(ovA.custom, true);
-    assert.deepEqual(wdSlots(ovA, 'openWeekly'), ['08:30', '09:30']);
-    assert.deepEqual(wdSlots(ovA, 'weekly'), ['08:30'], 'ô 14:00 ngoài giờ mở cửa phải bị loại khỏi weekly');
+    assert.deepEqual(wdSlots(ovA, 'openWeekly'), ['07:00', '08:30']);
+    assert.deepEqual(wdSlots(ovA, 'weekly'), ['07:00'], 'ô 14:00 ngoài giờ mở cửa phải bị loại khỏi weekly');
     assert.equal(ovB.custom, false);
     assert.equal(wdSlots(ovB, 'weekly').length, 8);
     assert.equal(wdSlots(ovB, 'openWeekly').length, 8);

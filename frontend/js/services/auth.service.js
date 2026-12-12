@@ -10,7 +10,7 @@
   'use strict';
 
   const NEXT_PATTERN = /^[a-z][a-z-]*\.html(?:\?[A-Za-z0-9=&%._-]*)?$/;
-  const PROVIDER_TYPES = ['clinic', 'spa', 'hotel', 'emergency'];
+  const PROVIDER_TYPES = ['clinic', 'spa', 'hotel'];
   const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
   const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 

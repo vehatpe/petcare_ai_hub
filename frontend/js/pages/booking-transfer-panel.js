@@ -61,9 +61,21 @@
   const PAGE_STATUSES = ['pending', 'confirmed'];
   const SERVER_STATE_CODES = ['not_transferable', 'transfer_too_late', 'transfer_limit'];
 
-  function slotLabel(t) {
-    const h = Number(String(t).split(':')[0]);
-    return `${t} ${h < 12 ? 'Sáng' : h < 18 ? 'Chiều' : 'Tối'}`;
+  // SLOT-0: nhãn khung = giờ mở khung; nhóm Sáng/Chiều là tiêu đề nhóm (lưới 6 khung từ config/time-slots.js).
+  const TimeSlots = window.TimeSlots;
+  const slotLabel = (t) => String(t);
+  function groupedXferSlots(list, renderChip) {
+    let html = '';
+    let lastPeriod = '';
+    list.forEach((t) => {
+      const period = TimeSlots.periodOf(t.time);
+      if (period !== lastPeriod) {
+        html += `<p class="slot-group-title">${esc(TimeSlots.periodLabel(t.time))}</p>`;
+        lastPeriod = period;
+      }
+      html += renderChip(t);
+    });
+    return html;
   }
 
   const moneyPlain = (n) => `${new Intl.NumberFormat('vi-VN').format(Math.abs(n))}đ`;
@@ -464,11 +476,11 @@
           const anyFree = list.some((t) => t.available);
           const noteFound = list.find((t) => t && typeof t.note === 'string' && t.note.trim());
           const note = noteFound ? `<p class="form-alert form-alert-info" role="status">Ghi chú của cơ sở: ${esc(noteFound.note.trim())}</p>` : '';
-          inner = `${note}<div class="xfer-slots" role="radiogroup" aria-label="Khung giờ hẹn mới">${list.map((t) => `
+          inner = `${note}<div class="xfer-slots" role="radiogroup" aria-label="Khung giờ hẹn mới">${groupedXferSlots(list, (t) => `
             <label class="xfer-slot${t.time === st.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
               <input type="radio" name="xfer-time" value="${esc(t.time)}" class="visually-hidden" data-xfer-key="time:${esc(t.time)}"${t.time === st.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
               <span>${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}</span>
-            </label>`).join('')}</div>${anyFree ? '' : '<p class="form-hint">Ngày này không còn khung giờ trống. Vui lòng chọn ngày khác.</p>'}`;
+            </label>`)}</div>${anyFree ? '' : '<p class="form-hint">Ngày này không còn khung giờ trống. Vui lòng chọn ngày khác.</p>'}`;
         }
       }
       return `

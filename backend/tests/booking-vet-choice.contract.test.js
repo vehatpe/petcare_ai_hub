@@ -47,8 +47,8 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     state.vetFacilities.push({ vetId: v.id, providerId: 'p-bv-1', status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   }
 
-  // vetA: lịch riêng chỉ làm 08:30 vào thứ của ngày d  → các khung khác là vet_off
-  const put = await app.call('PUT', '/vet/schedule', { token: tok(vetA), body: { providerId: 'p-bv-1', custom: true, weekly: [{ weekday: weekdayOf(d), slots: ['08:30'] }] } });
+  // vetA: lịch riêng chỉ làm 07:00 vào thứ của ngày d  → các khung khác là vet_off
+  const put = await app.call('PUT', '/vet/schedule', { token: tok(vetA), body: { providerId: 'p-bv-1', custom: true, weekly: [{ weekday: weekdayOf(d), slots: ['07:00'] }] } });
   assert.equal(put.status, 200);
 
   const newCust = async () => {
@@ -60,9 +60,9 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     token: c.token, body: { petId: c.pet.id, serviceId, date, time, ...(preferredVetId ? { preferredVetId } : {}) }
   });
 
-  // vet_busy: khách khác giữ chỗ vetB lúc 10:30 ngày d (qua app thật)
+  // vet_busy: khách khác giữ chỗ vetB lúc 10:00 ngày d (qua app thật)
   const busyCust = await newCust();
-  assert.equal((await book(busyCust, 's-bv-1', d, '10:30', vetB.id)).status, 201);
+  assert.equal((await book(busyCust, 's-bv-1', d, '10:00', vetB.id)).status, 201);
 
   const openBooking = (c, serviceId, extra = {}) => openPage(app, { html: 'booking.html', session: c.session, now: NOW, search: `?service=${serviceId}`, ...extra });
   const W = 'bookingWizardCard';
@@ -108,8 +108,8 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const c = await newCust();
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d);
-    pick(page, 'time', '09:30');
-    pick(page, 'preferredVet', vetA.id); // vetA chỉ làm 08:30
+    pick(page, 'time', '08:30');
+    pick(page, 'preferredVet', vetA.id); // vetA chỉ làm 07:00
     assert.ok(page.el('wizardMessage').textContent.includes('Khung giờ đã chọn không còn khả dụng'));
     next(page);
     assert.ok(page.el('wizardMessage').textContent.length > 0);
@@ -132,7 +132,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d);
     pick(page, 'preferredVet', vetB.id);
-    pick(page, 'time', '09:30');
+    pick(page, 'time', '08:30');
     next(page);
     assert.equal(page.el('summaryVetRow').hidden, false);
     assert.equal(page.el('summaryVet').textContent, 'BS Hai');
@@ -153,7 +153,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const c = await newCust();
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d);
-    pick(page, 'time', '16:30');
+    pick(page, 'time', '17:00');
     next(page);
     assert.equal(page.el('summaryVet').textContent, 'Cơ sở sắp xếp');
     assert.equal(page.el('summaryVetHint').hidden, true, 'không chọn bác sĩ → không hiện dòng phụ');
@@ -192,7 +192,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d3);
     pick(page, 'preferredVet', vetB.id);
-    pick(page, 'time', '09:30');
+    pick(page, 'time', '08:30');
     next(page);
     const abs = await app.call('POST', '/vet/absences', { token: tok(vetB), body: { mode: 'closed', from: d3, to: d3 } });
     assert.equal(abs.status, 201);
@@ -217,7 +217,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const page = await openBooking(c, 's-bv-1', { fetchOverride });
     await toStep3(page, c, 's-bv-1', dP);
     pick(page, 'preferredVet', ghost);
-    pick(page, 'time', '16:30');
+    pick(page, 'time', '17:00');
     next(page);
     next(page);
     await page.settle(500);
@@ -230,11 +230,11 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
   const openProv = () => openPage(app, { html: 'provider-bookings.html', session: provSession, now: NOW, search: `?from=${today}&to=${addDays(today, 10)}` });
 
   const cX1 = await newCust(); const cX3 = await newCust(); const cX4 = await newCust(); const cX5 = await newCust(); const cXss = await newCust();
-  const x1 = await book(cX1, 's-bv-1', dP, '09:30', vetC.id);
-  const x3 = await book(cX3, 's-bv-1', dP, '09:30');
-  const x4 = await book(cX4, 's-bv-1', dP, '10:30');
-  const x5 = await book(cX5, 's-bv-1', dQ, '09:30', vetC.id);
-  const xs = await book(cXss, 's-bv-1', dX, '09:30', vetX.id);
+  const x1 = await book(cX1, 's-bv-1', dP, '08:30', vetC.id);
+  const x3 = await book(cX3, 's-bv-1', dP, '08:30');
+  const x4 = await book(cX4, 's-bv-1', dP, '10:00');
+  const x5 = await book(cX5, 's-bv-1', dQ, '08:30', vetC.id);
+  const xs = await book(cXss, 's-bv-1', dX, '08:30', vetX.id);
   for (const r of [x1, x3, x4, x5, xs]) assert.equal(r.status, 201, JSON.stringify(r.body));
   const idOf = (r) => r.data.id || r.data.booking?.id;
 
@@ -252,7 +252,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
 
   await t.test('(g) 409 vet_slot_taken / vet_unavailable hiện thông điệp trong hộp, hộp không đóng', async () => {
     const page = await openProv();
-    // vetC đang giữ 09:30 ngày dP (lịch x1) → gán x3 cho vetC: vet_slot_taken
+    // vetC đang giữ 08:30 ngày dP (lịch x1) → gán x3 cho vetC: vet_slot_taken
     page.click('providerBookingList', 'assign-vet', { id: idOf(x3) });
     let modal = page.modals()[0];
     modal.querySelector('#assignVetSelect').value = vetC.id;

@@ -146,7 +146,7 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 - `Bookings.HealthDeclaration` (BIT, mặc định 0), `Bookings.HealthNotes` (NVARCHAR(500) NULL), `Bookings.HealthDeclaredAt` (DATETIME2(3) NULL); `CK_Bookings_HealthNotes` chỉ cho phép ghi chú khi `HealthDeclaration = 1`.
 - `Medical_Records.NextVisitDate` (DATE NULL); `CK_MedicalRecords_NextVisit` yêu cầu `NextVisitDate >= VisitDate`. Giới hạn trên (≤ ngày khám + 366 ngày) do tầng service kiểm.
 - Không backfill. Lịch grooming/hotel tạo trước migration có `HealthDeclaration = 0`.
-- Nhóm dịch vụ: `grooming` (tắm/spa) và `hotel` (lưu trú) bắt buộc khai báo; `medical`/`emergency` bỏ qua. Dữ liệu cũ có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên (không sửa).
+- Nhóm dịch vụ: `grooming` (tắm/spa) và `hotel` (lưu trú) bắt buộc khai báo; `medical` bỏ qua. Dữ liệu cũ có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên (không sửa).
 
 ## Migration 021: Hồ sơ giấy tờ bác sĩ (`Vet_Documents`)
 

@@ -14,17 +14,17 @@ test('utils/vet-availability: isVetSlotOpen & isBookingHoldingVet', () => {
   assert.equal(typeof wd, 'number');
 
   // Facility closed -> false
-  assert.equal(isVetSlotOpen({ facilitySchedule: facClosedDay, vetCustom: false, vetWeekSlots: null, vetAbsences: [] }, '2026-06-01', '08:30'), false);
+  assert.equal(isVetSlotOpen({ facilitySchedule: facClosedDay, vetCustom: false, vetWeekSlots: null, vetAbsences: [] }, '2026-06-01', '07:00'), false);
   // Vet follows facility -> true
-  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: false, vetWeekSlots: null, vetAbsences: [] }, '2026-06-01', '08:30'), true);
+  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: false, vetWeekSlots: null, vetAbsences: [] }, '2026-06-01', '07:00'), true);
   // Vet custom missing slot -> false
-  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: true, vetWeekSlots: new Set(['09:30']), vetAbsences: [] }, '2026-06-01', '08:30'), false);
+  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: true, vetWeekSlots: new Set(['08:30']), vetAbsences: [] }, '2026-06-01', '07:00'), false);
   // Vet absence closed -> false
-  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: false, vetWeekSlots: null, vetAbsences: [{ from: '2026-06-01', to: '2026-06-02', mode: 'closed', slots: new Set() }] }, '2026-06-01', '08:30'), false);
+  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: false, vetWeekSlots: null, vetAbsences: [{ from: '2026-06-01', to: '2026-06-02', mode: 'closed', slots: new Set() }] }, '2026-06-01', '07:00'), false);
   // Vet absence custom -> only listed slot false
   const absCustom = [{ from: '2026-06-01', to: '2026-06-01', mode: 'custom', slots: new Set(['14:00']) }];
   assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: false, vetWeekSlots: null, vetAbsences: absCustom }, '2026-06-01', '14:00'), false);
-  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: false, vetWeekSlots: null, vetAbsences: absCustom }, '2026-06-01', '08:30'), true);
+  assert.equal(isVetSlotOpen({ facilitySchedule: facOpen, vetCustom: false, vetWeekSlots: null, vetAbsences: absCustom }, '2026-06-01', '07:00'), true);
 
   // Hold logic
   assert.equal(isBookingHoldingVet({ status: 'pending', vetId: null, preferredVetId: 'v1' }, 'v1'), true);
@@ -77,9 +77,9 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   assert.equal((await api('GET', '/vet/schedule?providerId=p-b2-1', null, tok(vet2))).status, 404);
 
   // 2. Vet schedule PUT custom:true + conflictsWithFacility
-  const facPut = await api('PUT', '/provider/schedule', { custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '09:30', '10:30'] }] }, tok(prov1));
+  const facPut = await api('PUT', '/provider/schedule', { custom: true, weekly: [{ weekday: wd1, slots: ['07:00', '08:30', '10:00'] }] }, tok(prov1));
   assert.equal(facPut.status, 200);
-  const putSched = await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: true, weekly: [{ weekday: wd1, slots: ['08:30', '14:00'] }] }, tok(vet1));
+  const putSched = await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: true, weekly: [{ weekday: wd1, slots: ['07:00', '14:00'] }] }, tok(vet1));
   assert.equal(putSched.status, 200);
   assert.deepEqual(putSched.body.data.conflictsWithFacility, [{ weekday: wd1, time: '14:00' }]);
 
@@ -93,8 +93,8 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   assert.equal(pubVets.status, 200);
   assert.equal(pubVets.body.data.vets.length, 1);
   const slotsOf = (v) => Object.fromEntries(v.slots.map((s) => [s.time, s]));
-  assert.equal(slotsOf(pubVets.body.data.vets[0])['08:30'].available, true);
-  assert.equal(slotsOf(pubVets.body.data.vets[0])['09:30'].reason, 'vet_off');
+  assert.equal(slotsOf(pubVets.body.data.vets[0])['07:00'].available, true);
+  assert.equal(slotsOf(pubVets.body.data.vets[0])['08:30'].reason, 'vet_off');
   assert.equal(slotsOf(pubVets.body.data.vets[0])['14:00'].reason, 'closed');
 
   // custom:false
@@ -102,7 +102,7 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
 
   // 4. Absences CRUD + isolation
   assert.equal((await api('POST', '/vet/absences', { from: '2026-05-30', to: '2026-05-30', mode: 'closed' }, tok(vet1))).status, 422);
-  const absAdd = await api('POST', '/vet/absences', { from: d1, to: d1, mode: 'custom', slots: ['10:30'], reason: 'Rieng tu' }, tok(vet1));
+  const absAdd = await api('POST', '/vet/absences', { from: d1, to: d1, mode: 'custom', slots: ['10:00'], reason: 'Rieng tu' }, tok(vet1));
   assert.equal(absAdd.status, 201);
   const absId = absAdd.body.data.id;
   assert.equal((await api('DELETE', `/vet/absences/${absId}`, null, tok(vet2))).status, 404);
@@ -110,8 +110,8 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
 
   // 5. preferredVetId + đua hai khách
   const [r1, r2] = await Promise.all([
-    api('POST', '/bookings', { petId: pet1.id, serviceId: 's-b2-1', date: d1, time: '08:30', preferredVetId: vet1.id }, tok(cust1)),
-    api('POST', '/bookings', { petId: pet2.id, serviceId: 's-b2-1b', date: d1, time: '08:30', preferredVetId: vet1.id }, tok(cust2))
+    api('POST', '/bookings', { petId: pet1.id, serviceId: 's-b2-1', date: d1, time: '07:00', preferredVetId: vet1.id }, tok(cust1)),
+    api('POST', '/bookings', { petId: pet2.id, serviceId: 's-b2-1b', date: d1, time: '07:00', preferredVetId: vet1.id }, tok(cust2))
   ]);
   assert.deepEqual([r1.status, r2.status].sort(), [201, 409]);
   const winner = r1.status === 201 ? r1.body.data : r2.body.data;
@@ -120,7 +120,7 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   // vet_busy ở cơ sở 2
   const pubP2 = await api('GET', `/services/s-b2-2/vets?date=${d1}`);
   const v1AtP2 = pubP2.body.data.vets.find((v) => v.vetId === vet1.id);
-  assert.equal(slotsOf(v1AtP2)['08:30'].reason, 'vet_busy');
+  assert.equal(slotsOf(v1AtP2)['07:00'].reason, 'vet_busy');
 
   // Xác nhận tự gán preferredVetId
   const conf = await api('PATCH', `/bookings/${winner.id}/confirm`, null, tok(prov1));
@@ -136,7 +136,7 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   const bP2 = await (async (b) => { state.bookings.push(b); return b; })({
     id: '00000000-0000-4000-8000-000000000b21', code: 'BK-B2LINK1', ownerId: cust1.id, petId: pet1.id, petName: pet1.name,
     serviceId: 's-b2-2', providerId: 'p-b2-2', serviceName: 'Kham 2', providerName: 'Clinic 2', priceVnd: 100000,
-    date: '2026-05-31', time: '08:30', notes: null, status: 'confirmed', vetId: vet1.id, createdAt: '2026-05-30T00:00:00.000Z'
+    date: '2026-05-31', time: '07:00', notes: null, status: 'confirmed', vetId: vet1.id, createdAt: '2026-05-30T00:00:00.000Z'
   });
   const comp = await api('PATCH', `/vet/bookings/${bP2.id}/complete`, null, tok(vet1));
   assert.equal(comp.status, 200);

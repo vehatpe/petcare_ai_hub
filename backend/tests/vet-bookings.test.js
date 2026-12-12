@@ -43,8 +43,8 @@ test('Vet Bookings API: access control, detail audit, medical record & vaccinati
   const admin = await makeUser({ role: 'admin', fullName: 'Admin Test' });
 
   // Customer tạo 2 lịch: b1 (confirmed), b3 (pending)
-  const b1Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-16', time: '08:30' } });
-  const b3Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-17', time: '08:30' } });
+  const b1Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-16', time: '07:00' } });
+  const b3Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-17', time: '07:00' } });
   assert.equal(b1Res.status, 201, JSON.stringify(b1Res.body));
   assert.equal(b3Res.status, 201);
   const b1 = b1Res.data;
@@ -138,7 +138,7 @@ test('Vet Bookings API: access control, detail audit, medical record & vaccinati
 
   await t.test('audit failure rolls back medical-record transaction', async () => {
     const pet2 = await app.createPet(custToken, { name: 'Lu', species: 'dog' });
-    const b4Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet2.id, serviceId: svcId, date: '2026-06-18', time: '08:30' } });
+    const b4Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet2.id, serviceId: svcId, date: '2026-06-18', time: '07:00' } });
     assert.equal(b4Res.status, 201);
     const b4 = b4Res.data;
     assert.equal((await call('PATCH', `/bookings/${b4.id}/confirm`, { token: prov.token })).status, 200);

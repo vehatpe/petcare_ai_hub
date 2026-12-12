@@ -22,7 +22,8 @@ const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { nowInTz, addDays, weekdayOf } = require('../src/utils/time');
 
-const SLOTS = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+const { TIME_SLOTS } = require('../src/utils/time-slots');
+const SLOTS = [...TIME_SLOTS]; // SLOT-0: lưới 6 khung × 90 phút
 
 async function getCounts(pool) {
   const r = await pool.request().query(`
@@ -140,10 +141,10 @@ async function run() {
     // (b) khóa bác sĩ bị giữ quá 5 giây
     await openAll();
     const pendingDate = addDays(today, 5);
-    const pendingBk = await book(pendingDate, '08:30');
+    const pendingBk = await book(pendingDate, '07:00');
     assert.equal(pendingBk.status, 201, JSON.stringify(pendingBk.json));
     const plainDate = addDays(today, 6);
-    const plain = await req(baseUrl, 'POST', '/bookings', tCust, { petId, serviceId: sId, date: plainDate, time: '09:30' });
+    const plain = await req(baseUrl, 'POST', '/bookings', tCust, { petId, serviceId: sId, date: plainDate, time: '08:30' });
     assert.equal(plain.status, 201, JSON.stringify(plain.json));
 
     holdTx = new sql.Transaction(lockPool);
@@ -155,7 +156,7 @@ async function run() {
 
     const t0 = Date.now();
     const [bBusy, cBusy, sBusy] = await Promise.all([
-      book(addDays(today, 7), '10:30'),
+      book(addDays(today, 7), '10:00'),
       req(baseUrl, 'PATCH', `/bookings/${pendingBk.json.data.id}/confirm`, tProv),
       req(baseUrl, 'PUT', '/vet/schedule', tVet, { providerId: pId, custom: true, weekly: weeklyAll(SLOTS), confirmAffected: true })
     ]);
@@ -173,7 +174,7 @@ async function run() {
     holdTx = null;
     const after = await req(baseUrl, 'PATCH', `/bookings/${plain.json.data.id}/vet`, tProv, { vetId });
     assert.equal(after.status, 200, JSON.stringify(after.json));
-    const afterBook = await book(addDays(today, 7), '10:30');
+    const afterBook = await book(addDays(today, 7), '10:00');
     assert.equal(afterBook.status, 201, JSON.stringify(afterBook.json));
     console.log('[b2] Nhả khóa: thao tác hoạt động lại bình thường');
     console.log('ALL R1 VET-LOCK SMOKE CHECKS PASSED!');

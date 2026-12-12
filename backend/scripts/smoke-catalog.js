@@ -323,7 +323,7 @@ async function main() {
         petId,
         serviceId: svcAId,
         date: bookingDateStr,
-        time: '09:30'
+        time: '08:30'
       }
     });
 

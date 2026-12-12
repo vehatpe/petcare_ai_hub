@@ -51,7 +51,7 @@ async function setup(opts = {}) {
   const pet = await app.createPet(cust.token, { name: 'Milu' });
   const pet2 = await app.createPet(cust2.token, { name: 'Bông' });
   const book = (token, petId, over = {}) => call('POST', '/bookings', {
-    token, body: { petId, serviceId: 'sv-med', date: dayPlus(1), time: '08:30', ...over }
+    token, body: { petId, serviceId: 'sv-med', date: dayPlus(1), time: '07:00', ...over }
   });
   const row = (id) => state.bookings.find((b) => b.id === id);
   const confirm = (id, token = prov.token) => call('PATCH', `/bookings/${id}/confirm`, { token });
@@ -69,9 +69,11 @@ test('R1-V1 cancel: cơ sở khóa -> bỏ qua cửa sổ hủy; cơ sở hoạt
   t.after(w.app.close);
 
   await t.test('cơ sở hoạt động: lịch confirmed sát giờ vẫn 409 cancel_window', async () => {
-    const b = await w.book(w.cust.token, w.pet.id, { date: TODAY, time: '10:30' });
+    const b = await w.book(w.cust.token, w.pet.id, { date: TODAY, time: '14:00' });
     assert.equal(b.status, 201, JSON.stringify(b.data));
     assert.equal((await w.confirm(b.data.id)).status, 200);
+    // SLOT-0: lưới mới không có khung nào cách 10:00 đúng 30 phút; đổi thẳng dữ liệu giả sang giờ cũ 10:30 (lịch cũ vẫn tồn tại sau SLOT-0).
+    w.row(b.data.id).time = '10:30';
     const r = await w.cancel(b.data.id);
     assert.equal(r.status, 409);
     assert.equal(r.code ?? r.data?.code ?? r.body?.code, 'cancel_window');
@@ -82,7 +84,7 @@ test('R1-V1 cancel: cơ sở khóa -> bỏ qua cửa sổ hủy; cơ sở hoạt
     const b = await w.book(w.cust.token, w.pet.id, { date: TODAY, time: '14:00' });
     await w.confirm(b.data.id);
     // 14:00 còn 4h > 2h: dùng lịch sát giờ khác bằng cách đổi sang ngay-sát-giờ trực tiếp trên dữ liệu giả
-    w.row(b.data.id).time = '10:30';
+    w.row(b.data.id).time = '10:00';
     w.suspend();
     const r = await w.cancel(b.data.id);
     assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -93,7 +95,7 @@ test('R1-V1 cancel: cơ sở khóa -> bỏ qua cửa sổ hủy; cơ sở hoạt
   });
 
   await t.test('cơ sở khóa: khách nhập lý do thì giữ lý do của khách; lịch pending cũng hủy được', async () => {
-    const b = await w.book(w.cust.token, w.pet.id, { date: dayPlus(3), time: '09:30' });
+    const b = await w.book(w.cust.token, w.pet.id, { date: dayPlus(3), time: '08:30' });
     const r = await w.cancel(b.data.id, w.cust.token, { reason: 'Đổi kế hoạch' });
     assert.equal(r.status, 200);
     assert.equal(w.row(b.data.id).cancelReason, 'Đổi kế hoạch');
@@ -103,10 +105,10 @@ test('R1-V1 cancel: cơ sở khóa -> bỏ qua cửa sổ hủy; cơ sở hoạt
   await t.test('trạng thái cơ sở đọc TRONG transaction hủy: cơ sở vừa được mở lại sau lần đọc lịch -> áp lại cửa sổ hủy', async () => {
     const prov = w.state.providers.find((p) => p.id === 'fac-a');
     prov.isActive = true;
-    const b = await w.book(w.cust.token, w.pet.id, { date: dayPlus(4), time: '10:30' });
+    const b = await w.book(w.cust.token, w.pet.id, { date: dayPlus(4), time: '10:00' });
     await w.confirm(b.data.id);
     w.row(b.data.id).date = TODAY; // sát giờ
-    w.row(b.data.id).time = '10:30';
+    w.row(b.data.id).time = '10:00';
     prov.isActive = false; // lúc đọc lịch cơ sở đang khóa...
     const realGet = w.app.models.bookings.getByOwner.bind(w.app.models.bookings);
     w.app.models.bookings.getByOwner = async (...a) => {
@@ -126,16 +128,16 @@ test('R1-V1 admin khóa cơ sở: gom MỘT thông báo/khách, tối đa 3 mố
   const w = await setup();
   t.after(w.app.close);
   const ids = [];
-  for (const [d, tm] of [[1, '08:30'], [2, '08:30'], [3, '08:30'], [4, '08:30'], [5, '08:30']]) {
+  for (const [d, tm] of [[1, '07:00'], [2, '07:00'], [3, '07:00'], [4, '07:00'], [5, '07:00']]) {
     const b = await w.book(w.cust.token, w.pet.id, { date: dayPlus(d), time: tm });
     assert.equal(b.status, 201, JSON.stringify(b.data));
     ids.push(b.data.id);
   }
   await w.confirm(ids[0]); // pending + confirmed đều được tính
-  const c2 = await w.book(w.cust2.token, w.pet2.id, { date: dayPlus(1), time: '09:30' });
-  const canceled = await w.book(w.cust2.token, w.pet2.id, { date: dayPlus(2), time: '09:30' });
+  const c2 = await w.book(w.cust2.token, w.pet2.id, { date: dayPlus(1), time: '08:30' });
+  const canceled = await w.book(w.cust2.token, w.pet2.id, { date: dayPlus(2), time: '08:30' });
   await w.cancel(canceled.data.id, w.cust2.token); // đã hủy -> không tính
-  const past = await w.book(w.cust2.token, w.pet2.id, { date: dayPlus(6), time: '09:30' });
+  const past = await w.book(w.cust2.token, w.pet2.id, { date: dayPlus(6), time: '08:30' });
   w.row(past.data.id).date = '2026-06-14'; // quá khứ -> không tính
 
   const before = w.state.notifications.length;
@@ -181,7 +183,7 @@ test('R1-V2 confirm: vetAutoAssign assigned / not_requested / unavailable / fail
   t.after(w.app.close);
 
   await t.test('assigned: gán đúng bác sĩ khách đề nghị', async () => {
-    const b = await w.book(w.cust.token, w.pet.id, { preferredVetId: w.vet1.user.id, time: '08:30' });
+    const b = await w.book(w.cust.token, w.pet.id, { preferredVetId: w.vet1.user.id, time: '07:00' });
     assert.equal(b.status, 201, JSON.stringify(b.data));
     const r = await w.confirm(b.data.id);
     assert.equal(r.status, 200);
@@ -191,7 +193,7 @@ test('R1-V2 confirm: vetAutoAssign assigned / not_requested / unavailable / fail
   });
 
   await t.test('not_requested: khách không đề nghị bác sĩ', async () => {
-    const b = await w.book(w.cust2.token, w.pet2.id, { time: '09:30' });
+    const b = await w.book(w.cust2.token, w.pet2.id, { time: '08:30' });
     const r = await w.confirm(b.data.id);
     assert.equal(r.status, 200);
     assert.equal(r.data.vetAutoAssign, 'not_requested');
@@ -199,7 +201,7 @@ test('R1-V2 confirm: vetAutoAssign assigned / not_requested / unavailable / fail
   });
 
   await t.test('unavailable: lỗi nghiệp vụ dự kiến (CCHN hết hạn) -> vẫn xác nhận, không gán, không warn', async () => {
-    const b = await w.book(w.cust.token, w.pet.id, { preferredVetId: w.vet1.user.id, time: '10:30', date: dayPlus(2) });
+    const b = await w.book(w.cust.token, w.pet.id, { preferredVetId: w.vet1.user.id, time: '10:00', date: dayPlus(2) });
     assert.equal(b.status, 201, JSON.stringify(b.data));
     w.state.users.find((u) => u.id === w.vet1.user.id).orgLicenseExpiresOn = '2026-06-01';
     const r = await w.confirm(b.data.id);
@@ -272,7 +274,7 @@ test('R1-V3 khóa bác sĩ hết hạn -> 409 busy_retry (tạo lịch, gán bá
   t.after(w.app.close);
   const vetId = w.vet1.user.id;
   w.state.vetFacilities.push({ vetId, providerId: 'fac-a', status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
-  const plain = await w.book(w.cust.token, w.pet.id, { time: '09:30' });
+  const plain = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
   const pending = await w.book(w.cust2.token, w.pet2.id, { preferredVetId: vetId, time: '14:00' });
   assert.equal(pending.status, 201);
   w.app.testHelpers.vetLock.setTimeoutMs(30);
@@ -311,12 +313,12 @@ test('R1-V3 chạy đua lưu lịch đóng khung giờ X và đặt lịch đún
   for (let i = 0; i < 4; i += 1) {
     const date = dayPlus(1 + i);
     const wd = weekdayOf(date);
-    // Mở X (08:30) + Y (09:30) cho bác sĩ rồi đóng X trong lúc có người đặt X.
-    const open = await w.call('PUT', '/vet/schedule', { token: w.vet1.token, body: { providerId: 'fac-a', custom: true, weekly: [{ weekday: wd, slots: ['08:30', '09:30'] }], confirmAffected: true } });
+    // Mở X (07:00) + Y (08:30) cho bác sĩ rồi đóng X trong lúc có người đặt X.
+    const open = await w.call('PUT', '/vet/schedule', { token: w.vet1.token, body: { providerId: 'fac-a', custom: true, weekly: [{ weekday: wd, slots: ['07:00', '08:30'] }], confirmAffected: true } });
     assert.equal(open.status, 200, JSON.stringify(open.data));
     const [save, bookRes] = await Promise.all([
-      w.call('PUT', '/vet/schedule', { token: w.vet1.token, body: { providerId: 'fac-a', custom: true, weekly: [{ weekday: wd, slots: ['09:30'] }] } }),
-      w.book(w.cust.token, w.pet.id, { preferredVetId: vetId, date, time: '08:30' })
+      w.call('PUT', '/vet/schedule', { token: w.vet1.token, body: { providerId: 'fac-a', custom: true, weekly: [{ weekday: wd, slots: ['08:30'] }] } }),
+      w.book(w.cust.token, w.pet.id, { preferredVetId: vetId, date, time: '07:00' })
     ]);
     const bookedFirst = bookRes.status === 201 && save.status === 409; // lưu lịch bị chặn vì đã có lịch ảnh hưởng
     const savedFirst = save.status === 200 && bookRes.status === 409;  // đặt lịch bị từ chối vì khung giờ đã đóng
@@ -325,7 +327,7 @@ test('R1-V3 chạy đua lưu lịch đóng khung giờ X và đặt lịch đún
     if (savedFirst) assert.equal(bookRes.code ?? bookRes.data?.code ?? bookRes.body?.code, 'vet_unavailable');
     // Bất biến: không có lịch giữ bác sĩ ở khung đã đóng mà lịch bác sĩ lại không còn mở khung đó.
     const closedNow = savedFirst;
-    const held = w.state.bookings.filter((b) => b.date === date && b.time === '08:30' && b.preferredVetId === vetId && b.status !== 'cancelled');
+    const held = w.state.bookings.filter((b) => b.date === date && b.time === '07:00' && b.preferredVetId === vetId && b.status !== 'cancelled');
     assert.equal(closedNow ? held.length : held.length, closedNow ? 0 : 1);
   }
 });
@@ -336,9 +338,9 @@ test('R1-V3 chạy đua lưu lịch đóng khung giờ X và đặt lịch đún
 test('R1-V4 awaitingVet: DTO khách + cơ sở, bộ lọc và summary', async (t) => {
   const w = await setup();
   t.after(w.app.close);
-  const med = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
-  const medAssigned = await w.book(w.cust.token, w.pet.id, { time: '09:30' });
-  const groom = await w.book(w.cust2.token, w.pet2.id, { serviceId: 'sv-groom', time: '08:30', healthDeclaration: true });
+  const med = await w.book(w.cust.token, w.pet.id, { time: '07:00' });
+  const medAssigned = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
+  const groom = await w.book(w.cust2.token, w.pet2.id, { serviceId: 'sv-groom', time: '07:00', healthDeclaration: true });
   const pendingMed = await w.book(w.cust2.token, w.pet2.id, { time: '14:00' });
   for (const b of [med, medAssigned, groom, pendingMed]) assert.equal(b.status, 201, JSON.stringify(b.data));
   await w.confirm(med.data.id);
@@ -370,7 +372,7 @@ test('R1-V4 awaitingVet: DTO khách + cơ sở, bộ lọc và summary', async (
 test('R1 DTO khách: facilitySuspended phản ánh cơ sở bị khóa', async (t) => {
   const w = await setup();
   t.after(w.app.close);
-  const b = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
+  const b = await w.book(w.cust.token, w.pet.id, { time: '07:00' });
   const get = async () => {
     const list = await w.call('GET', '/bookings', { token: w.cust.token });
     const items = Array.isArray(list.data) ? list.data : list.data.items;

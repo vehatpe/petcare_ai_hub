@@ -46,7 +46,7 @@ test('R3 (b) khách và cơ sở thấy hạn xác nhận; lịch tự hủy hi�
     assert.equal(r.status, 201, JSON.stringify(r.body));
     return r.data;
   };
-  const pending = await book(addDays(today, 5), '09:30');
+  const pending = await book(addDays(today, 5), '08:30');
   const expired = await book(addDays(today, 5), '14:00');
   assert.ok(pending.expiresAt, 'DTO tạo mới có expiresAt');
 

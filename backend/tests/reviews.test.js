@@ -50,7 +50,7 @@ async function setupEnv(clockFn) {
   const c1 = await mkCustomer(1, 'Nguyễn Văn An');
   const c2 = await mkCustomer(2, 'Trần Thị Bình');
 
-  const mkBooking = async ({ customer, serviceId, date, time = '08:30', status = 'completed', providerToken = null }) => {
+  const mkBooking = async ({ customer, serviceId, date, time = '07:00', status = 'completed', providerToken = null }) => {
     const res = await app.call('POST', '/bookings', {
       token: customer.token,
       body: { petId: customer.petId, serviceId, date, time }
@@ -113,10 +113,10 @@ test('Reviews API: S36 full suite', async (t) => {
   await t.test('(b) pending/confirmed/cancelled/no_show bookings -> 409 not_completed', async () => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, c1, mkBooking } = await setupEnv(() => now);
-    const pendingB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '08:30', status: 'pending' });
-    const confirmedB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '09:30', status: 'confirmed', providerToken: pA.token });
-    const cancelledB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '10:30', status: 'cancelled' });
-    const noShowB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-03', time: '08:30', status: 'pending' });
+    const pendingB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '07:00', status: 'pending' });
+    const confirmedB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '08:30', status: 'confirmed', providerToken: pA.token });
+    const cancelledB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '10:00', status: 'cancelled' });
+    const noShowB = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-03', time: '07:00', status: 'pending' });
     await app.call('PATCH', `/bookings/${noShowB.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-03T12:00:00+07:00');
     await app.call('PATCH', `/bookings/${noShowB.id}/no-show`, { token: pA.token });
@@ -236,8 +236,8 @@ test('Reviews API: S36 full suite', async (t) => {
   await t.test('(h) GET /providers/:id/reviews: summary avg/count, pagination, newest first, masked name, no PII, 404 unknown', async () => {
     let now = new Date('2026-12-01T08:00:00+07:00');
     const { app, pA, pB, c1, c2, mkBooking } = await setupEnv(() => now);
-    const b1 = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '08:30', status: 'pending' });
-    const b2 = await mkBooking({ customer: c2, serviceId: pA.serviceId, date: '2026-12-02', time: '09:30', status: 'pending' });
+    const b1 = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', time: '07:00', status: 'pending' });
+    const b2 = await mkBooking({ customer: c2, serviceId: pA.serviceId, date: '2026-12-02', time: '08:30', status: 'pending' });
     for (const b of [b1, b2]) await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
     for (const b of [b1, b2]) await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });

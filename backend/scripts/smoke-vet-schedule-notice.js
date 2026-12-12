@@ -170,18 +170,18 @@ async function main() {
     };
 
     // (a) Lịch confirmed ở today + 3 tại cơ sở A -> chặn 409 schedule_notice_7_days
-    await insertBooking({ id: crypto.randomUUID(), prov: provA, svc: svcA, date: d3, time: '08:30', status: 'confirmed', vet: vetId, prefVet: null });
+    await insertBooking({ id: crypto.randomUUID(), prov: provA, svc: svcA, date: d3, time: '07:00', status: 'confirmed', vet: vetId, prefVet: null });
     const rA = await req(baseUrl, 'PUT', '/vet/schedule', vetToken, {
-      providerId: provA, custom: true, weekly: fullWeeklyExcluding(weekdayOf(d3), '08:30')
+      providerId: provA, custom: true, weekly: fullWeeklyExcluding(weekdayOf(d3), '07:00')
     });
     assert.equal(rA.status, 409, `Expected 409 (a): ${rA.raw}`);
     assert.equal(rA.body.code, 'schedule_notice_7_days');
     assert.equal(rA.body.data.lockedTotal, 1);
 
     // (c) Biên: today + N -> chặn; today + N + 1 -> cần xác nhận
-    await insertBooking({ id: crypto.randomUUID(), prov: provA, svc: svcA, date: dN, time: '09:30', status: 'confirmed', vet: vetId, prefVet: null });
+    await insertBooking({ id: crypto.randomUUID(), prov: provA, svc: svcA, date: dN, time: '08:30', status: 'confirmed', vet: vetId, prefVet: null });
     const rBoundaryN = await req(baseUrl, 'PUT', '/vet/schedule', vetToken, {
-      providerId: provA, custom: true, weekly: fullWeeklyExcluding(weekdayOf(dN), '09:30')
+      providerId: provA, custom: true, weekly: fullWeeklyExcluding(weekdayOf(dN), '08:30')
     });
     assert.equal(rBoundaryN.status, 409);
     assert.equal(rBoundaryN.body.code, 'schedule_notice_7_days');
@@ -203,7 +203,7 @@ async function main() {
 
     // (e) Cơ sở B không bị chặn bởi lịch cơ sở A; thêm giờ (quay về theo lịch cơ sở) không bị chặn
     const rE = await req(baseUrl, 'PUT', '/vet/schedule', vetToken, {
-      providerId: provB, custom: true, weekly: fullWeeklyExcluding(weekdayOf(d3), '08:30')
+      providerId: provB, custom: true, weekly: fullWeeklyExcluding(weekdayOf(d3), '07:00')
     });
     assert.equal(rE.status, 200, `Expected 200 (e): ${rE.raw}`);
 

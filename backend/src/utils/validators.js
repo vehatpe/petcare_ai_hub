@@ -1,14 +1,14 @@
 'use strict';
 const { isValidYmd, addDays, nowInTz } = require('./time');
 const { SPECIES_IDS } = require('./species');
+const { TIME_SLOTS } = require('./time-slots');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_RE = /^(?:\+?84|0)(?:3|5|7|8|9)\d{8}$/;
-const PROVIDER_TYPES = ['clinic', 'spa', 'hotel', 'emergency'];
+const PROVIDER_TYPES = ['clinic', 'spa', 'hotel'];
 const SPECIES = SPECIES_IDS;
 const SEX = ['male', 'female'];
 const NEUTERED = ['yes', 'no', 'unknown'];
-const TIME_SLOTS = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LICENSE_RE = /^[A-Za-z0-9\s/.\-]+$/;
 
@@ -409,7 +409,7 @@ const HEALTH_NOTES_MAX = 500;
 
 /**
  * Khai báo sức khỏe khi đặt lịch. grooming/hotel: `healthDeclaration` bắt buộc đúng `true`; `healthNotes` tùy chọn (≤ 500).
- * medical/emergency: bỏ qua cả hai trường (không báo lỗi dù có gửi). Không lọc nội dung ghi chú (giao diện tự escape).
+ * medical: bỏ qua cả hai trường (không báo lỗi dù có gửi). Không lọc nội dung ghi chú (giao diện tự escape).
  */
 function validateHealthDeclaration(input, category) {
   const empty = { healthDeclaration: false, healthNotes: null };
@@ -450,8 +450,7 @@ function validateBooking(input, now) {
 const SERVICE_CATEGORIES = [
   { id: 'medical', labels: ['Khám & điều trị', 'Tiêm chủng', 'Phòng bệnh', 'Phẫu thuật'] },
   { id: 'grooming', labels: ['Spa & làm đẹp', 'Cắt tỉa lông', 'Tắm & vệ sinh'] },
-  { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] },
-  { id: 'emergency', labels: ['Cấp cứu 24/7', 'Hồi sức cấp cứu'] }
+  { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] }
 ];
 
 const SERVICE_LIMITS = {
@@ -503,13 +502,13 @@ function validateServiceInput(input = {}, isUpdate = false) {
     value.description = '';
   }
 
-  // category: medical | grooming | hotel | emergency
+  // category: medical | grooming | hotel
   let catDef = null;
   if (input.category !== undefined || !isUpdate) {
     const rawCat = str(input.category).trim();
     catDef = SERVICE_CATEGORIES.find((c) => c.id === rawCat);
     if (!catDef) {
-      errors.category = 'Danh mục không hợp lệ (chỉ chấp nhận: medical, grooming, hotel, emergency).';
+      errors.category = 'Danh mục không hợp lệ (chỉ chấp nhận: medical, grooming, hotel).';
     } else {
       value.category = rawCat;
     }

@@ -16,7 +16,8 @@ const { createApp } = require('../src/app');
 const { todayInTz, addDays } = require('../src/utils/time');
 const { completeVetProfile, addRenewalRow, deleteVetDocs } = require('./lib/vet-doc-fixture');
 
-const T = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+const { TIME_SLOTS } = require('../src/utils/time-slots');
+const T = [...TIME_SLOTS]; // SLOT-0: lưới 6 khung × 90 phút
 const ymd = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : d ? String(d).slice(0, 10) : null);
 
 async function getCounts(pool) {

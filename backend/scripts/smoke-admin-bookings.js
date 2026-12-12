@@ -108,7 +108,7 @@ async function run() {
     // 15 lịch: 9 ở A (ngày -4..+4), 6 ở B; nhiều lịch trùng ngày+giờ để kiểm thứ tự toàn phần.
     const spec = [];
     const statuses = ['pending', 'confirmed', 'completed', 'cancelled', 'no_show'];
-    for (let i = 0; i < 9; i += 1) spec.push({ pet: petId, prov: provA, svc: svcA, label: 'Cơ sở Smoke Alpha', sname: 'Khám Smoke Alpha', off: i - 4, time: i % 3 === 0 ? '09:00' : '10:30', status: statuses[i % 5] });
+    for (let i = 0; i < 9; i += 1) spec.push({ pet: petId, prov: provA, svc: svcA, label: 'Cơ sở Smoke Alpha', sname: 'Khám Smoke Alpha', off: i - 4, time: i % 3 === 0 ? '09:00' : '10:00', status: statuses[i % 5] });
     for (let i = 0; i < 6; i += 1) spec.push({ pet: petIdB, prov: provB, svc: svcB, label: 'Cơ sở Smoke Beta', sname: 'Spa Smoke Beta', off: i - 2, time: '09:00', status: statuses[(i + 2) % 5] });
     // Mã đúng 11 ký tự: BookingCode là CHAR(11), mã ngắn hơn sẽ bị đệm dấu cách khi đọc lại.
     spec.forEach((s, i) => { s.id = crypto.randomUUID(); s.code = `SMKAB${String(i).padStart(6, '0')}`; });

@@ -312,7 +312,7 @@
 /* Time Slot Chips */
 .time-slots-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin-bottom: 28px;
 }
@@ -1024,3 +1024,13 @@
 .hscr-check-wrap { margin-top: 0.75rem; }
 .hscr-check-label { display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; font-size: 0.95rem; }
 .hscr-check-label input[type="checkbox"] { margin-top: 0.2rem; flex-shrink: 0; }
+
+/* SLOT-0: nhóm Sáng / Chiều trong lưới chọn khung giờ (đặt lịch, chuyển chi nhánh). */
+.slot-group-title {
+  grid-column: 1 / -1;
+  flex: 0 0 100%;
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}

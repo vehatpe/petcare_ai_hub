@@ -1,11 +1,11 @@
 'use strict';
 const { notFound, validation } = require('../utils/errors');
-const { TIME_SLOTS } = require('../utils/validators');
+const { TIME_SLOTS } = require('../utils/time-slots');
 const { isValidYmd, nowInTz } = require('../utils/time');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability');
 
-const CATEGORIES = ['medical', 'grooming', 'hotel', 'emergency'];
+const CATEGORIES = ['medical', 'grooming', 'hotel'];
 
 const publicService = ({ slotCapacity, ...rest }) => rest; // eslint-disable-line no-unused-vars
 

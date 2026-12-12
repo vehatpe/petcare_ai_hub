@@ -43,7 +43,7 @@ test('R4 (b) thẻ lịch confirmed sát giờ: hiện "Gọi cơ sở" kèm li�
   let i = 0;
   for (const id of Object.keys(phones)) {
     i += 1;
-    const r = await app.call('POST', '/bookings', { token: c.token, body: { petId: pet.id, serviceId: `sv-${id}`, date: `2026-07-${String(i).padStart(2, '0')}`, time: '09:30' } });
+    const r = await app.call('POST', '/bookings', { token: c.token, body: { petId: pet.id, serviceId: `sv-${id}`, date: `2026-07-${String(i).padStart(2, '0')}`, time: '08:30' } });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     Object.assign(state.bookings.find((b) => b.id === r.data.id), { status: 'confirmed', date: '2026-06-10', time: '11:00', confirmedAt: NOW.toISOString() }); // còn 60 phút < cửa sổ hủy
   }

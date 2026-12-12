@@ -27,7 +27,7 @@ async function main() {
     }).format(d);
   }
   const testDate = ymdInTz(7, config.timezone);
-  const testTime = '10:30';
+  const testTime = '10:00';
 
   try {
     // Setup test user and pet directly

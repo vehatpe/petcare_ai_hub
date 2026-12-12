@@ -49,7 +49,7 @@ function isVetAbsentAt(vetAbsences, date, time) {
 }
 
 /** Nhóm dịch vụ có bác sĩ thú y phụ trách (F-6). Tắm/spa (grooming) và lưu trú (hotel) không cần bác sĩ. */
-const VET_CATEGORIES = ['medical', 'emergency'];
+const VET_CATEGORIES = ['medical'];
 const isVetCategory = (category) => VET_CATEGORIES.includes(category);
 /**
  * Nhóm dịch vụ ĐÃ BIẾT và không cần bác sĩ. Category luôn có trong DB thật (FK + CHECK), nên với dữ liệu thật
