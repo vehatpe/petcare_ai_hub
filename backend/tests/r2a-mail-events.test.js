@@ -142,7 +142,7 @@ test('cơ sở hủy lịch → email bookingCancelled tới khách, KHÔNG có 
   const w = await bookingWorld();
   t.after(w.app.close);
   const id1 = await w.book('14:00');
-  const id2 = await w.book('16:30');
+  const id2 = await w.book('17:00');
   const r = await w.provCall('PATCH', `/bookings/${id1}/cancel`, { reason: 'LY-DO-BI-MAT' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   await flush();
@@ -165,7 +165,7 @@ test('không gửi email cho khách đã bị khóa hoặc không có email; ho�
   await flush();
   assert.equal(w.mailer.sent.length, 0);
   w.state.users.find((u) => u.email === 'khach-dat-lich@example.com').status = 'active';
-  w.app.clock.current = new Date('2026-06-15T09:30:00Z'); // 16:30 giờ VN: lịch 14:00 đã qua
+  w.app.clock.current = new Date('2026-06-15T09:30:00Z'); // 17:00 giờ VN: lịch 14:00 đã qua
   assert.equal((await w.provCall('PATCH', `/bookings/${id1}/complete`)).status, 200);
   await flush();
   assert.equal(w.mailer.sent.length, 0);

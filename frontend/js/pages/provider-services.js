@@ -31,8 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const CATEGORY_NAMES = {
     medical: 'Y tế & Khám bệnh',
     grooming: 'Spa & Làm đẹp',
-    hotel: 'Khách sạn thú cưng',
-    emergency: 'Cấp cứu 24/7'
+    hotel: 'Khách sạn thú cưng'
   };
 
   function setLockState(locked, reason = '') {
@@ -178,8 +177,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const categories = (serviceOptions && serviceOptions.categories) || [
       { id: 'medical', labels: ['Khám & điều trị', 'Tiêm chủng', 'Phòng bệnh', 'Phẫu thuật'] },
       { id: 'grooming', labels: ['Spa & làm đẹp', 'Cắt tỉa lông', 'Tắm & vệ sinh'] },
-      { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] },
-      { id: 'emergency', labels: ['Cấp cứu 24/7', 'Hồi sức cấp cứu'] }
+      { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] }
     ];
 
     const currentCatId = service?.category || categories[0]?.id || 'medical';

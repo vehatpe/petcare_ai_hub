@@ -150,7 +150,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
   // Tạo 3 lịch: b1 (confirmed >= 2h: 14:00, gán BS. Minh S15), b2 (cancelled by provider: 15:30), b3 (sample pending: 16:00)
   const b1Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-15', time: '14:00' } });
   const b2Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-15', time: '15:30' } });
-  const b3Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcSampleId, date: '2026-06-16', time: '08:30' } });
+  const b3Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcSampleId, date: '2026-06-16', time: '07:00' } });
   assert.equal(b1Res.status, 201);
   assert.equal(b2Res.status, 201);
   assert.equal(b3Res.status, 201);

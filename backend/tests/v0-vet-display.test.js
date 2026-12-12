@@ -17,7 +17,7 @@ const { todayInTz, addDays } = require('../src/utils/time');
 const NOW = new Date('2026-06-10T03:00:00.000Z');
 const uid = (n) => `dddddddd-dddd-4ddd-8ddd-${String(n).padStart(12, '0')}`;
 const TS = (d) => `2026-05-${String(d).padStart(2, '0')}T12:00:00.000Z`;
-const SLOTS = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+const SLOTS = ['07:00', '08:30', '10:00', '14:00', '15:30', '17:00'];
 
 async function setup() {
   const app = await startTestApp({ now: NOW.toISOString() });
@@ -200,13 +200,13 @@ test('V0 (c) custom=false và cơ sở có lịch riêng: theo lịch cơ sở (
   const { app, state, prov, user, link, tok } = await setup();
   t.after(() => app.close());
   prov('f-a', 'Cơ sở A', { scheduleCustom: true });
-  state.providerSchedules.push({ providerId: 'f-a', weekday: 2, slotTime: '09:30' }, { providerId: 'f-a', weekday: 2, slotTime: '14:00' });
+  state.providerSchedules.push({ providerId: 'f-a', weekday: 2, slotTime: '08:30' }, { providerId: 'f-a', weekday: 2, slotTime: '14:00' });
   const owner = user('provider', { providerId: 'f-a' });
   const v = user('vet');
   link(v, 'f-a', 'active');
   const r = await app.call('GET', `/provider/vet-links/${v.id}/schedule`, { token: tok(owner) });
   assert.equal(r.data.custom, false);
-  assert.deepEqual(r.data.weekly.find((d) => d.weekday === 2).slots, ['09:30', '14:00']);
+  assert.deepEqual(r.data.weekly.find((d) => d.weekday === 2).slots, ['08:30', '14:00']);
   assert.deepEqual(r.data.weekly.find((d) => d.weekday === 1).slots, [], 'ngày cơ sở đóng cửa → không có khung giờ');
 });
 
@@ -215,20 +215,20 @@ test('V0 (c) custom=true: lịch riêng của bác sĩ tại cơ sở này, giao
   t.after(() => app.close());
   prov('f-a', 'Cơ sở A', { scheduleCustom: true });
   state.providerSchedules.push(
-    { providerId: 'f-a', weekday: 1, slotTime: '08:30' }, { providerId: 'f-a', weekday: 1, slotTime: '09:30' }
+    { providerId: 'f-a', weekday: 1, slotTime: '07:00' }, { providerId: 'f-a', weekday: 1, slotTime: '08:30' }
   );
   const owner = user('provider', { providerId: 'f-a' });
   const v = user('vet');
   link(v, 'f-a', 'active');
   state.vetFacilities.find((x) => x.vetId === v.id).scheduleCustom = true;
   state.vetSchedules.push(
-    { vetId: v.id, providerId: 'f-a', weekday: 1, slotTime: '09:30' },
+    { vetId: v.id, providerId: 'f-a', weekday: 1, slotTime: '08:30' },
     { vetId: v.id, providerId: 'f-a', weekday: 1, slotTime: '18:00' }, // ngoài giờ mở cửa cơ sở → không hiệu lực
-    { vetId: v.id, providerId: 'f-a', weekday: 3, slotTime: '09:30' }  // cơ sở đóng thứ Tư → không hiệu lực
+    { vetId: v.id, providerId: 'f-a', weekday: 3, slotTime: '08:30' }  // cơ sở đóng thứ Tư → không hiệu lực
   );
   const r = await app.call('GET', `/provider/vet-links/${v.id}/schedule`, { token: tok(owner) });
   assert.equal(r.data.custom, true);
-  assert.deepEqual(r.data.weekly.find((d) => d.weekday === 1).slots, ['09:30']);
+  assert.deepEqual(r.data.weekly.find((d) => d.weekday === 1).slots, ['08:30']);
   assert.deepEqual(r.data.weekly.find((d) => d.weekday === 3).slots, []);
 });
 
@@ -244,15 +244,15 @@ test('V0 (c) không lộ lịch của cơ sở khác: bác sĩ có lịch riêng
   state.vetFacilities.find((x) => x.vetId === v.id && x.providerId === 'f-a').scheduleCustom = true;
   state.vetFacilities.find((x) => x.vetId === v.id && x.providerId === 'f-b').scheduleCustom = true;
   state.vetSchedules.push(
-    { vetId: v.id, providerId: 'f-a', weekday: 1, slotTime: '08:30' },
-    { vetId: v.id, providerId: 'f-b', weekday: 1, slotTime: '19:30' }
+    { vetId: v.id, providerId: 'f-a', weekday: 1, slotTime: '07:00' },
+    { vetId: v.id, providerId: 'f-b', weekday: 1, slotTime: '17:00' }
   );
   const ra = await app.call('GET', `/provider/vet-links/${v.id}/schedule`, { token: tok(ownerA) });
   const rb = await app.call('GET', `/provider/vet-links/${v.id}/schedule`, { token: tok(ownerB) });
-  assert.deepEqual(ra.data.weekly.find((d) => d.weekday === 1).slots, ['08:30']);
-  assert.deepEqual(rb.data.weekly.find((d) => d.weekday === 1).slots, ['19:30']);
-  assert.ok(!JSON.stringify(ra.body).includes('19:30'));
-  assert.ok(!JSON.stringify(rb.body).includes('08:30'));
+  assert.deepEqual(ra.data.weekly.find((d) => d.weekday === 1).slots, ['07:00']);
+  assert.deepEqual(rb.data.weekly.find((d) => d.weekday === 1).slots, ['17:00']);
+  assert.ok(!JSON.stringify(ra.body).includes('17:00'));
+  assert.ok(!JSON.stringify(rb.body).includes('07:00'));
 });
 
 test('V0 (c) lịch vắng: chỉ khoảng ngày + chế độ, từ hôm nay; không lý do, không khung giờ', async (t) => {
@@ -266,7 +266,7 @@ test('V0 (c) lịch vắng: chỉ khoảng ngày + chế độ, từ hôm nay; k
   state.vetAbsences.push(
     { id: uid(901), vetId: v.id, from: addDays(today, -10), to: addDays(today, -3), mode: 'closed', slots: [], reason: 'Quá khứ' },
     { id: uid(902), vetId: v.id, from: addDays(today, -1), to: addDays(today, 1), mode: 'closed', slots: [], reason: SECRET },
-    { id: uid(903), vetId: v.id, from: addDays(today, 5), to: addDays(today, 5), mode: 'custom', slots: ['09:30'], reason: SECRET }
+    { id: uid(903), vetId: v.id, from: addDays(today, 5), to: addDays(today, 5), mode: 'custom', slots: ['08:30'], reason: SECRET }
   );
   const r = await app.call('GET', `/provider/vet-links/${v.id}/schedule`, { token: tok(owner) });
   assert.deepEqual(r.data.absences, [

@@ -52,7 +52,7 @@ async function setup(opts = {}) {
   const pet = await app.createPet(cust.token, { name: 'Milu' });
   const pet2 = await app.createPet(cust2.token, { name: 'Bông' });
   const book = (token, petId, over = {}) => call('POST', '/bookings', {
-    token, body: { petId, serviceId: 'sv-med', date: dayPlus(1), time: '08:30', ...over }
+    token, body: { petId, serviceId: 'sv-med', date: dayPlus(1), time: '07:00', ...over }
   });
   const row = (id) => state.bookings.find((b) => b.id === id);
   const confirm = (id, token = prov.token) => call('PATCH', `/bookings/${id}/confirm`, { token });
@@ -72,9 +72,9 @@ test('R1 provider-bookings: huy hiệu, bộ lọc nhanh và Toast vetAutoAssign
   const session = { token: w.prov.token, user: w.prov.user };
   const open = (search) => openPage(w.app, { html: 'provider-bookings.html', session, search, now: NOW });
 
-  const med = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
-  const medVet = await w.book(w.cust.token, w.pet.id, { time: '09:30' });
-  const groom = await w.book(w.cust2.token, w.pet2.id, { serviceId: 'sv-groom', time: '08:30', healthDeclaration: true });
+  const med = await w.book(w.cust.token, w.pet.id, { time: '07:00' });
+  const medVet = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
+  const groom = await w.book(w.cust2.token, w.pet2.id, { serviceId: 'sv-groom', time: '07:00', healthDeclaration: true });
   for (const b of [med, medVet, groom]) assert.equal(b.status, 201, JSON.stringify(b.data));
   await w.confirm(med.data.id);
   await w.confirm(medVet.data.id);
@@ -111,7 +111,7 @@ test('R1 provider-bookings: huy hiệu, bộ lọc nhanh và Toast vetAutoAssign
   await t.test('Toast: unavailable/failed -> cảnh báo; assigned -> như cũ; not_requested -> "Đã xác nhận"', async () => {
     const cases = [];
     // unavailable: CCHN bác sĩ hết hạn
-    const b1 = await w.book(w.cust.token, w.pet.id, { preferredVetId: w.vet1.user.id, time: '10:30', date: dayPlus(2) });
+    const b1 = await w.book(w.cust.token, w.pet.id, { preferredVetId: w.vet1.user.id, time: '10:00', date: dayPlus(2) });
     w.state.users.find((u) => u.id === w.vet1.user.id).orgLicenseExpiresOn = '2026-06-01';
     cases.push([b1.data.id, 'unavailable']);
     const p1 = await open('?from=2026-06-15');
@@ -141,7 +141,7 @@ test('R1 provider-bookings: huy hiệu, bộ lọc nhanh và Toast vetAutoAssign
     assert.ok(p3.toastTitles().some((x) => /Đã xác nhận và gán bác sĩ/.test(x)), JSON.stringify(p3.toastTitles()));
 
     // not_requested
-    const b4 = await w.book(w.cust2.token, w.pet2.id, { time: '16:30', date: dayPlus(4) });
+    const b4 = await w.book(w.cust2.token, w.pet2.id, { time: '17:00', date: dayPlus(4) });
     const p4 = await open('?from=2026-06-15');
     p4.click('providerBookingList', 'confirm', { id: b4.data.id });
     await p4.settle(200);
@@ -156,8 +156,8 @@ test('R1 customer-dashboard: dòng "đang sắp xếp bác sĩ" trung thực và
   const session = { token: w.cust.token, user: w.cust.user };
   const open = () => openPage(w.app, { html: 'customer-dashboard.html', session, now: NOW });
 
-  const med = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
-  const pendingMed = await w.book(w.cust.token, w.pet.id, { time: '09:30' });
+  const med = await w.book(w.cust.token, w.pet.id, { time: '07:00' });
+  const pendingMed = await w.book(w.cust.token, w.pet.id, { time: '08:30' });
   assert.equal(med.status, 201);
   await w.confirm(med.data.id);
 
@@ -177,7 +177,7 @@ test('R1 customer-dashboard: dòng "đang sắp xếp bác sĩ" trung thực và
   await t.test('lịch confirmed sát giờ: cơ sở hoạt động -> không nút hủy; cơ sở tạm ngừng -> có nút hủy + ghi chú', async () => {
     const row = w.state.bookings.find((b) => b.id === med.data.id);
     row.date = TODAY;
-    row.time = '10:30';
+    row.time = '10:00';
     let page = await open();
     assert.ok(!page.el('bookingList').innerHTML.includes(`data-cancel-booking="${med.data.id}"`));
     w.suspend();

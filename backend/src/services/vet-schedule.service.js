@@ -2,7 +2,7 @@
 
 const crypto = require('node:crypto');
 const { notFound, validation, conflict, AppError } = require('../utils/errors');
-const { TIME_SLOTS } = require('../utils/validators');
+const { TIME_SLOTS } = require('../utils/time-slots');
 const { nowInTz, todayInTz, isValidYmd, addDays } = require('../utils/time');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { NOTIFICATION_TYPES: NT, formatWhen, MAX_WHEN_LIST } = require('../utils/notification-types');

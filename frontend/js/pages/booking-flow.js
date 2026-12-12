@@ -123,7 +123,7 @@ document.addEventListener('DOMContentLoaded', () => {
       wrap.innerHTML = '<div class="empty-state"><h3>Chưa có dịch vụ nào</h3><p>Danh mục dịch vụ hiện đang trống. Vui lòng quay lại sau.</p></div>';
       return;
     }
-    const badge = { medical: 'badge-lime', grooming: 'badge-mint', hotel: 'badge-cream', emergency: 'badge-warning' };
+    const badge = { medical: 'badge-lime', grooming: 'badge-mint', hotel: 'badge-cream' };
     wrap.innerHTML = list.map((x) => `
       <label class="selectable-item-card${x.id === state.serviceId ? ' selected' : ''}">
         <input type="radio" name="service" value="${esc(x.id)}"${x.id === state.serviceId ? ' checked' : ''}>
@@ -139,9 +139,21 @@ document.addEventListener('DOMContentLoaded', () => {
   dateInput.min = Fmt.todayIso();
   dateInput.value = state.date;
 
-  function slotLabel(t) {
-    const h = Number(t.split(':')[0]);
-    return `${t} ${h < 12 ? 'Sáng' : h < 18 ? 'Chiều' : 'Tối'}`;
+  // SLOT-0: nhãn khung = giờ mở khung; nhóm Sáng/Chiều nằm ở tiêu đề nhóm (lưới 6 khung × 90 phút từ config/time-slots.js).
+  const TimeSlots = window.TimeSlots;
+  const slotLabel = (t) => String(t);
+  function groupedSlotsHtml(list, renderChip) {
+    let html = '';
+    let lastPeriod = '';
+    list.forEach((t) => {
+      const period = TimeSlots.periodOf(t.time);
+      if (period !== lastPeriod) {
+        html += `<p class="slot-group-title">${esc(TimeSlots.periodLabel(t.time))}</p>`;
+        lastPeriod = period;
+      }
+      html += renderChip(t);
+    });
+    return html;
   }
 
   const slotsEl = document.getElementById('timeSlots');
@@ -215,11 +227,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const anyFree = list.some((t) => t.available);
     const note = getSlotsNote();
     const noteBanner = note ? `<p class="form-alert" role="status">Ghi chú của cơ sở: ${esc(note)}</p>` : '';
-    slotsEl.innerHTML = noteBanner + list.map((t) => `
+    slotsEl.innerHTML = noteBanner + groupedSlotsHtml(list, (t) => `
       <label class="time-slot-chip${t.time === state.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
         <input type="radio" name="time" value="${esc(t.time)}" class="visually-hidden"${t.time === state.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
         ${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}
-      </label>`).join('') + (anyFree ? '' : `<p class="form-hint">${esc(noFreeSlotsMessage())}</p>`);
+      </label>`) + (anyFree ? '' : `<p class="form-hint">${esc(noFreeSlotsMessage())}</p>`);
   }
 
   async function loadSlots() {

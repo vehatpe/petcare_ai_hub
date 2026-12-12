@@ -106,7 +106,7 @@ async function run() {
     custB: mk('cb', 'customer', null, 6)
   };
   const userIds = Object.values(users).map((u) => u.id);
-  const T = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30'];
+  const T = ['07:00', '07:00', '10:00', '14:00', '15:30', '17:00']; // SLOT-0: lưới 6 khung
   const todayYmd = nowInTz(new Date(), config.timezone).date;
   const day = (n) => addDaysYmd(todayYmd, n);
 

@@ -21,7 +21,6 @@ document.addEventListener('DOMContentLoaded', () => {
   function row(s) {
     const user = AuthService.currentUser();
     const isStaff = Boolean(user && user.role !== 'customer');
-    const emergency = s.category === 'emergency';
     const actionHtml = isStaff
       ? ''
       : `<div class="ledger-action">
@@ -36,7 +35,6 @@ document.addEventListener('DOMContentLoaded', () => {
           ${s.description ? `<p class="ledger-desc">${esc(s.description)}</p>` : ''}
           <p class="ledger-provider">${esc(Catalog.providerLabel(s))}</p>
           <p class="ledger-provider-rating">${Rating.summary(s.providerRatingAvg, s.providerRatingCount)} <span class="form-hint">(điểm của cơ sở)</span></p>
-          ${emergency ? '<p class="ledger-warn">Đặt lịch không phải kênh khẩn cấp. Nếu bé đang nguy kịch, hãy đưa bé đến cơ sở thú y gần nhất ngay.</p>' : ''}
         </div>
         <div class="ledger-price"><strong>${esc(Fmt.vnd(s.priceVnd))}</strong><span>/ ${esc(s.unit)}</span></div>
         ${actionHtml}

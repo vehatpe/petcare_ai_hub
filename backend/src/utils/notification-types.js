@@ -53,7 +53,7 @@ const NOTIFICATION_TYPES = Object.freeze({
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 /* eslint-enable no-control-regex */
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/;
-// Ngày/giờ đã định dạng, ví dụ "15/06/2026", "09:30", "2026-06-15".
+// Ngày/giờ đã định dạng, ví dụ "15/06/2026", "10:00", "2026-06-15".
 const WHEN_RE = /^[0-9][0-9 :/.-]{0,29}$/;
 // Danh sách ký tự cho phép của LinkUrl: PHẢI khớp CHECK CK_Notifications_LinkUrl trong migration 022.
 const LINK_RE = /^[A-Za-z0-9._~/?&=#%+-]+$/;

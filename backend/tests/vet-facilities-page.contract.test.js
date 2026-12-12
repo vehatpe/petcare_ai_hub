@@ -293,7 +293,7 @@ test('B3a vet-facilities page contract (b,c,d,f,g)', async (t) => {
     const vet = mkVet('BS Còn lịch');
     withPrimary(vet);
     link(vet, 'p-vf-3', 'active');
-    state.bookings.push({ id: 'bk-vf-1', providerId: 'p-vf-3', vetId: vet.id, status: 'confirmed', date: addDays(today, 2), time: '09:30' });
+    state.bookings.push({ id: 'bk-vf-1', providerId: 'p-vf-3', vetId: vet.id, status: 'confirmed', date: addDays(today, 2), time: '08:30' });
     const page = await open(vet);
     page.click(ROOT, 'leave-facility', { providerId: 'p-vf-3' });
     await page.settle();

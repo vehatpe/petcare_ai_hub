@@ -76,7 +76,7 @@ test('B3c transfer-options: điều kiện + danh sách chi nhánh', async (t) =
   const { app, state, d, newCust, book, opts, tok, users } = await setup();
   t.after(() => app.close());
   const c = await newCust();
-  const b = await book(c, 'sv-root', d(3), '08:30');
+  const b = await book(c, 'sv-root', d(3), '07:00');
   assert.equal(b.status, 201);
   const id = b.data.id;
 
@@ -98,13 +98,13 @@ test('B3c transfer-options: điều kiện + danh sách chi nhánh', async (t) =
 
   // Từ chi nhánh con: gốc và anh em đều là đích hợp lệ
   const c2 = await newCust();
-  const bc = await book(c2, 'sv-b1', d(3), '09:30');
+  const bc = await book(c2, 'sv-b1', d(3), '08:30');
   const rc = await opts(c2, bc.data.id);
   assert.deepEqual(rc.data.branches.map((x) => x.providerId), ['t-b2', 't-root']);
 
   // Cơ sở độc lập: không có chi nhánh
   const c3 = await newCust();
-  const bs = await book(c3, 'sv-solo', d(3), '09:30');
+  const bs = await book(c3, 'sv-solo', d(3), '08:30');
   const rs = await opts(c3, bs.data.id);
   assert.equal(rs.data.transferable, false);
   assert.equal(rs.data.reason, 'no_branches');
@@ -120,8 +120,10 @@ test('B3c transfer-options: điều kiện + danh sách chi nhánh', async (t) =
 
   // Đã xác nhận + sát giờ (< cancelWindowHours) → too_late
   const c4 = await newCust();
-  const soon = await book(c4, 'sv-root', d(0), '10:30');
+  const soon = await book(c4, 'sv-root', d(0), '14:00');
   assert.equal(soon.status, 201);
+  // SLOT-0: không còn khung cách giờ hiện tại 30 phút; đưa lịch về giờ cũ 10:30 trực tiếp trên dữ liệu giả (lịch cũ vẫn tồn tại).
+  state.bookings.find((x) => x.id === soon.data.id).time = '10:30';
   const conf = await app.call('PATCH', `/bookings/${soon.data.id}/confirm`, { token: tok(users.provRoot), body: {} });
   assert.equal(conf.status, 200);
   const rl = await opts(c4, soon.data.id);
@@ -129,7 +131,7 @@ test('B3c transfer-options: điều kiện + danh sách chi nhánh', async (t) =
 
   // Có bệnh án → status
   const c5 = await newCust();
-  const mr = await book(c5, 'sv-root', d(4), '08:30');
+  const mr = await book(c5, 'sv-root', d(4), '07:00');
   state.records.push({ id: 'rec-1', bookingId: mr.data.id, petId: c5.pet.id });
   const rm = await opts(c5, mr.data.id);
   assert.equal(rm.data.reason, 'status');
@@ -146,7 +148,7 @@ test('B3c transfer-branch: thành công giữ nguyên lịch, đổi cơ sở/d�
   const { app, state, d, newCust, book, xfer, tok, users } = await setup();
   t.after(() => app.close());
   const c = await newCust();
-  const b = await book(c, 'sv-root', d(3), '08:30', null);
+  const b = await book(c, 'sv-root', d(3), '07:00', null);
   const id = b.data.id;
   const code = b.data.code;
   await app.call('PATCH', `/bookings/${id}/confirm`, { token: tok(users.provRoot), body: {} });
@@ -213,15 +215,15 @@ test('B3c transfer-branch: giới hạn 2 lần, quan hệ chuỗi, chuyển l�
   const { app, d, newCust, book, xfer, opts } = await setup();
   t.after(() => app.close());
   const c = await newCust();
-  const id = (await book(c, 'sv-root', d(3), '08:30')).data.id;
+  const id = (await book(c, 'sv-root', d(3), '07:00')).data.id;
 
-  assert.equal((await xfer(c, id, { serviceId: 'sv-b1', date: d(3), time: '08:30' })).status, 200); // gốc → con
-  const r2 = await xfer(c, id, { serviceId: 'sv-b2', date: d(3), time: '09:30' }); // con → con
+  assert.equal((await xfer(c, id, { serviceId: 'sv-b1', date: d(3), time: '07:00' })).status, 200); // gốc → con
+  const r2 = await xfer(c, id, { serviceId: 'sv-b2', date: d(3), time: '08:30' }); // con → con
   assert.equal(r2.status, 200, JSON.stringify(r2.body));
   assert.equal(r2.data.transferCount, 2);
   assert.equal(r2.data.transferredFrom.providerId, 't-b1');
 
-  const r3 = await xfer(c, id, { serviceId: 'sv-root', date: d(3), time: '10:30' });
+  const r3 = await xfer(c, id, { serviceId: 'sv-root', date: d(3), time: '10:00' });
   assert.equal(r3.status, 409);
   assert.equal(r3.body.code, 'transfer_limit');
   const o = await opts(c, id);
@@ -234,8 +236,8 @@ test('B3c transfer-branch: lỗi 422/404/409 theo từng trường và từng lu
   const { app, state, d, today, newCust, book, xfer, tok, users } = await setup();
   t.after(() => app.close());
   const c = await newCust();
-  const id = (await book(c, 'sv-root', d(3), '08:30')).data.id;
-  const ok = { serviceId: 'sv-b1', date: d(4), time: '08:30' };
+  const id = (await book(c, 'sv-root', d(3), '07:00')).data.id;
+  const ok = { serviceId: 'sv-b1', date: d(4), time: '07:00' };
   const snapshot = () => JSON.stringify(state.bookings.find((x) => x.id === id));
   const before = snapshot();
 
@@ -249,12 +251,12 @@ test('B3c transfer-branch: lỗi 422/404/409 theo từng trường và từng lu
   await v({ ...ok, date: 'hôm nay' }, 'date');
   await v({ ...ok, date: addDays(today, -1) }, 'date');
   await v({ ...ok, time: '09:07' }, 'time');
-  await v({ ...ok, date: today, time: '08:30' }, 'time'); // đã qua giờ trong ngày
+  await v({ ...ok, date: today, time: '07:00' }, 'time'); // đã qua giờ trong ngày
   await v({ ...ok, preferredVetId: 'khong-hop-le' }, 'preferredVetId');
-  await v({ serviceId: 'sv-root', date: d(4), time: '08:30' }, 'serviceId'); // chính cơ sở hiện tại
-  await v({ serviceId: 'sv-b2-spa', date: d(4), time: '08:30' }, 'serviceId'); // khác loại dịch vụ
-  await v({ serviceId: 'sv-other', date: d(4), time: '08:30' }, 'serviceId'); // chuỗi khác
-  await v({ serviceId: 'sv-solo', date: d(4), time: '08:30' }, 'serviceId'); // cơ sở độc lập
+  await v({ serviceId: 'sv-root', date: d(4), time: '07:00' }, 'serviceId'); // chính cơ sở hiện tại
+  await v({ serviceId: 'sv-b2-spa', date: d(4), time: '07:00' }, 'serviceId'); // khác loại dịch vụ
+  await v({ serviceId: 'sv-other', date: d(4), time: '07:00' }, 'serviceId'); // chuỗi khác
+  await v({ serviceId: 'sv-solo', date: d(4), time: '07:00' }, 'serviceId'); // cơ sở độc lập
   await v({ ...ok, preferredVetId: users.vetB2.id }, 'preferredVetId'); // bác sĩ thuộc cơ sở khác
 
   // Đích không khả dụng → 404
@@ -281,7 +283,7 @@ test('B3c transfer-branch: lỗi 422/404/409 theo từng trường và từng lu
 
   // Lịch đã hủy → 409 not_transferable
   const c2 = await newCust();
-  const bc = await book(c2, 'sv-root', d(3), '09:30');
+  const bc = await book(c2, 'sv-root', d(3), '08:30');
   await app.call('PATCH', `/bookings/${bc.data.id}/cancel`, { token: c2.token, body: {} });
   const rc = await xfer(c2, bc.data.id, ok);
   assert.equal(rc.status, 409);
@@ -289,7 +291,7 @@ test('B3c transfer-branch: lỗi 422/404/409 theo từng trường và từng lu
 
   // Có bệnh án → 409 not_transferable
   const c3 = await newCust();
-  const bm = await book(c3, 'sv-root', d(3), '10:30');
+  const bm = await book(c3, 'sv-root', d(3), '10:00');
   state.records.push({ id: 'rec-2', bookingId: bm.data.id, petId: c3.pet.id });
   const rm = await xfer(c3, bm.data.id, ok);
   assert.equal(rm.status, 409);
@@ -297,9 +299,10 @@ test('B3c transfer-branch: lỗi 422/404/409 theo từng trường và từng lu
 
   // Đã xác nhận + sát giờ → 409 transfer_too_late; pending quá giờ cũng bị chặn
   const c4 = await newCust();
-  const bs = await book(c4, 'sv-root', d(0), '10:30');
+  const bs = await book(c4, 'sv-root', d(0), '14:00');
+  app.testHelpers.state.bookings.find((x) => x.id === bs.data.id).time = '10:30';
   await app.call('PATCH', `/bookings/${bs.data.id}/confirm`, { token: tok(users.provRoot), body: {} });
-  const rs = await xfer(c4, bs.data.id, { serviceId: 'sv-b1', date: d(2), time: '08:30' });
+  const rs = await xfer(c4, bs.data.id, { serviceId: 'sv-b1', date: d(2), time: '07:00' });
   assert.equal(rs.status, 409);
   assert.equal(rs.body.code, 'transfer_too_late');
 });
@@ -311,29 +314,29 @@ test('B3c transfer-branch: đầy chỗ, bác sĩ bận, thú cưng trùng giờ
 
   // sv-b2 chỉ 1 chỗ: khách khác chiếm 09:00 → đầy
   const holder = await newCust();
-  assert.equal((await book(holder, 'sv-b2', day, '08:30')).status, 201);
+  assert.equal((await book(holder, 'sv-b2', day, '07:00')).status, 201);
   const c = await newCust();
-  const id = (await book(c, 'sv-root', d(3), '08:30')).data.id;
-  const full = await xfer(c, id, { serviceId: 'sv-b2', date: day, time: '08:30' });
+  const id = (await book(c, 'sv-root', d(3), '07:00')).data.id;
+  const full = await xfer(c, id, { serviceId: 'sv-b2', date: day, time: '07:00' });
   assert.equal(full.status, 409);
   assert.ok(full.body.errors && full.body.errors.time);
 
   // Bác sĩ bận: khách khác giữ chỗ vetB1 lúc 10:00
   const h2 = await newCust();
-  assert.equal((await book(h2, 'sv-b1', day, '09:30', users.vetB1.id)).status, 201);
-  const vb = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '09:30', preferredVetId: users.vetB1.id });
+  assert.equal((await book(h2, 'sv-b1', day, '08:30', users.vetB1.id)).status, 201);
+  const vb = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '08:30', preferredVetId: users.vetB1.id });
   assert.equal(vb.status, 409);
   assert.equal(vb.body.code, 'vet_slot_taken');
   // Không chọn bác sĩ vẫn chuyển được ở cùng khung giờ
-  const okNoVet = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '09:30' });
+  const okNoVet = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '08:30' });
   assert.equal(okNoVet.status, 200, JSON.stringify(okNoVet.body));
   assert.equal(okNoVet.data.preferredVet, null);
 
   // Thú cưng trùng giờ: cùng thú cưng đã có lịch khác lúc 11:00
   const c2 = await newCust();
-  const first = (await book(c2, 'sv-root', d(3), '08:30')).data.id;
-  assert.equal((await book(c2, 'sv-root', day, '10:30')).status, 201);
-  const clash = await xfer(c2, first, { serviceId: 'sv-b1', date: day, time: '10:30' });
+  const first = (await book(c2, 'sv-root', d(3), '07:00')).data.id;
+  assert.equal((await book(c2, 'sv-root', day, '10:00')).status, 201);
+  const clash = await xfer(c2, first, { serviceId: 'sv-b1', date: day, time: '10:00' });
   assert.equal(clash.status, 409);
   assert.ok(clash.body.errors && clash.body.errors.time);
   assert.equal(state.bookings.find((x) => x.id === first).providerId, 't-root');
@@ -343,8 +346,8 @@ test('B3c transfer-branch: hai yêu cầu đồng thời chỉ một thành côn
   const { app, state, d, newCust, book, xfer } = await setup();
   t.after(() => app.close());
   const c = await newCust();
-  const id = (await book(c, 'sv-root', d(3), '08:30')).data.id;
-  const body = { serviceId: 'sv-b1', date: d(5), time: '08:30' };
+  const id = (await book(c, 'sv-root', d(3), '07:00')).data.id;
+  const body = { serviceId: 'sv-b1', date: d(5), time: '07:00' };
   const [a, b] = await Promise.all([xfer(c, id, body), xfer(c, id, body)]);
   const codes = [a.status, b.status].sort();
   assert.equal(codes[0], 200);
@@ -358,7 +361,7 @@ test('B3c: provider overview đếm theo cơ sở hiện tại sau khi chuyển'
   const { app, d, newCust, book, xfer, tok, users } = await setup();
   t.after(() => app.close());
   const c = await newCust();
-  const id = (await book(c, 'sv-root', d(3), '08:30')).data.id;
+  const id = (await book(c, 'sv-root', d(3), '07:00')).data.id;
   const total = async (u) => {
     const r = await app.call('GET', '/provider/overview', { token: tok(u) });
     assert.equal(r.status, 200);
@@ -366,7 +369,7 @@ test('B3c: provider overview đếm theo cơ sở hiện tại sau khi chuyển'
   };
   const rootBefore = await total(users.provRoot);
   const b1Before = await total(users.provB1);
-  assert.equal((await xfer(c, id, { serviceId: 'sv-b1', date: d(3), time: '08:30' })).status, 200);
+  assert.equal((await xfer(c, id, { serviceId: 'sv-b1', date: d(3), time: '07:00' })).status, 200);
   assert.notEqual(await total(users.provRoot), rootBefore);
   assert.notEqual(await total(users.provB1), b1Before);
 });

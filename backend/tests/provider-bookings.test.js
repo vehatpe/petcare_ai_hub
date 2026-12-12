@@ -95,7 +95,7 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
   // Customer books at clinic-b
   const bBRes = await call('POST', '/bookings', {
     token: cust.token,
-    body: { petId: pet.id, serviceId: 'clinic-b-svc', date: '2026-06-16', time: '08:30' }
+    body: { petId: pet.id, serviceId: 'clinic-b-svc', date: '2026-06-16', time: '07:00' }
   });
   assert.equal(bBRes.status, 201, JSON.stringify(bBRes.body));
   const bBId = bBRes.data.id;
@@ -276,7 +276,7 @@ test('Provider Bookings API: timing boundaries (0, +1, -1 min), status matrix, v
   state.users.find((x) => x.id === provId).status = 'active';
 
   // Boundary: slot at 14:00 (0 min) -> confirm blocked (slot_passed)
-  const b0 = (await call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: 'medical-general', date: '2026-06-15', time: '16:30' } })).data;
+  const b0 = (await call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: 'medical-general', date: '2026-06-15', time: '17:00' } })).data;
   state.bookings.find((x) => x.id === b0.id).time = '14:00';
   assert.equal((await call('PATCH', `/bookings/${b0.id}/confirm`, { token: provToken })).body.code, 'slot_passed');
 

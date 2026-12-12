@@ -5,7 +5,7 @@
   - Bước 3 không hiển thị phần chọn bác sĩ (`#vetChoiceWrap` ẩn).
   - Bước 4 hiển thị khối **Sức khỏe thú cưng** (`#healthScreeningBox`): tóm tắt mũi tiêm từ `GET /health-records?petId=...`, cảnh báo trung tính nếu có mũi quá hạn (`overdue`), ô ghi chú sức khỏe (`≤ 500` ký tự), và hộp kiểm cam kết bắt buộc.
   - `POST /bookings` gửi kèm `healthDeclaration: true` và `healthNotes`.
-- Khi khách chọn dịch vụ nhóm `medical` hoặc `emergency`: khối sức khỏe ẩn và không gửi 2 trường này.
+- Khi khách chọn dịch vụ nhóm `medical`: khối sức khỏe ẩn và không gửi 2 trường này.
 
 ## 2. Cơ sở thẩm định & cảnh báo điều phối (`provider-bookings.js`, `dashboard-provider.js`)
 - Lịch nhóm `grooming`/`hotel` ở trạng thái `pending`/`confirmed` có nút **Xem sức khỏe**, gọi `GET /provider/bookings/:id/health-screening` và mở hộp thoại hiển thị cam kết, ghi chú (escape HTML), bảng tiêm chủng (≤ 10 mũi), và cảnh báo nếu `hasOverdueVaccine`.

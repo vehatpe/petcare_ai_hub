@@ -1,7 +1,8 @@
 'use strict';
 const crypto = require('node:crypto');
 const { validation, notFound, conflict, AppError } = require('../utils/errors');
-const { validateBooking, validateHealthDeclaration, isUuid, TIME_SLOTS } = require('../utils/validators');
+const { validateBooking, validateHealthDeclaration, isUuid } = require('../utils/validators');
+const { TIME_SLOTS } = require('../utils/time-slots');
 const { evaluateVaccinations } = require('../utils/health');
 const { nowInTz, isValidYmd } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
@@ -118,7 +119,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       const service = await models.catalog.getService(value.serviceId);
       if (!service) throw notFound('Dịch vụ đã chọn không còn khả dụng.');
 
-      // F-6: khai báo sức khỏe (bắt buộc cho grooming/hotel, bỏ qua cho medical/emergency).
+      // F-6: khai báo sức khỏe (bắt buộc cho grooming/hotel, bỏ qua cho medical).
       const health = validateHealthDeclaration(input || {}, service.category);
       if (Object.keys(health.errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', health.errors);
       // F-6: dịch vụ không phải y tế không có bác sĩ để chọn.

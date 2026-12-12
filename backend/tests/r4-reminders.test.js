@@ -143,7 +143,7 @@ async function world({ mailer = null, withMail = true } = {}) {
   /** Tạo lịch qua API (ngày duy nhất), rồi đặt thẳng trạng thái/ngày/giờ trong DB giả. */
   const book = async (c, { serviceId = 'rsv-root', status = 'confirmed', date = '2026-06-16', time = '09:00', vetId = null } = {}) => {
     slotSeq += 1;
-    const res = await app.call('POST', '/bookings', { token: c.token, body: { petId: c.pet.id, serviceId, date: `2026-08-${String(slotSeq).padStart(2, '0')}`, time: '09:30', notes: SECRET } });
+    const res = await app.call('POST', '/bookings', { token: c.token, body: { petId: c.pet.id, serviceId, date: `2026-08-${String(slotSeq).padStart(2, '0')}`, time: '08:30', notes: SECRET } });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     const row = raw(res.data.id);
     Object.assign(row, { status, date, time, vetId, confirmedAt: status === 'confirmed' ? NOW : null });

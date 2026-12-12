@@ -248,8 +248,8 @@ async function absenceWorld() {
 test('schedule.absence_affected: nhiều lịch cùng khách → ĐÚNG MỘT thông báo (tối đa 3 mốc + "và N lịch khác"); mỗi khách một thông báo; cơ sở một thông báo; không lộ lý do/ghi chú', async (t) => {
   const { w, vet, c1, c2, DAY, book, clearInboxes } = await absenceWorld();
   t.after(w.app.close);
-  for (const time of ['08:30', '09:30', '10:30', '14:00', '15:30']) await book(c1, time);
-  await book(c2, '16:30');
+  for (const time of ['07:00', '08:30', '10:00', '14:00', '15:30']) await book(c1, time);
+  await book(c2, '17:00');
   clearInboxes();
   const res = await w.call('POST', '/vet/absences', vet, { from: DAY, to: DAY, mode: 'closed', reason: SECRET });
   assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -260,20 +260,20 @@ test('schedule.absence_affected: nhiều lịch cùng khách → ĐÚNG MỘT th
   assert.equal(n1[0].type, 'schedule.absence_affected');
   assert.equal(n1[0].title, 'Lịch hẹn có thể bị ảnh hưởng');
   assert.equal(n1[0].linkUrl, 'customer-dashboard.html#bookingList');
-  assert.match(n1[0].body, /^Lịch hẹn của bạn \(16\/06\/2026 08:30, 16\/06\/2026 09:30, 16\/06\/2026 10:30 và 2 lịch khác\) tại Cơ sở A /);
+  assert.match(n1[0].body, /^Lịch hẹn của bạn \(16\/06\/2026 07:00, 16\/06\/2026 08:30, 16\/06\/2026 10:00 và 2 lịch khác\) tại Cơ sở A /);
   assert.equal(n1[0].entityType, 'absence');
   assert.match(n1[0].dedupeKey, /^absence:[0-9a-f-]{36}:[0-9a-f-]{36}$/);
 
   const n2 = w.inbox(c2);
   assert.equal(n2.length, 1);
-  assert.match(n2[0].body, /^Lịch hẹn của bạn \(16\/06\/2026 16:30\) tại Cơ sở A /);
+  assert.match(n2[0].body, /^Lịch hẹn của bạn \(16\/06\/2026 17:00\) tại Cơ sở A /);
   assert.doesNotMatch(n2[0].body, /lịch khác/);
 
   for (const p of [w.provA, w.provA2]) {
     assert.equal(w.inbox(p).length, 1);
     assert.equal(w.inbox(p)[0].title, 'Lịch hẹn bị ảnh hưởng bởi lịch vắng của bác sĩ');
     assert.equal(w.inbox(p)[0].linkUrl, 'provider-bookings.html');
-    assert.match(w.inbox(p)[0].body, /^Bác sĩ BS Minh: 16\/06\/2026 08:30, .* và 3 lịch khác · Cơ sở A\.$/);
+    assert.match(w.inbox(p)[0].body, /^Bác sĩ BS Minh: 16\/06\/2026 07:00, .* và 3 lịch khác · Cơ sở A\.$/);
   }
   assert.deepEqual(w.types(w.provAoff), []);
   assert.deepEqual(w.types(w.provB), []);
@@ -286,7 +286,7 @@ test('schedule.absence_affected: nhiều lịch cùng khách → ĐÚNG MỘT th
 test('schedule.absence_affected: không có lịch bị ảnh hưởng → không thông báo; lịch đã hủy/ngoài khoảng/ngoài khung giờ (custom) không tính', async (t) => {
   const { w, vet, c1, c2, DAY, book, clearInboxes } = await absenceWorld();
   t.after(w.app.close);
-  const cancelled = await book(c1, '08:30');
+  const cancelled = await book(c1, '07:00');
   await book(c1, '14:00');
   await book(c2, '15:30', '2026-06-18');
   assert.equal((await w.call('PATCH', `/bookings/${cancelled}/cancel`, c1, {})).status, 200);

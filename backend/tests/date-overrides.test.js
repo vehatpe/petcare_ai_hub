@@ -103,18 +103,18 @@ test('S37 date overrides & vet too_early', async (t) => {
     });
     const ov = await app.call('POST', '/provider/days-off', {
       token: pA.token,
-      body: { date: d2, mode: 'custom', slots: ['08:30'], reason: 'Chỉ mở sáng' }
+      body: { date: d2, mode: 'custom', slots: ['07:00'], reason: 'Chỉ mở sáng' }
     });
     assert.equal(ov.status, 201);
     const sl = await app.call('GET', `/services/${pA.serviceId}/slots?date=${d2}`);
-    const s09 = sl.data.find((x) => x.time === '09:30');
+    const s09 = sl.data.find((x) => x.time === '08:30');
     assert.equal(s09.available, false);
     assert.equal(s09.reason, 'closed');
     assert.equal(s09.note, 'Chỉ mở sáng');
 
     const bk = await app.call('POST', '/bookings', {
       token: cust.token,
-      body: { petId: pet.id, serviceId: pA.serviceId, date: d2, time: '09:30' }
+      body: { petId: pet.id, serviceId: pA.serviceId, date: d2, time: '08:30' }
     });
     assert.equal(bk.status, 409);
     assert.equal(bk.body.code, 'slot_closed');
@@ -178,7 +178,7 @@ test('S37 date overrides & vet too_early', async (t) => {
     assert.equal(single.status, 201);
     const countBefore = app.testHelpers.state.providerDaysOff.filter((x) => x.providerId === pB.providerId).length;
     const rangeRes = await app.call('POST', '/provider/days-off', {
-      token: pB.token, body: { from: d1, to: d3, mode: 'custom', slots: ['08:30'] }
+      token: pB.token, body: { from: d1, to: d3, mode: 'custom', slots: ['07:00'] }
     });
     assert.equal(rangeRes.status, 409);
     assert.equal(rangeRes.body.code, 'day_off_exists');
@@ -206,11 +206,11 @@ test('S37 date overrides & vet too_early', async (t) => {
     });
     assert.equal(ov.status, 201);
     const upd1 = await app.call('PUT', `/provider/days-off/${ov.data.dayOff.id}`, {
-      token: pA.token, body: { mode: 'custom', slots: [TIME_SLOTS[6], TIME_SLOTS[0]], reason: 'Mở lại 2 ca' }
+      token: pA.token, body: { mode: 'custom', slots: [TIME_SLOTS[4], TIME_SLOTS[0]], reason: 'Mở lại 2 ca' }
     });
     assert.equal(upd1.status, 200);
     assert.equal(upd1.data.dayOff.mode, 'custom');
-    assert.deepEqual(upd1.data.dayOff.slots, [TIME_SLOTS[0], TIME_SLOTS[6]]);
+    assert.deepEqual(upd1.data.dayOff.slots, [TIME_SLOTS[0], TIME_SLOTS[4]]);
     assert.equal(upd1.data.dayOff.reason, 'Mở lại 2 ca');
 
     const upd2 = await app.call('PUT', `/provider/days-off/${ov.data.dayOff.id}`, {
@@ -238,13 +238,13 @@ test('S37 date overrides & vet too_early', async (t) => {
 
   await t.test('(i) affectedBookings & affectedByDate accurate, bookings untouched', async () => {
     const dTest = addDays(today, 15);
-    const b08 = (await app.call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: pA.serviceId, date: dTest, time: '08:30' } })).data;
+    const b08 = (await app.call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: pA.serviceId, date: dTest, time: '07:00' } })).data;
     const b14 = (await app.call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: pA.serviceId, date: dTest, time: '14:00' } })).data;
     const bCan = (await app.call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: pA.serviceId, date: dTest, time: TIME_SLOTS[5] } })).data;
     await app.call('PATCH', `/bookings/${bCan.id}/cancel`, { token: cust.token, body: {} });
 
     const ov = await app.call('POST', '/provider/days-off', {
-      token: pA.token, body: { date: dTest, mode: 'custom', slots: ['08:30'] }
+      token: pA.token, body: { date: dTest, mode: 'custom', slots: ['07:00'] }
     });
     assert.equal(ov.status, 201);
     assert.equal(ov.data.affectedBookings, 1); // chỉ b14 (b08 vẫn mở, bCan đã hủy)
@@ -278,7 +278,7 @@ test('S37 date overrides & vet too_early', async (t) => {
       { date: d1, mode: 'custom' },
       { date: d1, mode: 'custom', slots: [] },
       { date: d1, mode: 'custom', slots: ['99:99'] },
-      { date: d1, mode: 'custom', slots: ['08:30', '08:30'] },
+      { date: d1, mode: 'custom', slots: ['07:00', '07:00'] },
       { date: d1, from: d1, to: d2, mode: 'closed' },
       { mode: 'closed' },
       { date: d1, mode: 'closed', reason: 'x'.repeat(201) }
@@ -334,7 +334,7 @@ test('S37 date overrides & vet too_early', async (t) => {
   await t.test('(o) audit log: one row per range, string Detail without reason, rollback on audit failure', async () => {
     const beforeLen = app.testHelpers.state.auditLogs.length;
     const ov = await app.call('POST', '/provider/days-off', {
-      token: pA.token, body: { from: addDays(today, 30), to: addDays(today, 31), mode: 'custom', slots: ['08:30'], reason: 'Bí mật nội bộ' }
+      token: pA.token, body: { from: addDays(today, 30), to: addDays(today, 31), mode: 'custom', slots: ['07:00'], reason: 'Bí mật nội bộ' }
     });
     assert.equal(ov.status, 201);
     assert.equal(app.testHelpers.state.auditLogs.length, beforeLen + 1);
@@ -370,7 +370,7 @@ test('S37 date overrides & vet too_early', async (t) => {
 
     const futDate = addDays(today, 40);
     const bk = (await app.call('POST', '/bookings', {
-      token: cust.token, body: { petId: pet.id, serviceId: pA.serviceId, date: futDate, time: '10:30' }
+      token: cust.token, body: { petId: pet.id, serviceId: pA.serviceId, date: futDate, time: '10:00' }
     })).data;
     await app.call('PATCH', `/bookings/${bk.id}/confirm`, { token: pA.token });
     await app.call('PATCH', `/bookings/${bk.id}/vet`, { token: pA.token, body: { vetId } });
@@ -393,7 +393,7 @@ test('S37 date overrides & vet too_early', async (t) => {
     assert.equal(vacEarly.status, 409);
     assert.equal(vacEarly.body.code, 'too_early');
 
-    // Advance clock past appointment time (10:30 VN = 03:30Z) -> 201
+    // Advance clock past appointment time (10:00 VN = 03:30Z) -> 201
     now = new Date(`${futDate}T04:00:00.000Z`);
     const mrOk = await app.call('POST', `/vet/bookings/${bk.id}/medical-record`, {
       token: vetLogin.data.token,

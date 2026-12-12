@@ -278,7 +278,7 @@ async function main() {
       }
     }
 
-    const capTime = '16:30';
+    const capTime = '17:00';
     let capBooked = 0;
     for (const pid of capacityPets) {
       const bRes = await api('POST', '/bookings', {

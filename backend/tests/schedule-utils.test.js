@@ -15,56 +15,56 @@ test('isSlotOpen handles custom=false, missing weekday, day off override, and al
   const monday = '2026-12-07';
   const tuesday = '2026-12-08';
 
-  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), daysOffSet: new Set() }, monday, '08:30'), true);
-  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), daysOffSet: new Set([monday]) }, monday, '08:30'), false);
+  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), daysOffSet: new Set() }, monday, '07:00'), true);
+  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), daysOffSet: new Set([monday]) }, monday, '07:00'), false);
 
-  const weeklyMap = new Map([[1, new Set(['08:30', '09:30'])]]);
-  assert.equal(isSlotOpen({ custom: true, weeklyMap, daysOffSet: new Set() }, monday, '08:30'), true);
+  const weeklyMap = new Map([[1, new Set(['07:00', '08:30'])]]);
+  assert.equal(isSlotOpen({ custom: true, weeklyMap, daysOffSet: new Set() }, monday, '07:00'), true);
   assert.equal(isSlotOpen({ custom: true, weeklyMap, daysOffSet: new Set() }, monday, '14:00'), false);
-  assert.equal(isSlotOpen({ custom: true, weeklyMap, daysOffSet: new Set() }, tuesday, '08:30'), false);
-  assert.equal(isSlotOpen({ custom: true, weeklyMap, daysOffSet: new Set([monday]) }, monday, '08:30'), false);
-  assert.equal(isSlotOpen({ custom: true, weeklyMap: new Map(), daysOffSet: new Set() }, monday, '08:30'), false);
+  assert.equal(isSlotOpen({ custom: true, weeklyMap, daysOffSet: new Set() }, tuesday, '07:00'), false);
+  assert.equal(isSlotOpen({ custom: true, weeklyMap, daysOffSet: new Set([monday]) }, monday, '07:00'), false);
+  assert.equal(isSlotOpen({ custom: true, weeklyMap: new Map(), daysOffSet: new Set() }, monday, '07:00'), false);
 });
 
 test('isSlotOpen handles overridesMap (custom opens closed weekday, custom narrows open weekday, closed wins, custom=false + override)', () => {
   const monday = '2026-12-07';
   const tuesday = '2026-12-08';
   const wednesday = '2026-12-09';
-  const weeklyMap = new Map([[1, new Set(['08:30', '09:30'])]]); // Monday open 08:30, 09:30; Tuesday closed
+  const weeklyMap = new Map([[1, new Set(['07:00', '08:30'])]]); // Monday open 07:00, 08:30; Tuesday closed
   const overridesMap = new Map([
-    [monday, { mode: 'custom', slots: new Set(['08:30', '14:00']) }],
+    [monday, { mode: 'custom', slots: new Set(['07:00', '14:00']) }],
     [tuesday, { mode: 'custom', slots: new Set(['14:00']) }],
     [wednesday, { mode: 'closed', slots: new Set() }]
   ]);
 
   // custom override opens slot on closed weekday (Tuesday)
   assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, tuesday, '14:00'), true);
-  assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, tuesday, '08:30'), false);
+  assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, tuesday, '07:00'), false);
 
-  // custom override narrows/replaces open weekday (Monday: 09:30 removed, 14:00 added)
-  assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, monday, '08:30'), true);
-  assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, monday, '09:30'), false);
+  // custom override narrows/replaces open weekday (Monday: 08:30 removed, 14:00 added)
+  assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, monday, '07:00'), true);
+  assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, monday, '08:30'), false);
   assert.equal(isSlotOpen({ custom: true, weeklyMap, overridesMap }, monday, '14:00'), true);
 
   // closed override wins
-  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), overridesMap }, wednesday, '08:30'), false);
+  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), overridesMap }, wednesday, '07:00'), false);
 
   // custom=false + custom override still restricts to override slots
   assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), overridesMap }, tuesday, '14:00'), true);
-  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), overridesMap }, tuesday, '08:30'), false);
+  assert.equal(isSlotOpen({ custom: false, weeklyMap: new Map(), overridesMap }, tuesday, '07:00'), false);
 
   // toScheduleCheck builds overridesMap and defaults missing mode to closed
   const checked = toScheduleCheck({
     custom: true,
-    weeklyRows: [{ Weekday: 1, SlotTime: '08:30' }],
+    weeklyRows: [{ Weekday: 1, SlotTime: '07:00' }],
     daysOff: [
       { date: tuesday, mode: 'custom', slots: ['14:00'], reason: 'Làm chiều' },
       { date: wednesday, reason: 'Nghỉ lễ' }
     ]
   });
-  assert.equal(isSlotOpen(checked, monday, '08:30'), true);
+  assert.equal(isSlotOpen(checked, monday, '07:00'), true);
   assert.equal(isSlotOpen(checked, tuesday, '14:00'), true);
-  assert.equal(isSlotOpen(checked, tuesday, '08:30'), false);
-  assert.equal(isSlotOpen(checked, wednesday, '08:30'), false);
+  assert.equal(isSlotOpen(checked, tuesday, '07:00'), false);
+  assert.equal(isSlotOpen(checked, wednesday, '07:00'), false);
   assert.equal(checked.overridesMap.get(tuesday).reason, 'Làm chiều');
 });

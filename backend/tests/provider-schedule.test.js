@@ -81,7 +81,7 @@ test('Provider schedule & days off', async (t) => {
     try {
       const today = todayInTz(app.clock.current, app.config.timezone);
       const sat = nextWeekdayDate(today, 6);
-      const morning = ['08:30', '09:30', '10:30'];
+      const morning = ['07:00', '08:30', '10:00'];
 
       const putRes = await app.call('PUT', '/provider/schedule', {
         token: pA.token,
@@ -112,7 +112,7 @@ test('Provider schedule & days off', async (t) => {
 
       const okBk = await app.call('POST', '/bookings', {
         token: customer.token,
-        body: { petId: customer.petId, serviceId: pA.serviceId, date: sat, time: '08:30' }
+        body: { petId: customer.petId, serviceId: pA.serviceId, date: sat, time: '07:00' }
       });
       assert.equal(okBk.status, 201);
     } finally {
@@ -127,7 +127,7 @@ test('Provider schedule & days off', async (t) => {
       const sun = nextWeekdayDate(today, 7);
       await app.call('PUT', '/provider/schedule', {
         token: pA.token,
-        body: { custom: true, weekly: [{ weekday: 1, slots: ['08:30'] }] }
+        body: { custom: true, weekly: [{ weekday: 1, slots: ['07:00'] }] }
       });
       const slotsRes = await app.call('GET', `/services/${pA.serviceId}/slots?date=${sun}`);
       assert.equal(slotsRes.status, 200);
@@ -168,7 +168,7 @@ test('Provider schedule & days off', async (t) => {
 
       const bk1 = await app.call('POST', '/bookings', {
         token: customer.token,
-        body: { petId: customer.petId, serviceId: pA.serviceId, date: offDate, time: '08:30' }
+        body: { petId: customer.petId, serviceId: pA.serviceId, date: offDate, time: '07:00' }
       });
       assert.equal(bk1.status, 409);
       assert.equal(bk1.body.code, 'slot_closed');
@@ -190,15 +190,15 @@ test('Provider schedule & days off', async (t) => {
       const targetDate = addDays(today, 3);
       const b1 = await app.call('POST', '/bookings', {
         token: customer.token,
-        body: { petId: customer.petId, serviceId: pA.serviceId, date: targetDate, time: '08:30' }
+        body: { petId: customer.petId, serviceId: pA.serviceId, date: targetDate, time: '07:00' }
       });
       const b2 = await app.call('POST', '/bookings', {
         token: customer.token,
-        body: { petId: customer.petId, serviceId: pA.serviceId, date: targetDate, time: '09:30' }
+        body: { petId: customer.petId, serviceId: pA.serviceId, date: targetDate, time: '08:30' }
       });
       const b3 = await app.call('POST', '/bookings', {
         token: customer.token,
-        body: { petId: customer.petId, serviceId: pA.serviceId, date: targetDate, time: '10:30' }
+        body: { petId: customer.petId, serviceId: pA.serviceId, date: targetDate, time: '10:00' }
       });
       assert.equal(b1.status, 201);
       assert.equal(b2.status, 201);
@@ -233,13 +233,13 @@ test('Provider schedule & days off', async (t) => {
 
       const badWd = await app.call('PUT', '/provider/schedule', {
         token: pA.token,
-        body: { custom: true, weekly: [{ weekday: 8, slots: ['08:30'] }] }
+        body: { custom: true, weekly: [{ weekday: 8, slots: ['07:00'] }] }
       });
       assert.equal(badWd.status, 422);
 
       const dupWd = await app.call('PUT', '/provider/schedule', {
         token: pA.token,
-        body: { custom: true, weekly: [{ weekday: 1, slots: ['08:30'] }, { weekday: 1, slots: ['09:30'] }] }
+        body: { custom: true, weekly: [{ weekday: 1, slots: ['07:00'] }, { weekday: 1, slots: ['08:30'] }] }
       });
       assert.equal(dupWd.status, 422);
 
@@ -251,7 +251,7 @@ test('Provider schedule & days off', async (t) => {
 
       const dupSlot = await app.call('PUT', '/provider/schedule', {
         token: pA.token,
-        body: { custom: true, weekly: [{ weekday: 1, slots: ['08:30', '08:30'] }] }
+        body: { custom: true, weekly: [{ weekday: 1, slots: ['07:00', '07:00'] }] }
       });
       assert.equal(dupSlot.status, 422);
 
@@ -406,14 +406,14 @@ test('Provider schedule & days off', async (t) => {
       });
       await app.call('PUT', '/provider/schedule', {
         token: pA.token,
-        body: { custom: true, weekly: [{ weekday: 1, slots: ['08:30', '14:00', '15:30'] }] }
+        body: { custom: true, weekly: [{ weekday: 1, slots: ['07:00', '14:00', '15:30'] }] }
       });
 
       const slots1 = await app.call('GET', `/services/${pA.serviceId}/slots?date=${today}`);
       const byTime1 = new Map(slots1.data.map((s) => [s.time, s]));
-      assert.equal(byTime1.get('08:30').reason, 'past');
+      assert.equal(byTime1.get('07:00').reason, 'past');
       assert.equal(byTime1.get('14:00').reason, 'full');
-      assert.equal(byTime1.get('16:30').reason, 'closed');
+      assert.equal(byTime1.get('17:00').reason, 'closed');
       assert.equal(byTime1.get('15:30').reason, null);
 
       await app.call('POST', '/provider/days-off', {

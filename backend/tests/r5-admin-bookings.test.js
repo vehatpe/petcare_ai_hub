@@ -129,7 +129,7 @@ test('R5 admin bookings: phân trang, limit bị chặn, không trùng/không s�
   const { call } = app;
   const ids = [];
   // 55 lịch; nhiều lịch trùng ngày+giờ để thứ tự phải dựa vào id (tie-break) mới ổn định.
-  for (let i = 0; i < 55; i += 1) ids.push(add({ date: i < 30 ? '2026-06-12' : `2026-06-${String(13 + (i % 10)).padStart(2, '0')}`, time: i % 2 ? '09:00' : '10:30' }).id);
+  for (let i = 0; i < 55; i += 1) ids.push(add({ date: i < 30 ? '2026-06-12' : `2026-06-${String(13 + (i % 10)).padStart(2, '0')}`, time: i % 2 ? '09:00' : '10:00' }).id);
 
   await t.test('mặc định 20 dòng; limit=1000 bị chặn ở 50; limit=0/page=0/chữ → 422', async () => {
     const def = await call('GET', '/admin/bookings', { token: admin.token });

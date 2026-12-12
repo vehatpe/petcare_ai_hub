@@ -56,10 +56,10 @@ async function world() {
    * createdAt và ngày/giờ hẹn trực tiếp trong DB giả cho đúng kịch bản (API không cho đặt giờ đã qua).
    */
   let slotSeq = 0;
-  const book = async (c, { createdAgo = HOUR, date = '2026-06-16', time = '09:30' } = {}) => {
+  const book = async (c, { createdAgo = HOUR, date = '2026-06-16', time = '08:30' } = {}) => {
     slotSeq += 1;
     const uniqueDate = `2026-07-${String(slotSeq).padStart(2, '0')}`;
-    const res = await call('POST', '/bookings', c, { petId: c.pet.id, serviceId: 'xsv-b1', date: uniqueDate, time: '09:30', notes: SECRET });
+    const res = await call('POST', '/bookings', c, { petId: c.pet.id, serviceId: 'xsv-b1', date: uniqueDate, time: '08:30', notes: SECRET });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     const row = raw(res.data.id);
     row.createdAt = agoIso(createdAgo);
@@ -75,7 +75,7 @@ test('hủy lịch pending quá 24h: CancelledBy=system, lý do cố định, gi
   const w = await world();
   t.after(w.app.close);
   const id = await w.book(w.c1, { createdAgo: 25 * HOUR });
-  const blocked = await w.call('POST', '/bookings', w.c2, { petId: w.c2.pet.id, serviceId: 'xsv-b1', date: '2026-06-16', time: '09:30' });
+  const blocked = await w.call('POST', '/bookings', w.c2, { petId: w.c2.pet.id, serviceId: 'xsv-b1', date: '2026-06-16', time: '08:30' });
   assert.equal(blocked.status, 409, 'trước khi hủy: khung giờ đã đầy');
 
   const r = await w.svc.expirePending();
@@ -94,7 +94,7 @@ test('hủy lịch pending quá 24h: CancelledBy=system, lý do cố định, gi
   assert.equal(dto.expiresAt, null);
 
   // Slot (sức chứa 1) được giải phóng: trước khi hủy khung giờ đã đầy, sau khi hủy khách khác đặt lại ĐÚNG khung giờ đó được.
-  const again = await w.call('POST', '/bookings', w.c2, { petId: w.c2.pet.id, serviceId: 'xsv-b1', date: '2026-06-16', time: '09:30' });
+  const again = await w.call('POST', '/bookings', w.c2, { petId: w.c2.pet.id, serviceId: 'xsv-b1', date: '2026-06-16', time: '08:30' });
   assert.equal(again.status, 201, JSON.stringify(again.body));
 
   // Khách không thể hủy tiếp một lịch đã tự hủy: 409 như hiện nay.
@@ -120,7 +120,7 @@ test('không đụng tới lịch còn hạn, lịch đã xác nhận, hoàn t�
   const w = await world();
   t.after(w.app.close);
   const ok = await w.book(w.c1, { createdAgo: 23 * HOUR + 59 * MIN });
-  const confirmed = await w.book(w.c2, { createdAgo: 72 * HOUR, time: '10:30' });
+  const confirmed = await w.book(w.c2, { createdAgo: 72 * HOUR, time: '10:00' });
   w.raw(confirmed).status = 'confirmed';
   for (const status of ['completed', 'no_show']) {
     const id = await w.book(w.c1, { createdAgo: 72 * HOUR, time: status === 'completed' ? '14:00' : '15:30' });
@@ -183,7 +183,7 @@ test('xác nhận sau khi đã bị tự hủy: 409 invalid_transition như hi�
 test('giới hạn limit: mỗi lần chỉ xử lý tối đa limit lịch (cũ nhất trước)', async (t) => {
   const w = await world();
   t.after(w.app.close);
-  const times = ['08:30', '09:30', '10:30'];
+  const times = ['07:00', '08:30', '10:00'];
   const ids = [];
   for (let i = 0; i < 3; i += 1) {
     // Ba lịch ở ba khung giờ khác nhau (sức chứa 1/khung); lịch cũ hơn có createdAt sớm hơn.
@@ -200,9 +200,9 @@ test('giới hạn limit: mỗi lần chỉ xử lý tối đa limit lịch (cũ
 test('lỗi ở một lịch không chặn các lịch khác; log chỉ có mã lỗi', async (t) => {
   const w = await world();
   t.after(w.app.close);
-  const a = await w.book(w.c1, { createdAgo: 60 * HOUR, time: '08:30', date: '2026-06-17' });
-  const b = await w.book(w.c1, { createdAgo: 55 * HOUR, time: '09:30', date: '2026-06-17' });
-  const c = await w.book(w.c1, { createdAgo: 50 * HOUR, time: '10:30', date: '2026-06-17' });
+  const a = await w.book(w.c1, { createdAgo: 60 * HOUR, time: '07:00', date: '2026-06-17' });
+  const b = await w.book(w.c1, { createdAgo: 55 * HOUR, time: '08:30', date: '2026-06-17' });
+  const c = await w.book(w.c1, { createdAgo: 50 * HOUR, time: '10:00', date: '2026-06-17' });
   const original = w.app.models.bookings.expirePendingOne;
   w.app.models.bookings.expirePendingOne = async (id, opts) => {
     if (id === b) { const e = new Error(`lỗi chứa ${SECRET}`); e.number = 1205; throw e; }
@@ -242,7 +242,7 @@ test('thông báo booking.expired: đúng người, đúng nội dung, không l�
   assert.equal(customerRows[0].linkUrl, 'customer-dashboard.html#bookingList');
   assert.equal(customerRows[0].dedupeKey, `booking:${id}:expired`);
   assert.equal(customerRows[0].entityId, id);
-  assert.match(customerRows[0].body, /^Khám tổng quát cho Bơ · Chi nhánh Một · 16\/06\/2026 09:30$/);
+  assert.match(customerRows[0].body, /^Khám tổng quát cho Bơ · Chi nhánh Một · 16\/06\/2026 08:30$/);
 
   for (const p of [w.provA, w.provB]) {
     const rows = expiredOf(p);
@@ -288,17 +288,17 @@ test('lịch vừa chuyển chi nhánh (đã được đưa về pending) không
 test('DTO có expiresAt: khách (danh sách + tạo mới) và cơ sở thấy hạn xác nhận; null khi không còn pending', async (t) => {
   const w = await world();
   t.after(w.app.close);
-  // Tạo lúc 10:00 ngày 15, hẹn 09:30 ngày 16: (giờ hẹn - 2 giờ) = 07:30 ngày 16 sớm hơn (tạo + 24h) = 10:00 ngày 16 nên hạn theo giờ hẹn.
-  const created = await w.call('POST', '/bookings', w.c1, { petId: w.c1.pet.id, serviceId: 'xsv-b1', date: '2026-06-16', time: '09:30' });
+  // Tạo lúc 10:00 ngày 15, hẹn 08:30 ngày 16: (giờ hẹn - 2 giờ) = 06:30 ngày 16 sớm hơn (tạo + 24h) = 10:00 ngày 16 nên hạn theo giờ hẹn.
+  const created = await w.call('POST', '/bookings', w.c1, { petId: w.c1.pet.id, serviceId: 'xsv-b1', date: '2026-06-16', time: '08:30' });
   assert.equal(created.status, 201);
-  assert.equal(created.data.expiresAt, '2026-06-16T00:30:00.000Z', 'trước 07:30 giờ VN ngày 16');
+  assert.equal(created.data.expiresAt, '2026-06-15T23:30:00.000Z', 'trước 06:30 giờ VN ngày 16 (= 23:30Z ngày 15)');
 
   const list = await w.call('GET', '/bookings', w.c1);
-  assert.equal(list.data.items.find((b) => b.id === created.data.id).expiresAt, '2026-06-16T00:30:00.000Z');
+  assert.equal(list.data.items.find((b) => b.id === created.data.id).expiresAt, '2026-06-15T23:30:00.000Z');
 
   const prov = await w.call('GET', '/provider/bookings', w.provA);
   const item = prov.data.items.find((b) => b.id === created.data.id);
-  assert.equal(item.expiresAt, '2026-06-16T00:30:00.000Z');
+  assert.equal(item.expiresAt, '2026-06-15T23:30:00.000Z');
 
   const confirmed = await w.call('PATCH', `/bookings/${created.data.id}/confirm`, w.provA);
   assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
