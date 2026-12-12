@@ -2,6 +2,8 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 
+const { TIME_SLOTS, SLOT_LENGTH_MINUTES } = require('../utils/time-slots');
+
 const WEAK = /change[-_ ]?me|secret|example|password|default/i;
 
 function bool(v, def) {
@@ -152,8 +154,19 @@ function loadConfig(env = process.env) {
     graceMinutes: 30,
     // R4: nhắc lịch `confirmed` MỘT lần khi còn <= reminderLeadHours giờ và còn > reminderMinMinutes phút tới giờ hẹn.
     reminderLeadHours: strictInt(env, 'BOOKING_REMINDER_LEAD_HOURS', 24, 2, 168),
-    reminderMinMinutes: strictInt(env, 'BOOKING_REMINDER_MIN_MINUTES', 60, 0, 720)
+    reminderMinMinutes: strictInt(env, 'BOOKING_REMINDER_MIN_MINUTES', 60, 0, 720),
+    // SLOT-A: ngân sách phút của MỘT khung (mặc định 90, biên 15–90; không vượt khoảng cách nhỏ nhất giữa hai khung liền nhau cùng buổi).
+    slotMinutes: strictInt(env, 'BOOKING_SLOT_MINUTES', 90, 15, 90)
   };
+  const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  let minGap = SLOT_LENGTH_MINUTES;
+  for (let i = 1; i < TIME_SLOTS.length; i += 1) {
+    const sameHalf = (toMin(TIME_SLOTS[i]) < 12 * 60) === (toMin(TIME_SLOTS[i - 1]) < 12 * 60);
+    if (sameHalf) minGap = Math.min(minGap, toMin(TIME_SLOTS[i]) - toMin(TIME_SLOTS[i - 1]));
+  }
+  if (booking.slotMinutes > SLOT_LENGTH_MINUTES || booking.slotMinutes > minGap) {
+    throw new Error(`BOOKING_SLOT_MINUTES (${booking.slotMinutes}) không được lớn hơn ${Math.min(SLOT_LENGTH_MINUTES, minGap)} phút (khoảng cách giữa hai khung liền nhau).`);
+  }
   if (booking.reminderLeadHours * 60 <= booking.reminderMinMinutes) {
     throw new Error('BOOKING_REMINDER_LEAD_HOURS (đổi ra phút) phải lớn hơn BOOKING_REMINDER_MIN_MINUTES.');
   }

@@ -166,7 +166,7 @@ test('resolvePolicy / policyFromConfig: mặc định 24h/120 phút/30 phút, gi
 
 test('config.booking / config.jobs: mặc định, biên và tắt job khi test', () => {
   const c = loadConfig({ NODE_ENV: 'development' });
-  assert.deepEqual(c.booking, { pendingTtlHours: 24, minLeadMinutes: 120, graceMinutes: 30, reminderLeadHours: 24, reminderMinMinutes: 60 });
+  assert.deepEqual(c.booking, { pendingTtlHours: 24, minLeadMinutes: 120, graceMinutes: 30, reminderLeadHours: 24, reminderMinMinutes: 60, slotMinutes: 90 });
   assert.equal(c.jobs.enabled, true);
   assert.equal(c.jobs.pendingExpiryEveryMs, 300000);
   assert.equal(c.jobs.reminderEveryMs, 600000);
