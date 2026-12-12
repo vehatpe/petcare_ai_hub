@@ -8,7 +8,7 @@ const SERVICE_SELECT = `
          p.Address AS ProviderAddress, p.Phone AS ProviderPhone, p.Description AS ProviderDescription,
          p.IsSample AS ProviderIsSample,
          rv.RatingAvg AS ProviderRatingAvg, rv.RatingCount AS ProviderRatingCount,
-         s.Name, s.Description, s.PriceVnd, s.Unit, s.SlotCapacity, s.IsSample
+         s.Name, s.Description, s.PriceVnd, s.Unit, s.SlotCapacity, s.DurationMinutes, s.IsSample
   FROM dbo.Services s
   JOIN dbo.Providers p ON p.ProviderId = s.ProviderId
   OUTER APPLY (
@@ -26,7 +26,7 @@ const mapService = (r) => r && ({
   providerRatingAvg: (r.ProviderIsSample || r.IsSample || !r.ProviderRatingCount) ? null : Number(r.ProviderRatingAvg),
   providerRatingCount: (r.ProviderIsSample || r.IsSample) ? 0 : (Number(r.ProviderRatingCount) || 0),
   name: r.Name, description: r.Description,
-  priceVnd: r.PriceVnd, unit: r.Unit, isSample: !!r.IsSample, slotCapacity: r.SlotCapacity
+  priceVnd: r.PriceVnd, unit: r.Unit, isSample: !!r.IsSample, slotCapacity: r.SlotCapacity, durationMinutes: r.DurationMinutes
 });
 
 module.exports = (db) => ({

@@ -459,7 +459,11 @@ const SERVICE_LIMITS = {
   nameMax: 200,
   unitMax: 30,
   descriptionMax: 500,
-  maxServicesPerProvider: 50
+  maxServicesPerProvider: 50,
+  durationMin: 5,
+  durationMax: 90,
+  durationStep: 5,
+  durationDefault: 30
 };
 
 function getServiceOptions() {
@@ -565,6 +569,21 @@ function validateServiceInput(input = {}, isUpdate = false) {
     }
   } else if (!isUpdate) {
     value.slotCapacity = 3;
+  }
+
+  // durationMinutes (SLOT-A): số nguyên 5-90, bội của 5; thiếu khi tạo → 30. Hotel không dùng nhưng vẫn lưu.
+  if (input.durationMinutes !== undefined) {
+    const rawDur = typeof input.durationMinutes === 'string' ? Number(input.durationMinutes.trim() === '' ? NaN : input.durationMinutes) : Number(input.durationMinutes);
+    if (
+      typeof input.durationMinutes === 'boolean' || input.durationMinutes === null ||
+      !Number.isInteger(rawDur) || rawDur < SERVICE_LIMITS.durationMin || rawDur > SERVICE_LIMITS.durationMax || rawDur % SERVICE_LIMITS.durationStep !== 0
+    ) {
+      errors.durationMinutes = `Thời lượng dịch vụ phải là số phút nguyên từ ${SERVICE_LIMITS.durationMin} đến ${SERVICE_LIMITS.durationMax}, là bội của ${SERVICE_LIMITS.durationStep}.`;
+    } else {
+      value.durationMinutes = rawDur;
+    }
+  } else if (!isUpdate) {
+    value.durationMinutes = SERVICE_LIMITS.durationDefault;
   }
 
   return { errors, value };

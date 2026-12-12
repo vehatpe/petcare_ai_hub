@@ -732,6 +732,7 @@ function createProviderService({ models, config, storageService, clock = () => n
           priceVnd: value.priceVnd,
           unit: value.unit,
           slotCapacity: value.slotCapacity,
+          durationMinutes: value.durationMinutes,
           isActive: true,
           isSample: false,
           createdAt: now
@@ -746,7 +747,7 @@ function createProviderService({ models, config, storageService, clock = () => n
           action: 'service_created',
           targetType: 'service',
           targetId: candidateId,
-          detail: JSON.stringify({ serviceId: candidateId, fields: ['name', 'category', 'categoryLabel', 'priceVnd', 'unit', 'slotCapacity', 'description'] })
+          detail: JSON.stringify({ serviceId: candidateId, fields: ['name', 'category', 'categoryLabel', 'priceVnd', 'unit', 'slotCapacity', 'durationMinutes', 'description'] })
         });
 
         return {
@@ -759,6 +760,7 @@ function createProviderService({ models, config, storageService, clock = () => n
           priceVnd: service.priceVnd,
           unit: service.unit,
           slotCapacity: service.slotCapacity,
+          durationMinutes: service.durationMinutes,
           isActive: service.isActive,
           isSample: service.isSample,
           createdAt: now.toISOString()
@@ -845,6 +847,10 @@ function createProviderService({ models, config, storageService, clock = () => n
           changedFields.push('slotCapacity');
         }
 
+        if (value.durationMinutes !== undefined && Number(value.durationMinutes) !== Number(svc.durationMinutes)) {
+          changedFields.push('durationMinutes');
+        }
+
         // Khi không có trường nào thay đổi: không gọi updateService, không ghi AuditLog
         if (changedFields.length === 0) {
           return {
@@ -857,6 +863,7 @@ function createProviderService({ models, config, storageService, clock = () => n
             priceVnd: svc.priceVnd,
             unit: svc.unit,
             slotCapacity: svc.slotCapacity,
+            durationMinutes: svc.durationMinutes,
             isActive: svc.isActive,
             isSample: svc.isSample,
             createdAt: svc.createdAt
@@ -870,7 +877,8 @@ function createProviderService({ models, config, storageService, clock = () => n
           categoryLabel: newLabel,
           priceVnd: value.priceVnd !== undefined ? Number(value.priceVnd) : svc.priceVnd,
           unit: value.unit !== undefined ? value.unit : svc.unit,
-          slotCapacity: value.slotCapacity !== undefined ? Number(value.slotCapacity) : svc.slotCapacity
+          slotCapacity: value.slotCapacity !== undefined ? Number(value.slotCapacity) : svc.slotCapacity,
+          durationMinutes: value.durationMinutes !== undefined ? Number(value.durationMinutes) : svc.durationMinutes
         };
 
         await memberModel.updateService(tx, serviceId, merged);

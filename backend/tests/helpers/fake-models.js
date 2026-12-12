@@ -185,7 +185,7 @@ function createFakeModels() {
       providerRatingAvg: sum.avg,
       providerRatingCount: sum.count,
       name: sv.name, description: sv.description || '', priceVnd: sv.priceVnd, unit: sv.unit,
-      isSample: sv.isSample, slotCapacity: sv.slotCapacity
+      isSample: sv.isSample, slotCapacity: sv.slotCapacity, durationMinutes: sv.durationMinutes || 30
     };
   };
 
@@ -944,6 +944,7 @@ function createFakeModels() {
           priceVnd: x.priceVnd,
           unit: x.unit,
           slotCapacity: x.slotCapacity,
+          durationMinutes: x.durationMinutes || 30,
           isActive: x.active !== false,
           isSample: Boolean(x.isSample),
           createdAt: x.createdAt
@@ -970,6 +971,7 @@ function createFakeModels() {
           priceVnd: x.priceVnd,
           unit: x.unit,
           slotCapacity: x.slotCapacity,
+          durationMinutes: x.durationMinutes || 30,
           isActive: x.active !== false,
           isSample: Boolean(x.isSample),
           createdAt: x.createdAt
@@ -998,6 +1000,7 @@ function createFakeModels() {
           priceVnd: service.priceVnd,
           unit: service.unit,
           slotCapacity: service.slotCapacity,
+          durationMinutes: service.durationMinutes || 30,
           active: Boolean(service.isActive),
           isSample: Boolean(service.isSample),
           createdAt: service.createdAt instanceof Date ? service.createdAt.toISOString() : service.createdAt || tick()
@@ -1013,6 +1016,7 @@ function createFakeModels() {
           x.priceVnd = fields.priceVnd;
           x.unit = fields.unit;
           x.slotCapacity = fields.slotCapacity;
+          if (fields.durationMinutes !== undefined) x.durationMinutes = fields.durationMinutes;
         }
       },
       async setServiceActive(tx, serviceId, isActive) {
@@ -2121,8 +2125,8 @@ function createFakeModels() {
         { id: 'clinic-a', name: 'Phòng khám A', area: 'Quận 1', type: 'clinic', isSample: true },
         { id: 'spa-a', name: 'Spa A', area: 'Thảo Điền', type: 'spa', isSample: true });
       s.services.push(
-        { id: 'medical-general', providerId: 'clinic-a', category: 'medical', categoryLabel: 'Khám & điều trị', name: 'Khám tổng quát', priceVnd: 250000, unit: 'lượt khám', slotCapacity: 2, isSample: true },
-        { id: 'spa-combo', providerId: 'spa-a', category: 'grooming', categoryLabel: 'Spa', name: 'Combo spa', priceVnd: 320000, unit: 'combo', slotCapacity: 1, isSample: true },
+        { id: 'medical-general', providerId: 'clinic-a', category: 'medical', categoryLabel: 'Khám & điều trị', name: 'Khám tổng quát', priceVnd: 250000, unit: 'lượt khám', slotCapacity: 2, durationMinutes: 45, isSample: true },
+        { id: 'spa-combo', providerId: 'spa-a', category: 'grooming', categoryLabel: 'Spa', name: 'Combo spa', priceVnd: 320000, unit: 'combo', slotCapacity: 1, durationMinutes: 30, isSample: true },
         { id: 'retired', providerId: 'spa-a', category: 'grooming', categoryLabel: 'Spa', name: 'Dịch vụ ngừng', priceVnd: 1, unit: 'x', slotCapacity: 1, isSample: true, active: false });
     },
     async addStaff(role, { id, email, phone, passwordHash, fullName = 'Bác sĩ Test' }) {
