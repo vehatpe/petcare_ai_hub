@@ -36,7 +36,8 @@ const EXPECTED_HASHES = {
   'database/migrations/025_Booking_Reminders.sql': 'a631d891ed67552a6c4c36650385d5727985a4819ef268d441cfe68b5733d9f5',
   'database/migrations/026_Slot_Grid_90.sql': '5f8d0e1742d5e7289e2317558bb375535ddab42be29ef43ac566ca595836bff7',
   'database/migrations/027_Remove_Emergency.sql': 'f37186b3561411096bd8865cba5be78077e641d2e1674cade6f3aa70a46d16cd',
-  'database/migrations/028_Service_Duration.sql': '3161ab1d6ecf1ac810120b14bd517e890f197c124250f8988f2b258745ef63de'
+  'database/migrations/028_Service_Duration.sql': '3161ab1d6ecf1ac810120b14bd517e890f197c124250f8988f2b258745ef63de',
+  'database/migrations/029_Drop_Vet_Slot_Unique.sql': '800fe576c027b1569ad30261af708ab26cba008a5efd00a19e8785a538117cc9'
 };
 
 function computeChecksum(filePath) {
