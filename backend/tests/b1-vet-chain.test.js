@@ -93,8 +93,8 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
 
     // Global vet_slot_taken
     state.bookings.push(
-      { id: '44444444-4444-4444-8444-444444444441', code: 'BK-1', providerId: 'p-1', vetId: vet1.id, date: '2026-12-05', time: '08:30', status: 'confirmed', petName: 'Miu', serviceName: 'Kham', priceVnd: 100000 },
-      { id: '44444444-4444-4444-8444-444444444442', code: 'BK-2', providerId: 'p-1', vetId: null, date: '2026-12-05', time: '08:30', status: 'confirmed', petName: 'Lu', serviceName: 'Kham', priceVnd: 100000 }
+      { id: '44444444-4444-4444-8444-444444444441', code: 'BK-1', providerId: 'p-1', vetId: vet1.id, date: '2026-12-05', time: '08:30', durationMinutes: 60, status: 'confirmed', petName: 'Miu', serviceName: 'Kham', priceVnd: 100000 },
+      { id: '44444444-4444-4444-8444-444444444442', code: 'BK-2', providerId: 'p-1', vetId: null, date: '2026-12-05', time: '08:30', durationMinutes: 45, status: 'confirmed', petName: 'Lu', serviceName: 'Kham', priceVnd: 100000 }
     );
     const assignClash = await request(app, 'PATCH', '/api/v1/bookings/44444444-4444-4444-8444-444444444442/vet', { vetId: vet1.id }, p1Tok);
     assert.equal(assignClash.status, 409);

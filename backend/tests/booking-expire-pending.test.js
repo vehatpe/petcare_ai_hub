@@ -27,7 +27,7 @@ async function world() {
   state.providers.push({ id: 'x-b1', name: 'Chi nhánh Một', area: 'Quận 1', type: 'clinic', isActive: true, isSample: false });
   state.services.push({
     id: 'xsv-b1', providerId: 'x-b1', category: 'medical', categoryLabel: 'Khám & điều trị', name: 'Khám tổng quát',
-    priceVnd: 100000, unit: 'lượt', slotCapacity: 1, isSample: false, active: true
+    priceVnd: 100000, unit: 'lượt', slotCapacity: 1, durationMinutes: 90, isSample: false, active: true
   });
   let seq = 0;
   const mkUser = (role, providerId, extra = {}) => {

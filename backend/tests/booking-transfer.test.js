@@ -31,7 +31,7 @@ async function setup() {
   );
   const mkSvc = (id, providerId, extra = {}) => ({
     id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name: `Khám ${id}`,
-    priceVnd: 100000, unit: 'lượt', slotCapacity: 2, isSample: false, active: true, ...extra
+    priceVnd: 100000, unit: 'lượt', slotCapacity: 2, durationMinutes: 90, isSample: false, active: true, ...extra
   });
   state.services.push(
     mkSvc('sv-root', 't-root', { priceVnd: 100000 }),
@@ -94,7 +94,7 @@ test('B3c transfer-options: điều kiện + danh sách chi nhánh', async (t) =
   assert.deepEqual(b1.services.map((s) => s.id), ['sv-b1']); // dịch vụ ngừng bị loại
   // Không lộ dữ liệu ngoài phạm vi: chỉ các khóa công khai
   assert.deepEqual(Object.keys(b1).sort(), ['area', 'isCurrent', 'name', 'providerId', 'services']);
-  assert.deepEqual(Object.keys(b1.services[0]).sort(), ['category', 'id', 'name', 'priceVnd', 'unit']);
+  assert.deepEqual(Object.keys(b1.services[0]).sort(), ['category', 'durationMinutes', 'id', 'name', 'priceVnd', 'unit']);
 
   // Từ chi nhánh con: gốc và anh em đều là đích hợp lệ
   const c2 = await newCust();
@@ -327,8 +327,12 @@ test('B3c transfer-branch: đầy chỗ, bác sĩ bận, thú cưng trùng giờ
   const vb = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '08:30', preferredVetId: users.vetB1.id });
   assert.equal(vb.status, 409);
   assert.equal(vb.body.code, 'vet_slot_taken');
-  // Không chọn bác sĩ vẫn chuyển được ở cùng khung giờ
-  const okNoVet = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '08:30' });
+  // SLOT-B: không chọn bác sĩ vẫn phải còn phút trong quỹ bác sĩ của cơ sở đích; bác sĩ duy nhất đã kín khung → 409 (full).
+  const noVetFull = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '08:30' });
+  assert.equal(noVetFull.status, 409);
+  assert.ok(noVetFull.body.errors && noVetFull.body.errors.time);
+  // Khung khác còn phút → chuyển được khi không chọn bác sĩ
+  const okNoVet = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '10:00' });
   assert.equal(okNoVet.status, 200, JSON.stringify(okNoVet.body));
   assert.equal(okNoVet.data.preferredVet, null);
 
@@ -372,4 +376,27 @@ test('B3c: provider overview đếm theo cơ sở hiện tại sau khi chuyển'
   assert.equal((await xfer(c, id, { serviceId: 'sv-b1', date: d(3), time: '07:00' })).status, 200);
   assert.notEqual(await total(users.provRoot), rootBefore);
   assert.notEqual(await total(users.provB1), b1Before);
+});
+
+test('SLOT-B chuyển chi nhánh: cập nhật thời lượng theo dịch vụ ĐÍCH; khung kín theo phút (quỹ bác sĩ đích) bị từ chối', async (t) => {
+  const { app, state, d, newCust, book, xfer } = await setup();
+  t.after(() => app.close());
+  state.services.find((x) => x.id === 'sv-b1').durationMinutes = 45;
+  const day = d(6);
+  const holder = await newCust();
+  assert.equal((await book(holder, 'sv-b1', day, '10:00')).status, 201); // 45 phút chưa gán bác sĩ ở chi nhánh đích
+  const c = await newCust();
+  const id = (await book(c, 'sv-root', d(3), '07:00')).data.id;
+  assert.equal(state.bookings.find((x) => x.id === id).durationMinutes, 90, 'thời lượng gốc theo dịch vụ nguồn');
+  const moved = await xfer(c, id, { serviceId: 'sv-b1', date: day, time: '10:00' });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal(moved.data.durationMinutes, 45, 'DurationMinutes đổi theo dịch vụ đích');
+  assert.equal(state.bookings.find((x) => x.id === id).durationMinutes, 45);
+  // bác sĩ duy nhất của chi nhánh đích chỉ còn 0 phút trong khung → lịch thứ ba bị từ chối
+  const c3 = await newCust();
+  const id3 = (await book(c3, 'sv-root', d(3), '07:00')).data.id;
+  const full = await xfer(c3, id3, { serviceId: 'sv-b1', date: day, time: '10:00' });
+  assert.equal(full.status, 409);
+  assert.ok(full.body.errors && full.body.errors.time);
+  assert.equal(state.bookings.find((x) => x.id === id3).providerId, 't-root', 'lịch không bị đổi khi bị từ chối');
 });

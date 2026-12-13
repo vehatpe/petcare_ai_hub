@@ -78,7 +78,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   );
   const mkSvc = (id, providerId, extra = {}) => ({
     id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name: `Khám ${id}`,
-    priceVnd: 100000, unit: 'lượt', slotCapacity: 2, isSample: false, active: true, ...extra
+    priceVnd: 100000, unit: 'lượt', slotCapacity: 2, durationMinutes: 90, isSample: false, active: true, ...extra
   });
   state.services.push(
     mkSvc('x-sv-root', 'x-root', { priceVnd: 100000 }),
@@ -448,7 +448,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     pressDialog(page, 0, 'ok');
     await page.settle(800);
 
-    const msg = 'Bác sĩ đã có lịch hẹn vào khung giờ này. Vui lòng chọn bác sĩ hoặc khung giờ khác.';
+    const msg = 'Bác sĩ đã kín khung giờ này, vui lòng chọn khung khác hoặc bác sĩ khác.';
     assert.equal(panelCount(page), 1);
     assert.ok(html(page).includes(msg), 'thông điệp server trong bảng');
     assert.ok(page.getCalls('GET', '/services/x-sv-b1/vets').length > vetsBefore, 'vets tải lại');

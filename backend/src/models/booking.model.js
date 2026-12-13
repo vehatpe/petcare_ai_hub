@@ -1,7 +1,7 @@
 'use strict';
 const { T, lc, iso, isUniqueViolation, acquireVetLock } = require('./db');
-const { conflict } = require('../utils/errors');
-const { HELD_VET_SQL, ACTIVE_HOLD_SQL, AWAITING_VET_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
+const { HELD_VET_EQ_SQL, ETA_APPLY_SQL, ETA_COLUMNS_SQL, AWAITING_VET_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
+const { decideBooking, etaFromAhead, fits } = require('../utils/slot-budget');
 
 // Bản ghi chuyển MỚI NHẤT + số lần chuyển của lịch (alias bảng: bt / tcnt / lt / fp để tránh cột mơ hồ).
 const TRANSFER_APPLY = `
@@ -26,7 +26,7 @@ const SELECT = `
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CancelReason,
          b.CreatedAt, p.IsSample AS ProviderIsSample, p.IsActive AS ProviderIsActive, p.Phone AS ProviderPhone,
-         b.HealthDeclaration, b.HealthNotes,
+         b.HealthDeclaration, b.HealthNotes, b.DurationMinutes,${ETA_COLUMNS_SQL},
          CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS AwaitingVet,
          pv.FullName AS PreferredVetName,
          rv.ReviewId, rv.Rating AS ReviewRating, rv.Comment AS ReviewComment, rv.CreatedAt AS ReviewCreatedAt,
@@ -37,7 +37,8 @@ const SELECT = `
   LEFT JOIN dbo.Providers p ON b.ProviderId = p.ProviderId
   LEFT JOIN dbo.Users pv ON pv.UserId = b.PreferredVetId
   LEFT JOIN dbo.Reviews rv ON rv.BookingId = b.BookingId
-  ${TRANSFER_APPLY}`;
+  ${TRANSFER_APPLY}
+  ${ETA_APPLY_SQL}`;
 
 // Điều kiện dùng chung (alias `b`, tham số `@today`): thẻ "Cần ghi bệnh án" của /vet/overview và `record=needed`.
 const NO_RECORD_SQL = 'NOT EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId)';
@@ -61,6 +62,9 @@ const mapCustomer = (r) => r && ({
   priceVnd: r.PriceVnd,
   date: r.BookingDate,
   time: r.BookingTime,
+  // SLOT-B: thời lượng đã chụp lúc đặt + thứ tự trong làn + giờ dự kiến có mặt (ước tính, tính khi đọc, không lưu).
+  durationMinutes: Number(r.DurationMinutes) || null,
+  ...etaFromAhead(r.BookingTime, r.QueueAhead, r.QueueMinutes),
   notes: r.Notes,
   // F-6: khách chủ lịch (mọi truy vấn dùng mapCustomer đều lọc theo chủ sở hữu) được xem lại ghi chú của chính mình.
   healthDeclaration: Boolean(r.HealthDeclaration),
@@ -138,6 +142,8 @@ const mapProvider = (r) => r && ({
   code: r.BookingCode,
   date: r.BookingDate,
   time: r.BookingTime,
+  durationMinutes: Number(r.DurationMinutes) || null,
+  ...etaFromAhead(r.BookingTime, r.QueueAhead, r.QueueMinutes),
   status: r.Status,
   serviceName: r.ServiceName,
   priceVnd: r.PriceVnd,
@@ -171,6 +177,8 @@ const mapVet = (r) => r && ({
   code: r.BookingCode,
   date: r.BookingDate,
   time: r.BookingTime,
+  durationMinutes: Number(r.DurationMinutes) || null,
+  ...etaFromAhead(r.BookingTime, r.QueueAhead, r.QueueMinutes),
   status: r.Status,
   serviceName: r.ServiceName,
   petId: lc(r.PetId) || null,
@@ -187,7 +195,7 @@ const PROVIDER_SELECT = `
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledBy, b.CancelReason, b.CreatedAt,
          pt.Species AS PetSpecies, sv.Category AS ServiceCategory,
-         b.HealthDeclaration, b.HealthNotes,
+         b.HealthDeclaration, b.HealthNotes, b.DurationMinutes,${ETA_COLUMNS_SQL},
          CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS AwaitingVet,
          CASE WHEN ${NEEDS_REASSIGN_SQL('b')} THEN 1 ELSE 0 END AS NeedsReassign,
          ${NEEDS_REASSIGN_REASON_SQL('b')} AS ReassignReason,
@@ -202,7 +210,87 @@ const PROVIDER_SELECT = `
   INNER JOIN dbo.Users u ON b.UserId = u.UserId
   LEFT JOIN dbo.Users v ON b.VetId = v.UserId
   LEFT JOIN dbo.Users pv ON pv.UserId = b.PreferredVetId
-  ${TRANSFER_APPLY}`;
+  ${TRANSFER_APPLY}
+  ${ETA_APPLY_SQL}`;
+
+// ---------- SLOT-B: truy vấn cộng dồn phút theo khung (mọi tham số có kiểu; UPDLOCK, HOLDLOCK để khóa dải khi nằm trong transaction) ----------
+const ACTIVE_STATUS_SQL = (a = '') => `${a ? `${a}.` : ''}Status IN ('pending','confirmed','completed')`;
+const LOCK_HINT = 'WITH (UPDLOCK, HOLDLOCK)';
+const lcId = (v) => String(v).toLowerCase();
+
+/** Tổng phút các lịch còn hiệu lực của DỊCH VỤ trong khung (kể cả lịch giờ cũ: cộng dồn theo đúng giờ của nó). */
+async function readServiceUsed(q, { serviceId, providerId, date, time, excludeId = null }) {
+  const [row] = await q.query(
+    `SELECT COALESCE(SUM(DurationMinutes), 0) AS Used FROM dbo.Bookings ${LOCK_HINT}
+     WHERE ProviderId = @prov AND ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t
+       AND ${ACTIVE_STATUS_SQL()}${excludeId ? ' AND BookingId <> @self' : ''}`,
+    { prov: [T.vstr(50), providerId], svc: [T.vstr(50), serviceId], d: [T.ymd, date], t: [T.vstr(5), time], ...(excludeId ? { self: [T.guid, excludeId] } : {}) }
+  );
+  return Number(row?.Used) || 0;
+}
+
+/** Hotel: cách đếm CŨ (số lịch không hủy, không cộng phút). */
+async function readServiceCount(q, { serviceId, date, time, excludeId = null }) {
+  const [row] = await q.query(
+    `SELECT COUNT(*) AS N FROM dbo.Bookings ${LOCK_HINT}
+     WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'${excludeId ? ' AND BookingId <> @self' : ''}`,
+    { svc: [T.vstr(50), serviceId], d: [T.ymd, date], t: [T.vstr(5), time], ...(excludeId ? { self: [T.guid, excludeId] } : {}) }
+  );
+  return Number(row?.N) || 0;
+}
+
+/** Tổng phút các lịch còn hiệu lực mà bác sĩ đang GIỮ (VetId, nếu chưa gán thì PreferredVetId) trong khung — TOÀN hệ thống. */
+async function readVetUsed(q, { vetId, date, time, excludeId = null }) {
+  const [row] = await q.query(
+    `SELECT COALESCE(SUM(DurationMinutes), 0) AS Used FROM dbo.Bookings ${LOCK_HINT}
+     WHERE ${HELD_VET_EQ_SQL('', '@vet')} AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t
+       AND ${ACTIVE_STATUS_SQL()}${excludeId ? ' AND BookingId <> @self' : ''}`,
+    { vet: [T.guid, vetId], d: [T.ymd, date], t: [T.vstr(5), time], ...(excludeId ? { self: [T.guid, excludeId] } : {}) }
+  );
+  return Number(row?.Used) || 0;
+}
+
+/**
+ * Quỹ chung của cơ sở cho lịch khám "cơ sở tự sắp xếp": phút đã dùng của TỪNG bác sĩ đủ điều kiện (toàn hệ thống, một truy vấn gom)
+ * và tổng phút lịch y tế của cơ sở trong khung mà chưa có bác sĩ giữ.
+ */
+async function readPool(q, { providerId, date, time, eligibleVetIds, excludeId = null }) {
+  const ids = [...new Set((eligibleVetIds || []).map(lcId))].slice(0, 50);
+  const params = { d: [T.ymd, date], t: [T.vstr(5), time], prov: [T.vstr(50), providerId], ...(excludeId ? { self: [T.guid, excludeId] } : {}) };
+  const names = ids.map((id, i) => { params[`v${i}`] = [T.guid, id]; return `@v${i}`; });
+  const usedRows = await q.query(
+    `SELECT COALESCE(VetId, PreferredVetId) AS HeldVet, COALESCE(SUM(DurationMinutes), 0) AS Used
+     FROM dbo.Bookings ${LOCK_HINT}
+     WHERE BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND ${ACTIVE_STATUS_SQL()}${excludeId ? ' AND BookingId <> @self' : ''}
+       AND (VetId IN (${names.join(', ')}) OR (VetId IS NULL AND PreferredVetId IN (${names.join(', ')})))
+     GROUP BY COALESCE(VetId, PreferredVetId)`,
+    params
+  );
+  const usedBy = new Map(usedRows.map((r) => [lcId(r.HeldVet), Number(r.Used) || 0]));
+  const [un] = await q.query(
+    `SELECT COALESCE(SUM(b.DurationMinutes), 0) AS Used
+     FROM dbo.Bookings b ${LOCK_HINT}
+     JOIN dbo.Services sv ON sv.ServiceId = b.ServiceId AND sv.Category = 'medical'
+     WHERE b.ProviderId = @prov AND b.BookingDate = CAST(@d AS DATE) AND b.BookingTime = @t AND ${ACTIVE_STATUS_SQL('b')}
+       AND b.VetId IS NULL AND b.PreferredVetId IS NULL${excludeId ? ' AND b.BookingId <> @self' : ''}`,
+    { d: params.d, t: params.t, prov: params.prov, ...(excludeId ? { self: params.self } : {}) }
+  );
+  return { eligible: ids.map((id) => ({ vetId: id, usedMinutes: usedBy.get(id) || 0 })), unassignedMinutes: Number(un?.Used) || 0 };
+}
+
+/** Khóa ứng dụng theo tài nguyên (giữ tới hết transaction). false khi hết hạn/bị hủy. */
+async function applock(tx, resource, timeoutMs = 3000) {
+  const rows = await tx.query(
+    `DECLARE @res INT;
+     EXEC @res = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = ${Number(timeoutMs)};
+     SELECT @res AS LockResult;`,
+    { resource: [T.str(255), resource] }
+  );
+  return Number(rows[0]?.LockResult ?? -1) >= 0;
+}
+const vetSlotResource = (vetId, date, time) => `vet:${lcId(vetId)}:${date}:${time}`;
+const medSlotResource = (providerId, date, time) => `medslot:${lcId(providerId)}:${date}:${time}`;
+const svcSlotResource = (providerId, serviceId, date, time) => `svcslot:${lcId(providerId)}:${lcId(serviceId)}:${date}:${time}`;
 
 module.exports = (db) => {
   const audit = require('./audit.model')(db);
@@ -273,22 +361,75 @@ module.exports = (db) => {
     async getById(id) {
       return mapCustomer((await db.query(`${SELECT} WHERE b.BookingId = @id`, { id: [T.guid, id] }))[0]);
     },
-    async countBySlot(serviceId, date) {
+    /**
+     * SLOT-B: số phút đã dùng (lịch còn hiệu lực) và số lịch không hủy của một dịch vụ, gom theo khung — MỘT truy vấn.
+     * Trả { [time]: { minutes, count } }. `count` chỉ dùng cho hotel (đếm theo SlotCapacity).
+     */
+    async usedBySlot(serviceId, date) {
       const rows = await db.query(
-        `SELECT BookingTime, COUNT(*) AS n FROM dbo.Bookings
-         WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND Status <> 'cancelled' GROUP BY BookingTime`,
+        `SELECT BookingTime,
+                COALESCE(SUM(CASE WHEN ${ACTIVE_STATUS_SQL()} THEN DurationMinutes ELSE 0 END), 0) AS Minutes,
+                SUM(CASE WHEN Status <> 'cancelled' THEN 1 ELSE 0 END) AS N
+         FROM dbo.Bookings
+         WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE)
+         GROUP BY BookingTime`,
         { svc: [T.vstr(50), serviceId], d: [T.ymd, date] });
-      return Object.fromEntries(rows.map((r) => [r.BookingTime, r.n]));
+      return Object.fromEntries(rows.map((r) => [r.BookingTime, { minutes: Number(r.Minutes) || 0, count: Number(r.N) || 0 }]));
+    },
+    /**
+     * SLOT-B: phút bác sĩ đang giữ theo khung trong một ngày (toàn hệ thống), cho nhiều bác sĩ — MỘT truy vấn.
+     * Trả Map<vetId(lowercase), { [time]: minutes }>.
+     */
+    async vetUsedBySlot(vetIds, date) {
+      const ids = [...new Set((vetIds || []).map(lcId))].slice(0, 50);
+      const out = new Map(ids.map((id) => [id, {}]));
+      if (!ids.length) return out;
+      const params = { d: [T.ymd, date] };
+      const names = ids.map((id, i) => { params[`v${i}`] = [T.guid, id]; return `@v${i}`; });
+      const rows = await db.query(
+        `SELECT COALESCE(VetId, PreferredVetId) AS HeldVet, BookingTime, COALESCE(SUM(DurationMinutes), 0) AS Minutes
+         FROM dbo.Bookings
+         WHERE BookingDate = CAST(@d AS DATE) AND ${ACTIVE_STATUS_SQL()}
+           AND (VetId IN (${names.join(', ')}) OR (VetId IS NULL AND PreferredVetId IN (${names.join(', ')})))
+         GROUP BY COALESCE(VetId, PreferredVetId), BookingTime`,
+        params
+      );
+      for (const r of rows) {
+        const m = out.get(lcId(r.HeldVet));
+        if (m) m[r.BookingTime] = Number(r.Minutes) || 0;
+      }
+      return out;
     },
     async acquireVetSlotLock(tx, vetId, date, time) {
-      const resource = `vet:${String(vetId).toLowerCase()}:${date}:${time}`;
-      const rows = await tx.query(
-        `DECLARE @res INT;
-         EXEC @res = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 3000;
-         SELECT @res AS LockResult;`,
-        { resource: [T.str(255), resource] }
-      );
-      return Number(rows[0]?.LockResult ?? -1) >= 0;
+      return applock(tx, vetSlotResource(vetId, date, time));
+    },
+    /**
+     * SLOT-B: khóa khung theo ĐÚNG thứ tự cố định: (1) khóa bác sĩ [do người gọi lấy trước], (2) khung bác sĩ,
+     * (3) quỹ chung y tế của cơ sở trong khung (chỉ `medical`), (4) làn dịch vụ. Trả false khi một khóa hết hạn.
+     */
+    async acquireSlotLocks(tx, { vetId = null, providerId, serviceId, category, date, time }) {
+      if (vetId && !(await applock(tx, vetSlotResource(vetId, date, time)))) return false;
+      if (category === 'medical' && !(await applock(tx, medSlotResource(providerId, date, time)))) return false;
+      return applock(tx, svcSlotResource(providerId, serviceId, date, time));
+    },
+    /**
+     * SLOT-B (xác nhận / gán bác sĩ): lịch `bookingId` có còn VỪA làn của `vetId` không (loại chính lịch này khỏi tổng).
+     * Chạy trong transaction ĐÃ giữ khóa bác sĩ. Lấy khóa khung theo thứ tự cố định rồi mới đọc.
+     * Trả { ok:true } | { ok:false, reason:'busy'|'not_found'|'vet_slot_taken' }.
+     */
+    async ensureVetLane(tx, { bookingId, vetId, slotMinutes }) {
+      const [f] = await tx.query(
+        `SELECT b.ProviderId, b.ServiceId, CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.DurationMinutes
+         FROM dbo.Bookings b WHERE b.BookingId = @id`, { id: [T.guid, bookingId] });
+      if (!f) return { ok: false, reason: 'not_found' };
+      const locked = await this.acquireSlotLocks(tx, {
+        vetId, providerId: f.ProviderId, serviceId: f.ServiceId, category: 'medical', date: f.BookingDate, time: f.BookingTime
+      });
+      if (!locked) return { ok: false, reason: 'busy' };
+      const used = await readVetUsed(tx, { vetId, date: f.BookingDate, time: f.BookingTime, excludeId: bookingId });
+      return fits({ usedMinutes: used, durationMinutes: Number(f.DurationMinutes), budgetMinutes: slotMinutes })
+        ? { ok: true }
+        : { ok: false, reason: 'vet_slot_taken' };
     },
     /** R1: khóa bác sĩ dùng chung (db.js) — gọi ở ĐẦU transaction, trước mọi UPDLOCK trên Bookings. */
     acquireVetLock: (tx, vetId) => acquireVetLock(tx, vetId),
@@ -303,10 +444,11 @@ module.exports = (db) => {
                 CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status, p.Name AS ProviderName,
                 p.Phone AS ProviderPhone,
                 (SELECT COUNT(*) FROM dbo.Booking_Transfers bt WHERE bt.BookingId = b.BookingId) AS TransferCount,
-                o.Email AS OwnerEmail, o.Status AS OwnerStatus
+                o.Email AS OwnerEmail, o.Status AS OwnerStatus,${ETA_COLUMNS_SQL}
          FROM dbo.Bookings b
          LEFT JOIN dbo.Providers p ON p.ProviderId = b.ProviderId
          LEFT JOIN dbo.Users o ON o.UserId = b.UserId
+         ${ETA_APPLY_SQL}
          WHERE b.BookingId = @id`,
         { id: [T.guid, id] }
       );
@@ -328,38 +470,61 @@ module.exports = (db) => {
         transferCount: Number(r.TransferCount) || 0,
         // R2A: chỉ dùng để gửi email cho khách (cùng một truy vấn với thông báo trong ứng dụng).
         ownerEmail: r.OwnerEmail || null,
-        ownerStatus: r.OwnerStatus || null
+        ownerStatus: r.OwnerStatus || null,
+        // SLOT-B: giờ dự kiến có mặt (ước tính; null khi lịch không còn hiệu lực hoặc là lưu trú) — chỉ nhắc lịch dùng.
+        etaTime: etaFromAhead(r.BookingTime, r.QueueAhead, r.QueueMinutes).etaTime
       };
     },
     /**
-     * `vetGuard(tx)` (R1, chỉ khi có bác sĩ đề nghị): chạy SAU khi đã có khóa bác sĩ, đọc LẠI lịch bác sĩ bằng `tx`
-     * rồi kiểm khung giờ; ném AppError khi bác sĩ không còn nhận khung giờ này. Khóa hết hạn -> { ok:false, reason:'busy' }.
+     * SLOT-B — tạo lịch theo NGÂN SÁCH PHÚT, trong MỘT transaction, thứ tự khóa cố định (tránh deadlock):
+     *  (1) khóa bác sĩ [chỉ khi có bác sĩ đề nghị] → `vetGuard(tx)` đọc lại lịch bác sĩ; (2) khóa khung bác sĩ;
+     *  (3) khóa quỹ chung y tế của cơ sở (medical) rồi khóa làn dịch vụ; (4) kiểm trùng thú cưng;
+     *  (5) làn bác sĩ / quỹ chung; (6) làn dịch vụ (hotel: đếm cũ theo SlotCapacity); (7) INSERT kèm DurationMinutes.
+     * Thời lượng, nhóm và SlotCapacity của dịch vụ được đọc LẠI trong transaction (thời lượng tại thời điểm đặt).
+     * `eligibleVetIds`: bác sĩ đủ điều kiện của khung (service tính; chỉ dùng cho lịch khám KHÔNG chọn bác sĩ).
+     * Callback có thể chạy lại khi deadlock (1205): không ghi trạng thái ngoài `tx`.
      */
-    async create(b, { capacity, vetGuard = null }) {
+    async create(b, { vetGuard = null, eligibleVetIds = [], slotMinutes = 90 } = {}) {
       try {
         return await db.transaction(async (tx) => {
           const p = { svc: [T.vstr(50), b.serviceId], pet: [T.guid, b.petId], d: [T.ymd, b.date], t: [T.vstr(5), b.time] };
           if (b.preferredVetId) {
             if (!(await this.acquireVetLock(tx, b.preferredVetId))) return { ok: false, reason: 'busy' };
             if (vetGuard) await vetGuard(tx);
-            const locked = await this.acquireVetSlotLock(tx, b.preferredVetId, b.date, b.time);
-            if (!locked) return { ok: false, reason: 'vet_slot_taken' };
-            const vetTaken = await this.hasVetSlotConflict(b.preferredVetId, b.date, b.time, null, tx);
-            if (vetTaken) return { ok: false, reason: 'vet_slot_taken' };
+            if (!(await this.acquireVetSlotLock(tx, b.preferredVetId, b.date, b.time))) return { ok: false, reason: 'vet_slot_taken' };
           }
+          const [svc] = await tx.query(
+            'SELECT Category, SlotCapacity, DurationMinutes FROM dbo.Services WHERE ServiceId = @svc', { svc: p.svc });
+          if (!svc) return { ok: false, reason: 'full' };
+          const category = svc.Category;
+          const locked = await this.acquireSlotLocks(tx, { providerId: b.providerId, serviceId: b.serviceId, category, date: b.date, time: b.time });
+          if (!locked) return { ok: false, reason: 'busy' };
           const [clash] = await tx.query(
             `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
              WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'`, p);
           if (clash.n > 0) return { ok: false, reason: 'pet_clash' };
-          const [used] = await tx.query(
-            `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
-             WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'`, p);
-          if (used.n >= capacity) return { ok: false, reason: 'full' };
+
+          const durationMinutes = Number(svc.DurationMinutes);
+          const slot = { date: b.date, time: b.time };
+          const input = { category, durationMinutes, slotMinutes, capacity: Number(svc.SlotCapacity) };
+          if (category === 'hotel') {
+            input.serviceCount = await readServiceCount(tx, { serviceId: b.serviceId, ...slot });
+          } else {
+            input.serviceUsedMinutes = await readServiceUsed(tx, { serviceId: b.serviceId, providerId: b.providerId, ...slot });
+            if (category === 'medical' && b.preferredVetId) {
+              input.preferredVet = { usedMinutes: await readVetUsed(tx, { vetId: b.preferredVetId, ...slot }) };
+            } else if (category === 'medical' && eligibleVetIds.length) {
+              input.pool = await readPool(tx, { providerId: b.providerId, eligibleVetIds, ...slot });
+            }
+          }
+          const verdict = decideBooking(input);
+          if (!verdict.ok) return verdict;
+
           await tx.query(
             `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, PreferredVetId, PetName, ServiceName, ProviderLabel,
-                                       PriceVnd, BookingDate, BookingTime, Notes, Status,
+                                       PriceVnd, BookingDate, BookingTime, Notes, Status, DurationMinutes,
                                        HealthDeclaration, HealthNotes, HealthDeclaredAt)
-             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, @notes, 'pending',
+             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, @notes, 'pending', @dur,
                      @healthDecl, @healthNotes, @healthAt)`,
             {
               ...p, id: [T.guid, b.id], code: [T.vstr(11), b.code], owner: [T.guid, b.ownerId],
@@ -368,6 +533,7 @@ module.exports = (db) => {
               petName: [T.str(40), b.petName],
               svcName: [T.str(200), b.serviceName], provider: [T.str(260), b.providerName], price: [T.int, b.priceVnd],
               notes: [T.str(500), b.notes],
+              dur: [T.int, durationMinutes],
               healthDecl: [T.bit, b.healthDeclaration ? 1 : 0],
               healthNotes: [T.str(500), b.healthDeclaration ? (b.healthNotes || null) : null],
               healthAt: [T.dt, b.healthDeclaration && b.healthDeclaredAt ? new Date(b.healthDeclaredAt) : null]
@@ -440,15 +606,8 @@ module.exports = (db) => {
           SET ${setClauses.join(', ')}
           WHERE BookingId = @id AND Status = @from
         `;
-        let r;
-        try {
-          r = await tx.exec(query, params);
-        } catch (e) {
-          if (isUniqueViolation(e) && /UX_Bookings_Vet_GlobalSlot/.test(e.message)) {
-            throw conflict('Bác sĩ này đã có lịch khác cùng ngày giờ.', undefined, 'vet_slot_taken');
-          }
-          throw e;
-        }
+        // SLOT-B: không còn chỉ mục duy nhất bác sĩ-khung (029); chống vượt phút do `ensureVetLane` dưới khóa bác sĩ + khung.
+        const r = await tx.exec(query, params);
         if (!r.rowsAffected || r.rowsAffected[0] === 0) {
           return null;
         }
@@ -771,7 +930,7 @@ module.exports = (db) => {
       const rows = await runner.query(
         `SELECT tp.ProviderId AS ProviderId, tp.Name AS ProviderName, tp.Area AS ProviderArea,
                 ts.ServiceId AS ServiceId, ts.Name AS ServiceName, ts.Category AS Category,
-                ts.PriceVnd AS PriceVnd, ts.Unit AS Unit
+                ts.PriceVnd AS PriceVnd, ts.Unit AS Unit, ts.DurationMinutes AS DurationMinutes
          FROM dbo.Providers tp
          JOIN dbo.Services ts ON ts.ProviderId = tp.ProviderId
          WHERE COALESCE(tp.ParentProviderId, tp.ProviderId) = @rootId
@@ -786,7 +945,7 @@ module.exports = (db) => {
         if (!byProvider.has(r.ProviderId)) {
           byProvider.set(r.ProviderId, { providerId: r.ProviderId, name: r.ProviderName, area: r.ProviderArea || null, isCurrent: false, services: [] });
         }
-        byProvider.get(r.ProviderId).services.push({ id: r.ServiceId, name: r.ServiceName, category: r.Category, priceVnd: r.PriceVnd, unit: r.Unit });
+        byProvider.get(r.ProviderId).services.push({ id: r.ServiceId, name: r.ServiceName, category: r.Category, priceVnd: r.PriceVnd, unit: r.Unit, durationMinutes: Number(r.DurationMinutes) });
       }
       return [...byProvider.values()];
     },
@@ -794,7 +953,7 @@ module.exports = (db) => {
     async getTransferTarget(serviceId, runner = db) {
       const r = (await runner.query(
         `SELECT ts.ServiceId AS ServiceId, ts.Name AS ServiceName, ts.Category AS Category, ts.PriceVnd AS PriceVnd,
-                ts.SlotCapacity AS SlotCapacity, ts.IsActive AS ServiceIsActive, ts.IsSample AS ServiceIsSample,
+                ts.SlotCapacity AS SlotCapacity, ts.DurationMinutes AS DurationMinutes, ts.IsActive AS ServiceIsActive, ts.IsSample AS ServiceIsSample,
                 tp.ProviderId AS ProviderId, tp.Name AS ProviderName, tp.Area AS ProviderArea,
                 tp.IsActive AS ProviderIsActive, tp.IsSample AS ProviderIsSample,
                 COALESCE(tp.ParentProviderId, tp.ProviderId) AS RootId
@@ -806,31 +965,33 @@ module.exports = (db) => {
       if (!r) return null;
       return {
         serviceId: r.ServiceId, serviceName: r.ServiceName, category: r.Category, priceVnd: r.PriceVnd,
-        slotCapacity: r.SlotCapacity, serviceIsActive: Boolean(r.ServiceIsActive), serviceIsSample: Boolean(r.ServiceIsSample),
+        slotCapacity: r.SlotCapacity, durationMinutes: Number(r.DurationMinutes), serviceIsActive: Boolean(r.ServiceIsActive), serviceIsSample: Boolean(r.ServiceIsSample),
         providerId: r.ProviderId, providerName: r.ProviderName, providerArea: r.ProviderArea || '',
         providerIsActive: Boolean(r.ProviderIsActive), providerIsSample: Boolean(r.ProviderIsSample), rootId: r.RootId
       };
     },
     /**
      * Chuyển lịch trong MỘT transaction. `guard({ctx, target})` do service cung cấp, ném AppError cho mọi lỗi nghiệp vụ
-     * TRƯỚC khi ghi. Trả { ok:false, reason } cho: not_found | target_not_found | pet_clash | full | vet_slot_taken.
+     * TRƯỚC khi ghi. Trả { ok:false, reason } cho: busy | not_found | target_not_found | pet_clash | full | vet_slot_taken.
+     * SLOT-B: thứ tự khóa = bác sĩ → khung bác sĩ → quỹ chung/làn dịch vụ ĐÍCH → hàng lịch (khóa ứng dụng luôn TRƯỚC khóa hàng,
+     * cùng thứ tự với xác nhận/gán bác sĩ). Kiểm phút theo thời lượng dịch vụ ĐÍCH (loại chính lịch này); cập nhật
+     * `DurationMinutes` theo dịch vụ đích. `eligibleVetIdsFor({target, tx})`: bác sĩ đủ điều kiện của cơ sở đích (khi không chọn bác sĩ).
      */
-    async transferBranch({ bookingId, ownerId, toServiceId, date, time, preferredVetId, guard, auditDetail }) {
+    async transferBranch({ bookingId, ownerId, toServiceId, date, time, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90 }) {
       try {
         return await db.transaction(async (tx) => {
-          // R1: khóa bác sĩ TRƯỚC khi UPDLOCK hàng lịch (cùng thứ tự với create/assignVet/confirm) để không deadlock.
           if (preferredVetId && !(await this.acquireVetLock(tx, preferredVetId))) return { ok: false, reason: 'busy' };
+          const target = await this.getTransferTarget(toServiceId, tx);
+          if (target) {
+            if (preferredVetId && !(await this.acquireVetSlotLock(tx, preferredVetId, date, time))) return { ok: false, reason: 'vet_slot_taken' };
+            const locked = await this.acquireSlotLocks(tx, { providerId: target.providerId, serviceId: target.serviceId, category: target.category, date, time });
+            if (!locked) return { ok: false, reason: 'busy' };
+          }
           const ctx = await this.getTransferContext(bookingId, ownerId, tx, true);
           if (!ctx) return { ok: false, reason: 'not_found' };
-          const target = await this.getTransferTarget(toServiceId, tx);
           await guard({ ctx, target, tx });
           if (!target) return { ok: false, reason: 'target_not_found' };
 
-          if (preferredVetId) {
-            const locked = await this.acquireVetSlotLock(tx, preferredVetId, date, time);
-            if (!locked) return { ok: false, reason: 'vet_slot_taken' };
-            if (await this.hasVetSlotConflict(preferredVetId, date, time, bookingId, tx)) return { ok: false, reason: 'vet_slot_taken' };
-          }
           const p = {
             svc: [T.vstr(50), target.serviceId], pet: [T.guid, ctx.petId], d: [T.ymd, date], t: [T.vstr(5), time],
             self: [T.guid, bookingId]
@@ -841,20 +1002,33 @@ module.exports = (db) => {
                WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled' AND BookingId <> @self`, p);
             if (clash.n > 0) return { ok: false, reason: 'pet_clash' };
           }
-          const [used] = await tx.query(
-            `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
-             WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled' AND BookingId <> @self`, p);
-          if (used.n >= target.slotCapacity) return { ok: false, reason: 'full' };
+          const slot = { date, time, excludeId: bookingId };
+          const input = { category: target.category, durationMinutes: target.durationMinutes, slotMinutes, capacity: target.slotCapacity };
+          if (target.category === 'hotel') {
+            input.serviceCount = await readServiceCount(tx, { serviceId: target.serviceId, ...slot });
+          } else {
+            input.serviceUsedMinutes = await readServiceUsed(tx, { serviceId: target.serviceId, providerId: target.providerId, ...slot });
+            if (target.category === 'medical' && preferredVetId) {
+              input.preferredVet = { usedMinutes: await readVetUsed(tx, { vetId: preferredVetId, ...slot }) };
+            } else if (target.category === 'medical' && eligibleVetIdsFor) {
+              const eligibleVetIds = await eligibleVetIdsFor({ target, tx });
+              if (eligibleVetIds.length) input.pool = await readPool(tx, { providerId: target.providerId, eligibleVetIds, ...slot });
+            }
+          }
+          const verdict = decideBooking(input);
+          if (!verdict.ok) return verdict;
 
           await tx.exec(
             `UPDATE dbo.Bookings
              SET ProviderId = @toProvider, ServiceId = @svc, ServiceName = @svcName, ProviderLabel = @label, PriceVnd = @price,
+                 DurationMinutes = @dur,
                  BookingDate = CAST(@d AS DATE), BookingTime = @t, Status = 'pending', VetId = NULL, PreferredVetId = @pref,
                  ConfirmedAt = NULL, ReminderSentAt = NULL, UpdatedAt = SYSUTCDATETIME()
              WHERE BookingId = @self`,
             {
               ...p, toProvider: [T.vstr(50), target.providerId], svcName: [T.str(200), target.serviceName],
               label: [T.str(260), `${target.providerName} (${target.providerArea})`], price: [T.int, target.priceVnd],
+              dur: [T.int, target.durationMinutes],
               pref: [T.guid, preferredVetId || null]
             }
           );
@@ -877,7 +1051,6 @@ module.exports = (db) => {
         });
       } catch (e) {
         if (isUniqueViolation(e) && /UX_Bookings_Pet_Slot/.test(e.message)) return { ok: false, reason: 'pet_clash' };
-        if (isUniqueViolation(e) && /UX_Bookings_Vet_GlobalSlot/.test(e.message)) return { ok: false, reason: 'vet_slot_taken' };
         throw e;
       }
     },
@@ -959,25 +1132,6 @@ module.exports = (db) => {
         bookingId: lc(r.BookingId), ownerId: lc(r.UserId), providerName: r.ProviderName || null, date: r.BookingDate, time: r.BookingTime
       }));
     },
-    async hasVetSlotConflict(vetId, date, time, excludeBookingId, runner = db) {
-      const params = {
-        vetId: [T.guid, vetId],
-        date: [T.ymd, date],
-        time: [T.vstr(5), time]
-      };
-      const excludeSql = excludeBookingId ? ' AND BookingId <> @excludeId' : '';
-      if (excludeBookingId) params.excludeId = [T.guid, excludeBookingId];
-      const rows = await runner.query(
-        `SELECT TOP 1 1 AS Found
-         FROM dbo.Bookings
-         WHERE ${HELD_VET_SQL()} = @vetId
-           AND BookingDate = CAST(@date AS DATE)
-           AND BookingTime = @time
-           AND ${ACTIVE_HOLD_SQL()}${excludeSql}`,
-        params
-      );
-      return rows.length > 0;
-    },
     async listForVet(vetId, filters = {}, { offset = 0, limit = 20 } = {}) {
       const where = ['b.VetId = @vetId'];
       const params = { vetId: [T.guid, vetId] };
@@ -1013,11 +1167,12 @@ module.exports = (db) => {
       const rows = await db.query(
         `SELECT b.BookingId, b.BookingCode, b.PetId, b.PetName, p.Species AS PetSpecies,
                 b.ServiceName, CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime,
-                b.Status, u.FullName AS CustomerName, b.Notes,
+                b.Status, u.FullName AS CustomerName, b.Notes, b.DurationMinutes,${ETA_COLUMNS_SQL},
                 CASE WHEN EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId) THEN 1 ELSE 0 END AS HasMedicalRecord
          FROM dbo.Bookings b
          LEFT JOIN dbo.Pets p ON p.PetId = b.PetId
          LEFT JOIN dbo.Users u ON u.UserId = b.UserId
+         ${ETA_APPLY_SQL}
          WHERE ${where.join(' AND ')}
          ORDER BY b.BookingDate ASC, b.BookingTime ASC, b.BookingId ASC
          OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
@@ -1030,12 +1185,13 @@ module.exports = (db) => {
       const r = (await executor.query(
         `SELECT b.BookingId, b.BookingCode, b.ProviderId, b.PetId, b.PetName, p.Species AS PetSpecies,
                 b.ServiceName, CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime,
-                b.Status, u.FullName AS CustomerName, b.Notes, pr.Name AS ProviderName,
+                b.Status, u.FullName AS CustomerName, b.Notes, pr.Name AS ProviderName, b.DurationMinutes,${ETA_COLUMNS_SQL},
                 CASE WHEN EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId) THEN 1 ELSE 0 END AS HasMedicalRecord
          FROM dbo.Bookings b ${lock}
          LEFT JOIN dbo.Pets p ON p.PetId = b.PetId
          LEFT JOIN dbo.Users u ON u.UserId = b.UserId
          LEFT JOIN dbo.Providers pr ON pr.ProviderId = b.ProviderId
+         ${ETA_APPLY_SQL}
          WHERE b.BookingId = @id AND b.VetId = @vetId`,
         { id: [T.guid, id], vetId: [T.guid, vetId] }
       ))[0];

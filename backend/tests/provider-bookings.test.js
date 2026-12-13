@@ -73,6 +73,7 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
     name: 'Khám B',
     priceVnd: 150000,
     slotCapacity: 3,
+    durationMinutes: 90, // SLOT-B: giữ ngữ nghĩa cũ "một lịch chiếm trọn một làn 90 phút"
     isActive: true
   });
 
@@ -134,8 +135,8 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
 
     const expectedKeys = [
       'awaitingClose', 'awaitingVet', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
-      'customerName', 'customerPhone', 'date', 'expiresAt', 'healthDeclaration', 'healthNotes', 'id', 'needsReassign', 'noShowAt', 'notes',
-      'petName', 'petSpecies', 'preferredVet', 'priceVnd', 'reassignNote', 'reassignReason', 'serviceCategory', 'serviceName', 'status', 'time',
+      'customerName', 'customerPhone', 'date', 'durationMinutes', 'etaTime', 'expiresAt', 'healthDeclaration', 'healthNotes', 'id', 'needsReassign', 'noShowAt', 'notes',
+      'petName', 'petSpecies', 'preferredVet', 'priceVnd', 'queueOrder', 'reassignNote', 'reassignReason', 'serviceCategory', 'serviceName', 'status', 'time',
       'transferredFrom', 'vet'
     ].sort();
     assert.deepEqual(Object.keys(res.data.items[0]).sort(), expectedKeys);

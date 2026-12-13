@@ -74,4 +74,51 @@ function computeEtas(bookingsInLane, slotStartHHmm) {
   return result;
 }
 
-module.exports = { ACTIVE_STATUSES, isActiveStatus, slotBudget, fits, remaining, sumActiveMinutes, computeEtas, addMinutesHHmm };
+/**
+ * SLOT-B — QUYẾT ĐỊNH nhận/từ chối một lịch mới theo ngân sách phút. Hàm THUẦN: model (SQL thật) và fake-models (bộ nhớ)
+ * cùng gọi hàm này, chỉ khác cách thu thập số phút đã dùng.
+ *
+ * Thứ tự kiểm (khớp thứ tự lấy khóa): (5) làn bác sĩ → (6) làn dịch vụ.
+ *  - hotel: đếm số lịch cũ (`serviceCount >= capacity` → 'full'), KHÔNG cộng phút, KHÔNG có làn bác sĩ.
+ *  - medical có bác sĩ đề nghị: quỹ 90 phút RIÊNG của bác sĩ đó trong khung (toàn hệ thống) → hết: 'vet_slot_taken'.
+ *  - medical KHÔNG chọn bác sĩ ("cơ sở sắp xếp") và cơ sở CÓ bác sĩ đủ điều kiện (`pool.eligible` khác rỗng):
+ *      (a) Σ remaining − unassignedMinutes ≥ duration  và  (b) có ít nhất một bác sĩ remaining ≥ duration → không thỏa: 'full'.
+ *    Cơ sở không có bác sĩ đủ điều kiện: bỏ qua bước này (giữ hành vi cũ: vẫn nhận, chỉ bị trần làn dịch vụ).
+ *  - medical/grooming: làn dịch vụ, ngân sách `slotMinutes × capacity` → 'full'.
+ * @param {object} p
+ * @param {'medical'|'grooming'|'hotel'|string} p.category
+ * @param {number} p.durationMinutes thời lượng dịch vụ tại thời điểm đặt
+ * @param {number} p.slotMinutes ngân sách một làn trong một khung (90)
+ * @param {number} p.capacity SlotCapacity của dịch vụ
+ * @param {number} p.serviceUsedMinutes tổng phút các lịch còn hiệu lực của dịch vụ trong khung
+ * @param {number} p.serviceCount số lịch (không hủy) của dịch vụ trong khung — chỉ dùng cho hotel
+ * @param {{usedMinutes:number}|null} p.preferredVet làn bác sĩ đề nghị (null nếu không chọn)
+ * @param {{eligible:Array<{vetId:string,usedMinutes:number}>, unassignedMinutes:number}|null} p.pool quỹ chung khi không chọn bác sĩ
+ * @returns {{ok:true}|{ok:false,reason:'vet_slot_taken'|'full'}}
+ */
+function decideBooking({ category, durationMinutes, slotMinutes, capacity, serviceUsedMinutes = 0, serviceCount = 0, preferredVet = null, pool = null }) {
+  if (category === 'hotel') {
+    return serviceCount >= capacity ? { ok: false, reason: 'full' } : { ok: true };
+  }
+  if (category === 'medical') {
+    if (preferredVet) {
+      if (!fits({ usedMinutes: preferredVet.usedMinutes, durationMinutes, budgetMinutes: slotMinutes })) return { ok: false, reason: 'vet_slot_taken' };
+    } else if (pool && Array.isArray(pool.eligible) && pool.eligible.length > 0) {
+      const lefts = pool.eligible.map((v) => remaining({ usedMinutes: v.usedMinutes, budgetMinutes: slotMinutes }));
+      const total = lefts.reduce((a, b) => a + b, 0);
+      const best = Math.max(...lefts);
+      if (total - Number(pool.unassignedMinutes || 0) < durationMinutes || best < durationMinutes) return { ok: false, reason: 'full' };
+    }
+  }
+  const budget = slotBudget({ slotMinutes, capacity });
+  if (!fits({ usedMinutes: serviceUsedMinutes, durationMinutes, budgetMinutes: budget })) return { ok: false, reason: 'full' };
+  return { ok: true };
+}
+
+/** ETA từ kết quả truy vấn: `ahead` = số lịch còn hiệu lực đứng trước, `minutes` = tổng phút của chúng. null → không có ETA. */
+function etaFromAhead(time, ahead, minutes) {
+  if (ahead === null || ahead === undefined) return { queueOrder: null, etaTime: null };
+  return { queueOrder: Number(ahead) + 1, etaTime: addMinutesHHmm(time, Number(minutes) || 0) };
+}
+
+module.exports = { ACTIVE_STATUSES, isActiveStatus, slotBudget, fits, remaining, sumActiveMinutes, computeEtas, addMinutesHHmm, decideBooking, etaFromAhead };

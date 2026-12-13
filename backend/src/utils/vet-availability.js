@@ -139,7 +139,46 @@ function isVetSlotOpen({ facilitySchedule, vetCustom, vetWeekSlots, vetAbsences 
   return true;
 }
 
+/**
+ * SLOT-B — điều kiện "bác sĩ đang giữ chỗ = @param" viết dạng SARGABLE (tương đương COALESCE(VetId, PreferredVetId) = @param),
+ * để truy vấn dùng được IX_Bookings_Slot_Vet và IX_Bookings_Slot_PreferredVet (migration 028/029).
+ */
+function HELD_VET_EQ_SQL(alias, param) {
+  const p = alias ? `${alias}.` : '';
+  return `(${p}VetId = ${param} OR (${p}VetId IS NULL AND ${p}PreferredVetId = ${param}))`;
+}
+
+/**
+ * SLOT-B — OUTER APPLY tính số lịch còn hiệu lực đứng TRƯỚC lịch `b` trong cùng làn + khung và tổng phút của chúng
+ * (alias kết quả `eta`: Ahead, Minutes). Làn = bác sĩ giữ chỗ (VetId, nếu không thì PreferredVetId); lịch chưa thuộc bác sĩ nào
+ * thì làn = dịch vụ + cơ sở. Thứ tự = (CreatedAt, BookingId). Một truy vấn cho cả danh sách, không N+1.
+ */
+const ETA_APPLY_SQL = `
+  OUTER APPLY (
+    SELECT COUNT(*) AS Ahead, COALESCE(SUM(o.DurationMinutes), 0) AS Minutes
+    FROM dbo.Bookings o
+    WHERE o.BookingDate = b.BookingDate AND o.BookingTime = b.BookingTime
+      AND o.Status IN ('pending','confirmed','completed') AND o.BookingId <> b.BookingId
+      AND (o.CreatedAt < b.CreatedAt OR (o.CreatedAt = b.CreatedAt AND o.BookingId < b.BookingId))
+      AND (
+        (COALESCE(b.VetId, b.PreferredVetId) IS NOT NULL AND COALESCE(o.VetId, o.PreferredVetId) = COALESCE(b.VetId, b.PreferredVetId))
+        OR (COALESCE(b.VetId, b.PreferredVetId) IS NULL AND o.VetId IS NULL AND o.PreferredVetId IS NULL
+            AND o.ProviderId = b.ProviderId AND o.ServiceId = b.ServiceId)
+      )
+  ) eta`;
+/** Cột ETA trong SELECT: null khi lịch không còn hiệu lực hoặc là lưu trú (hotel không tính phút). */
+const ETA_COLUMNS_SQL = `
+  CASE WHEN b.Status IN ('pending','confirmed','completed')
+        AND NOT EXISTS (SELECT 1 FROM dbo.Services es WHERE es.ServiceId = b.ServiceId AND es.Category = 'hotel')
+       THEN eta.Ahead ELSE NULL END AS QueueAhead,
+  CASE WHEN b.Status IN ('pending','confirmed','completed')
+        AND NOT EXISTS (SELECT 1 FROM dbo.Services es WHERE es.ServiceId = b.ServiceId AND es.Category = 'hotel')
+       THEN eta.Minutes ELSE NULL END AS QueueMinutes`;
+
 module.exports = {
+  HELD_VET_EQ_SQL,
+  ETA_APPLY_SQL,
+  ETA_COLUMNS_SQL,
   HELD_VET_SQL,
   ACTIVE_HOLD_SQL,
   isBookingHoldingVet,

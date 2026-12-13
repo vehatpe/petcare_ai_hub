@@ -348,10 +348,11 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
   async function notifyAbsenceAffected(actor, absenceId, input) {
     const rows = await models.vetSchedule.listAffectedBookingsForAbsence(actor.id, input.from, input.to, input.mode, input.slots);
     if (!rows.length) return;
-    const summarize = (list) => ({
-      whenList: list.slice(0, MAX_WHEN_LIST).map((r) => formatWhen(r.date, r.time)),
-      moreCount: Math.max(0, list.length - MAX_WHEN_LIST)
-    });
+    // SLOT-B: một khung có thể có NHIỀU lịch của cùng bác sĩ/khách (cộng dồn phút) -> liệt kê mỗi mốc giờ MỘT lần.
+    const summarize = (list) => {
+      const whens = [...new Set(list.map((r) => formatWhen(r.date, r.time)))];
+      return { whenList: whens.slice(0, MAX_WHEN_LIST), moreCount: Math.max(0, whens.length - MAX_WHEN_LIST) };
+    };
     const group = (keyFn) => {
       const map = new Map();
       for (const r of rows) {
