@@ -132,8 +132,8 @@ async function run() {
     await q(`INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedAt) VALUES (@v, @p, 'active', SYSUTCDATETIME())`,
       { v: [sql.UniqueIdentifier, users.facVet.id], p: [sql.VarChar(50), pA] });
     for (const [sid, pid] of [[svcA, pA], [svcB, pB]]) {
-      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
-               VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 1)`, { id: [sql.VarChar(50), sid], pid: [sql.VarChar(50), pid] });
+      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive)
+               VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 90, 1)`, { id: [sql.VarChar(50), sid], pid: [sql.VarChar(50), pid] });
     }
     const login = async (email) => (await api('POST', '/auth/login', { body: { identifier: email, password: pw } })).data?.token;
     const tok = {};

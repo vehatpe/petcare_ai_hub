@@ -143,8 +143,8 @@ async function run() {
       [svc.b2spa, pB2, 'grooming', 90000, 3], [svc.other, pOther, 'medical', 100000, 3]
     ];
     for (const [sid, pid, cat, price, cap] of svcRows) {
-      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
-               VALUES (@id, @pid, @cat, N'Nhãn', N'Dịch vụ Smoke', @price, N'lần', @cap, 1)`, {
+      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive)
+               VALUES (@id, @pid, @cat, N'Nhãn', N'Dịch vụ Smoke', @price, N'lần', @cap, 90, 1)`, {
         id: [sql.VarChar(50), sid], pid: [sql.VarChar(50), pid], cat: [sql.VarChar(30), cat], price: [sql.Int, price], cap: [sql.Int, cap]
       });
     }

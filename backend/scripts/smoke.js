@@ -266,8 +266,13 @@ async function main() {
     // Query actual slotCapacity from catalog
     // In database, services have default SlotCapacity = 3.
     // Create pets and book until capacity is reached, then next must fail with 409.
+    // SLOT-B: khung được lấp đầy theo PHÚT (SlotCapacity × 90 phút / thời lượng dịch vụ), không còn là 3 lịch cố định.
+    const capSlotInfo = (await api('GET', `/services/${targetService.id}/slots?date=${testDate}`)).body.data.find((s) => s.time === '17:00');
+    const capNeeded = Number.isFinite(Number(capSlotInfo?.remainingMinutes)) && Number(targetService.durationMinutes) > 0
+      ? Math.ceil(Number(capSlotInfo.remainingMinutes) / Number(targetService.durationMinutes))
+      : 3; // dịch vụ lưu trú (không tính phút) vẫn theo SlotCapacity mặc định 3
     const capacityPets = [];
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= capNeeded; i++) {
       const p = await api('POST', '/pets', {
         token,
         body: { name: `CapPet${i}`, species: 'cat', sex: 'female', birthDate: '2024-01-01' }
@@ -288,9 +293,9 @@ async function main() {
       });
       if (bRes.body.data?.id) { createdBookingIds.push(bRes.body.data.id); capBooked += 1; }
     }
-    record('11-setup. filled slot capacity (3 bookings)', capBooked === 3, `${capBooked}/3 booked, ${capacityPets.length}/3 pets created`);
+    record(`11-setup. filled slot capacity (${capNeeded} bookings)`, capBooked === capNeeded, `${capBooked}/${capNeeded} booked, ${capacityPets.length}/${capNeeded} pets created`);
 
-    // Now slot is full (3/3). Next booking with Pet 1 must return 409 conflict (full)
+    // Now slot is full. Next booking with Pet 1 must return 409 conflict (full)
     const bookFullRes = await api('POST', '/bookings', {
       token,
       body: {

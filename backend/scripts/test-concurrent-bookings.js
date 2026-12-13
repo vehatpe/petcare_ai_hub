@@ -78,8 +78,8 @@ async function main() {
 
     console.log('Dispatching 2 simultaneous booking transactions for the same pet at the exact same slot...');
     const [res1, res2] = await Promise.all([
-      models.bookings.create(bookingPayload1, { capacity: 3 }),
-      models.bookings.create(bookingPayload2, { capacity: 3 })
+      models.bookings.create(bookingPayload1, { slotMinutes: 90 }),
+      models.bookings.create(bookingPayload2, { slotMinutes: 90 })
     ]);
 
     console.log('Transaction 1 result:', res1);

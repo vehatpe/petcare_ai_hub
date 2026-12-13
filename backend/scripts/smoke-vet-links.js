@@ -104,9 +104,12 @@ async function run() {
         assert.ok(r.recordset[0].oid, `Missing table ${tbl}`);
       }
       const idx = await pool.request().query(
-        `SELECT 1 AS ok FROM sys.indexes WHERE name = 'UX_Bookings_Vet_GlobalSlot' AND object_id = OBJECT_ID('dbo.Bookings')`
+        `SELECT 1 AS ok FROM sys.indexes WHERE name = 'IX_Bookings_Slot_Vet' AND object_id = OBJECT_ID('dbo.Bookings')`
       );
-      assert.ok(idx.recordset.length > 0, 'Missing UX_Bookings_Vet_GlobalSlot');
+      assert.ok(idx.recordset.length > 0, 'Missing IX_Bookings_Slot_Vet');
+      // SLOT-B (migration 029): chỉ mục duy nhất bác sĩ-khung đã bị BỎ (cộng dồn phút thay cho một-bác-sĩ-một-khung).
+      const oldUx = await pool.request().query(`SELECT 1 AS ok FROM sys.indexes WHERE name = 'UX_Bookings_Vet_GlobalSlot' AND object_id = OBJECT_ID('dbo.Bookings')`);
+      assert.equal(oldUx.recordset.length, 0, 'UX_Bookings_Vet_GlobalSlot phải đã bị bỏ bởi migration 029');
     });
 
     // (b) Backfill: mọi vet có ProviderId đều có dòng Vet_Facilities
@@ -147,8 +150,8 @@ async function run() {
       await pool.request()
         .input('id', sql.VarChar(50), sid)
         .input('pid', sql.VarChar(50), pid)
-        .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
-                VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 1)`);
+        .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive)
+                VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 90, 1)`);
     }
 
     const login = async (u) => (await api('POST', '/auth/login', { body: { identifier: u.email, password: pw } })).data?.token;
