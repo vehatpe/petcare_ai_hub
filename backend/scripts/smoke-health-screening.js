@@ -16,7 +16,8 @@ const { createSqlModels } = require('../src/models');
 const { createApp } = require('../src/app');
 const { todayInTz, addDays } = require('../src/utils/time');
 
-const T = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+const { TIME_SLOTS } = require('../src/utils/time-slots');
+const T = [...TIME_SLOTS]; // SLOT-0: lưới 6 khung × 90 phút
 const DECL_MSG = 'Vui lòng xác nhận tình trạng sức khỏe của thú cưng trước khi đặt lịch này.';
 const NOTE = 'Bác sĩ đã báo vắng vào thời gian này';
 const XSS = '<img src=x onerror=alert(1)>';
@@ -80,7 +81,7 @@ async function run() {
   const pB = `smoke-hs-b-${tag}`;
   const pBr = `smoke-hs-br-${tag}`; // chi nhánh của pA (chuyển chi nhánh)
   const providerIds = [pBr, pA, pB]; // chi nhánh xóa trước cơ sở gốc
-  const svc = { med: `smoke-hs-med-${tag}`, groom: `smoke-hs-gro-${tag}`, hotel: `smoke-hs-hot-${tag}`, emg: `smoke-hs-emg-${tag}`, groomBr: `smoke-hs-grb-${tag}` };
+  const svc = { med: `smoke-hs-med-${tag}`, groom: `smoke-hs-gro-${tag}`, hotel: `smoke-hs-hot-${tag}`, groomBr: `smoke-hs-grb-${tag}` };
   const pw = 'SmokePass123!';
   const mkU = (k, role, pid, n) => ({ id: crypto.randomUUID(), email: `smoke_hs_${k}_${tag}@example.com`, phone: `0${n}${suffix}`, role, pid, name: `Smoke HS ${k}` });
   const users = {
@@ -122,7 +123,7 @@ async function run() {
       await q(`INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedAt) VALUES (@v, @p, 'active', SYSUTCDATETIME())`,
         { v: [sql.UniqueIdentifier, v.id], p: [sql.VarChar(50), pA] });
     }
-    for (const [sid, pid, cat] of [[svc.med, pA, 'medical'], [svc.groom, pA, 'grooming'], [svc.hotel, pA, 'hotel'], [svc.emg, pA, 'emergency'], [svc.groomBr, pBr, 'grooming']]) {
+    for (const [sid, pid, cat] of [[svc.med, pA, 'medical'], [svc.groom, pA, 'grooming'], [svc.hotel, pA, 'hotel'], [svc.groomBr, pBr, 'grooming']]) {
       await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
                VALUES (@id, @pid, @cat, N'Nhãn', N'Dịch vụ Smoke HS', 100000, N'lần', 5, 1)`, {
         id: [sql.VarChar(50), sid], pid: [sql.VarChar(50), pid], cat: [sql.VarChar(30), cat]
@@ -185,14 +186,14 @@ async function run() {
       );
     });
 
-    // (c) hotel + medical + emergency
-    await step('c. hotel tương tự; medical/emergency bỏ qua khai báo (gửi true vẫn lưu 0/NULL)', async () => {
+    // (c) hotel + medical
+    await step('c. hotel tương tự; medical bỏ qua khai báo (gửi true vẫn lưu 0/NULL)', async () => {
       assert.equal((await book(tok.cust, pet, svc.hotel, day(1), T[1], {})).status, 422);
       const h = await book(tok.cust, pet, svc.hotel, day(1), T[1], { healthDeclaration: true });
       assert.equal(h.status, 201, JSON.stringify(h.body));
       h1 = h.data;
       assert.equal(h1.healthNotes, null);
-      for (const [sid, t] of [[svc.med, T[2]], [svc.emg, T[3]]]) {
+      for (const [sid, t] of [[svc.med, T[2]]]) {
         const r = await book(tok.cust, pet, sid, day(1), t, { healthDeclaration: true, healthNotes: 'bỏ qua' });
         assert.equal(r.status, 201, JSON.stringify(r.body));
         assert.equal(r.data.healthDeclaration, false);
@@ -313,7 +314,7 @@ async function run() {
       const ok = await book(tok.cust, pet2, svc.med, day(3), T[5], { preferredVetId: users.vet1.id });
       assert.equal(ok.status, 201, JSON.stringify(ok.body));
       // dữ liệu cũ: ép PreferredVetId vào lịch grooming rồi xác nhận -> KHÔNG tự gán
-      const legacy = (await must(book(tok.cust, pet2, svc.groom, day(3), T[6], { healthDeclaration: true }))).id;
+      const legacy = (await must(book(tok.cust, pet2, svc.groom, day(4), T[0], { healthDeclaration: true }))).id;
       await q('UPDATE dbo.Bookings SET PreferredVetId = @v WHERE BookingId = @id', { v: [sql.UniqueIdentifier, users.vet1.id], id: [sql.UniqueIdentifier, legacy] });
       await must(api('PATCH', `/bookings/${legacy}/confirm`, { token: tok.provA }));
       assert.equal((await dbBooking(legacy)).VetId, null);

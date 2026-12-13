@@ -10,12 +10,12 @@ describe('S40: isAwaitingClose & vet complete', () => {
   it('isAwaitingClose truth table', () => {
     const clock = () => new Date('2026-12-03T03:00:00.000Z'); // 10:00 +07:00
     const tz = 'Asia/Ho_Chi_Minh';
-    assert.equal(isAwaitingClose({ status: 'confirmed', date: '2026-12-03', time: '09:30' }, clock, tz), true);
+    assert.equal(isAwaitingClose({ status: 'confirmed', date: '2026-12-03', time: '08:30' }, clock, tz), true);
     assert.equal(isAwaitingClose({ status: 'confirmed', date: '2026-12-03', time: '10:00' }, clock, tz), true);
     assert.equal(isAwaitingClose({ status: 'confirmed', date: '2026-12-03', time: '10:01' }, clock, tz), false);
-    assert.equal(isAwaitingClose({ status: 'confirmed', date: '2026-12-04', time: '08:30' }, clock, tz), false);
-    assert.equal(isAwaitingClose({ status: 'pending', date: '2026-12-03', time: '08:30' }, clock, tz), false);
-    assert.equal(isAwaitingClose({ status: 'completed', date: '2026-12-03', time: '08:30' }, clock, tz), false);
+    assert.equal(isAwaitingClose({ status: 'confirmed', date: '2026-12-04', time: '07:00' }, clock, tz), false);
+    assert.equal(isAwaitingClose({ status: 'pending', date: '2026-12-03', time: '07:00' }, clock, tz), false);
+    assert.equal(isAwaitingClose({ status: 'completed', date: '2026-12-03', time: '07:00' }, clock, tz), false);
   });
 
   it('vet complete lifecycle, privacy, overview, filter, and concurrency', async (t) => {
@@ -58,10 +58,10 @@ describe('S40: isAwaitingClose & vet complete', () => {
       assert.equal(r.status, 201, JSON.stringify(r.body));
       return r.data.id;
     }
-    const pastId = await newBooking('2026-12-05', '08:30');
-    const futureId = await newBooking('2026-12-06', '08:30');
-    const pendingId = await newBooking('2026-12-07', '08:30');
-    const raceId = await newBooking('2026-12-08', '08:30');
+    const pastId = await newBooking('2026-12-05', '07:00');
+    const futureId = await newBooking('2026-12-06', '07:00');
+    const pendingId = await newBooking('2026-12-07', '07:00');
+    const raceId = await newBooking('2026-12-08', '07:00');
 
     for (const id of [pastId, futureId, raceId]) {
       assert.equal((await call('PATCH', `/bookings/${id}/confirm`, { token: prov.token })).status, 200);
@@ -75,8 +75,8 @@ describe('S40: isAwaitingClose & vet complete', () => {
       row.date = date;
       row.time = time;
     };
-    setWhen(pastId, '2026-12-03', '09:30');
-    setWhen(raceId, '2026-12-03', '08:30');
+    setWhen(pastId, '2026-12-03', '08:30');
+    setWhen(raceId, '2026-12-03', '07:00');
 
     // Privacy: vet list & detail không lộ SĐT/email khách
     const vList = await call('GET', '/vet/bookings', { token: vetA.token });

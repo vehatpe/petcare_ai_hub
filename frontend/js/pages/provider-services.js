@@ -31,8 +31,34 @@ document.addEventListener('DOMContentLoaded', () => {
   const CATEGORY_NAMES = {
     medical: 'Y tế & Khám bệnh',
     grooming: 'Spa & Làm đẹp',
-    hotel: 'Khách sạn thú cưng',
-    emergency: 'Cấp cứu 24/7'
+    hotel: 'Khách sạn thú cưng'
+  };
+
+  // SLOT-C: thời lượng dịch vụ (phút). Cùng luật với backend (validators.js): số nguyên 5–90, bội của 5; mặc định 30.
+  const DURATION = { min: 5, max: 90, step: 5, def: 30 };
+  const DURATION_MSG = `Thời lượng dịch vụ phải là số phút nguyên từ ${DURATION.min} đến ${DURATION.max}, là bội của ${DURATION.step}.`;
+
+  /** @returns {{value:number}|{error:string}} */
+  function parseDuration(raw) {
+    const text = String(raw ?? '').trim();
+    if (!/^\d+$/.test(text)) return { error: DURATION_MSG };
+    const n = Number(text);
+    if (n < DURATION.min || n > DURATION.max || n % DURATION.step !== 0) return { error: DURATION_MSG };
+    return { value: n };
+  }
+
+  // Lưu trú đếm theo số chỗ; khám/spa đếm theo số quầy phục vụ song song (mỗi quầy có quỹ 90 phút mỗi khung giờ).
+  const CAPACITY_COPY = {
+    stay: {
+      label: 'Số chỗ lưu trú mỗi khung giờ',
+      placeholder: 'Số thú cưng có thể nhận lưu trú cùng lúc (1-50)',
+      hint: 'Số lượng lịch lưu trú tối đa mà cơ sở có thể nhận trong cùng 1 khung giờ.'
+    },
+    lanes: {
+      label: 'Số quầy/bàn phục vụ song song',
+      placeholder: 'Số quầy/bàn phục vụ cùng lúc (1-50)',
+      hint: 'Mỗi quầy phục vụ tối đa 90 phút mỗi khung giờ.'
+    }
   };
 
   function setLockState(locked, reason = '') {
@@ -65,6 +91,11 @@ document.addEventListener('DOMContentLoaded', () => {
           : `<button type="button" class="btn btn-primary btn-sm" data-action="toggle-status" data-id="${esc(s.id)}" data-active="0">Hiện</button>`
         }`;
 
+    const durationNum = Number(s.durationMinutes);
+    const capacityHtml = s.category === 'hotel'
+      ? `<strong>Số chỗ lưu trú:</strong> ${esc(s.slotCapacity)} / khung giờ`
+      : `${Number.isFinite(durationNum) && durationNum > 0 ? `<strong>Thời lượng:</strong> ${esc(durationNum)} phút · ` : ''}<strong>Số quầy/bàn:</strong> ${esc(s.slotCapacity)} phục vụ song song`;
+
     return `
       <li class="pet-row${s.isActive ? '' : ' psvc-row-off'}" data-service-id="${esc(s.id)}">
         <div class="pet-avatar psvc-avatar${s.isActive ? '' : ' psvc-avatar-off'}" aria-hidden="true">
@@ -81,7 +112,7 @@ document.addEventListener('DOMContentLoaded', () => {
           </p>
           <p class="pet-summary u-mb-1">
             <strong>Giá niêm yết:</strong> <span class="psvc-price">${Fmt.vnd(s.priceVnd)}</span> / ${esc(s.unit)} ·
-            <strong>Sức chứa:</strong> ${esc(s.slotCapacity)} bé / khung giờ
+            ${capacityHtml}
           </p>
           ${s.description ? `<p class="pet-summary u-hint-flat">${esc(s.description)}</p>` : ''}
         </div>
@@ -178,13 +209,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const categories = (serviceOptions && serviceOptions.categories) || [
       { id: 'medical', labels: ['Khám & điều trị', 'Tiêm chủng', 'Phòng bệnh', 'Phẫu thuật'] },
       { id: 'grooming', labels: ['Spa & làm đẹp', 'Cắt tỉa lông', 'Tắm & vệ sinh'] },
-      { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] },
-      { id: 'emergency', labels: ['Cấp cứu 24/7', 'Hồi sức cấp cứu'] }
+      { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] }
     ];
 
     const currentCatId = service?.category || categories[0]?.id || 'medical';
     const currentCatDef = categories.find((c) => c.id === currentCatId) || categories[0];
     const currentLabel = service?.categoryLabel || (currentCatDef && currentCatDef.labels[0]) || '';
+    const initialDuration = service && Number(service.durationMinutes) > 0 ? Number(service.durationMinutes) : DURATION.def;
+    const copyNow = currentCatId === 'hotel' ? CAPACITY_COPY.stay : CAPACITY_COPY.lanes;
 
     const catOptionsHtml = categories.map((c) => `
       <option value="${esc(c.id)}" ${c.id === currentCatId ? 'selected' : ''}>
@@ -202,7 +234,7 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="pc-dialog-body u-p-5">
         <h2 class="u-mb-2" id="serviceDlgTitle">${isEdit ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ mới'}</h2>
         <p class="psvc-dlg-sub">
-          ${isEdit ? 'Cập nhật thông tin chi tiết dịch vụ của bạn.' : 'Khai báo dịch vụ, đơn giá niêm yết và số lượt có thể phục vụ trong mỗi khung giờ.'}
+          ${isEdit ? 'Cập nhật thông tin chi tiết dịch vụ của bạn.' : 'Khai báo dịch vụ, đơn giá niêm yết, thời lượng và số quầy phục vụ trong mỗi khung giờ.'}
         </p>
 
         <form id="serviceModalForm" novalidate>
@@ -247,13 +279,19 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
           </div>
 
+          <div class="form-group" id="svcDurationGroup"${currentCatId === 'hotel' ? ' hidden' : ''}>
+            <label class="form-label" for="svcDuration">Thời lượng (phút) <span>*</span></label>
+            <input class="form-control" id="svcDuration" name="durationMinutes" type="number" inputmode="numeric" min="${DURATION.min}" max="${DURATION.max}" step="${DURATION.step}"
+              value="${esc(initialDuration)}" placeholder="Ví dụ: 30" aria-describedby="svcDuration-hint svcDuration-error">
+            <p class="form-hint" id="svcDuration-hint">Tắm/spa 30, khám bệnh 45 (từ ${DURATION.min} đến ${DURATION.max} phút, bội của ${DURATION.step}).</p>
+            <p class="field-error" id="svcDuration-error" hidden></p>
+          </div>
+
           <div class="form-group">
-            <label class="form-label" for="svcCapacity">Sức chứa mỗi khung giờ <span>*</span></label>
+            <label class="form-label" for="svcCapacity"><span id="svcCapacityLabelText">${esc(copyNow.label)}</span> <span>*</span></label>
             <input class="form-control" id="svcCapacity" name="slotCapacity" type="number" min="1" max="50" step="1" required
-              value="${service ? esc(service.slotCapacity) : '3'}" placeholder="Số bé có thể tiếp nhận cùng lúc (1-50)" aria-describedby="svcCapacity-hint svcCapacity-error">
-            <p class="u-hint-mt" id="svcCapacity-hint">
-              Số lượng lịch hẹn tối đa mà cơ sở có thể nhận cho dịch vụ này trong cùng 1 khung giờ.
-            </p>
+              value="${service ? esc(service.slotCapacity) : '3'}" placeholder="${esc(copyNow.placeholder)}" aria-describedby="svcCapacity-hint svcCapacity-error">
+            <p class="form-hint" id="svcCapacity-hint">${esc(copyNow.hint)}</p>
             <p class="field-error" id="svcCapacity-error" hidden></p>
           </div>
 
@@ -278,34 +316,62 @@ document.addEventListener('DOMContentLoaded', () => {
     dlg.showModal();
 
     const form = dlg.querySelector('#serviceModalForm');
+    const nameInput = dlg.querySelector('#svcName');
     const catSelect = dlg.querySelector('#svcCategory');
     const labelSelect = dlg.querySelector('#svcCategoryLabel');
+    const priceInput = dlg.querySelector('#svcPrice');
+    const unitInput = dlg.querySelector('#svcUnit');
+    const capInput = dlg.querySelector('#svcCapacity');
+    const durInput = dlg.querySelector('#svcDuration');
+    const durGroup = dlg.querySelector('#svcDurationGroup');
+    const capLabelText = dlg.querySelector('#svcCapacityLabelText');
+    const capHint = dlg.querySelector('#svcCapacity-hint');
     const descTextarea = dlg.querySelector('#svcDescription');
     const descCount = dlg.querySelector('#svcDescCount');
 
+    // Nhóm đang chọn: ô thời lượng chỉ có ở khám/spa; lưu trú đổi nghĩa ô "quầy" thành số chỗ lưu trú.
+    let activeCat = currentCatId;
+    function applyCategoryView() {
+      const stay = activeCat === 'hotel';
+      const copy = stay ? CAPACITY_COPY.stay : CAPACITY_COPY.lanes;
+      if (durGroup) durGroup.hidden = stay;
+      if (capLabelText) capLabelText.textContent = copy.label;
+      if (capHint) capHint.textContent = copy.hint;
+      if (capInput) capInput.setAttribute('placeholder', copy.placeholder);
+      if (stay) {
+        const durErr = dlg.querySelector('#svcDuration-error');
+        if (durErr) { durErr.hidden = true; durErr.textContent = ''; }
+        if (durInput && durInput.classList) durInput.classList.remove('is-invalid');
+      }
+    }
+
     // Initial snapshot to check dirty state on cancel
     const initialValues = {
-      name: form.name.value,
-      category: form.category.value,
-      categoryLabel: form.categoryLabel.value,
-      priceVnd: form.priceVnd.value,
-      unit: form.unit.value,
-      slotCapacity: form.slotCapacity.value,
-      description: form.description.value
+      name: nameInput.value,
+      category: catSelect.value,
+      categoryLabel: labelSelect.value,
+      priceVnd: priceInput.value,
+      unit: unitInput.value,
+      slotCapacity: capInput.value,
+      durationMinutes: durInput.value,
+      description: descTextarea.value
     };
 
     function isDirty() {
-      return form.name.value !== initialValues.name ||
-             form.category.value !== initialValues.category ||
-             form.categoryLabel.value !== initialValues.categoryLabel ||
-             form.priceVnd.value !== initialValues.priceVnd ||
-             form.unit.value !== initialValues.unit ||
-             form.slotCapacity.value !== initialValues.slotCapacity ||
-             form.description.value !== initialValues.description;
+      return nameInput.value !== initialValues.name ||
+             catSelect.value !== initialValues.category ||
+             labelSelect.value !== initialValues.categoryLabel ||
+             priceInput.value !== initialValues.priceVnd ||
+             unitInput.value !== initialValues.unit ||
+             capInput.value !== initialValues.slotCapacity ||
+             durInput.value !== initialValues.durationMinutes ||
+             descTextarea.value !== initialValues.description;
     }
 
     // Dynamic category label update
     catSelect.addEventListener('change', () => {
+      activeCat = catSelect.value || activeCat;
+      applyCategoryView();
       const selectedCat = categories.find((c) => c.id === catSelect.value);
       if (selectedCat) {
         labelSelect.innerHTML = selectedCat.labels.map((lbl) => `
@@ -359,19 +425,33 @@ document.addEventListener('DOMContentLoaded', () => {
       dlg.querySelectorAll('.field-error').forEach((p) => { p.hidden = true; p.textContent = ''; });
       dlg.querySelectorAll('.is-invalid').forEach((el) => { el.classList.remove('is-invalid'); });
 
+      const category = catSelect.value || activeCat;
+      const payload = {
+        name: nameInput.value.trim(),
+        category,
+        categoryLabel: labelSelect.value,
+        priceVnd: Number(priceInput.value),
+        unit: unitInput.value.trim(),
+        slotCapacity: Number(capInput.value),
+        description: descTextarea.value.trim()
+      };
+
+      // SLOT-C: thời lượng chỉ áp dụng cho khám/spa; kiểm ngay tại máy khách (cùng luật backend), lỗi hiện dưới ô, không gọi API.
+      if (category !== 'hotel') {
+        const dur = parseDuration(durInput.value);
+        if (dur.error) {
+          const durErr = dlg.querySelector('#svcDuration-error');
+          durInput.classList.add('is-invalid');
+          if (durErr) { durErr.textContent = dur.error; durErr.hidden = false; }
+          durInput.focus();
+          return;
+        }
+        payload.durationMinutes = dur.value;
+      }
+
       const saveBtn = dlg.querySelector('#saveSvcBtn');
       saveBtn.disabled = true;
       saveBtn.classList.add('is-loading');
-
-      const payload = {
-        name: form.name.value.trim(),
-        category: form.category.value,
-        categoryLabel: form.categoryLabel.value,
-        priceVnd: Number(form.priceVnd.value),
-        unit: form.unit.value.trim(),
-        slotCapacity: Number(form.slotCapacity.value),
-        description: form.description.value.trim()
-      };
 
       try {
         if (isEdit) {
@@ -410,6 +490,7 @@ document.addEventListener('DOMContentLoaded', () => {
             priceVnd: 'svcPrice',
             unit: 'svcUnit',
             slotCapacity: 'svcCapacity',
+            durationMinutes: 'svcDuration',
             description: 'svcDescription'
           };
           Object.keys(err.errors).forEach((k) => {

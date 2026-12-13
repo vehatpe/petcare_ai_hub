@@ -1,14 +1,14 @@
 'use strict';
 const { isValidYmd, addDays, nowInTz } = require('./time');
 const { SPECIES_IDS } = require('./species');
+const { TIME_SLOTS } = require('./time-slots');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_RE = /^(?:\+?84|0)(?:3|5|7|8|9)\d{8}$/;
-const PROVIDER_TYPES = ['clinic', 'spa', 'hotel', 'emergency'];
+const PROVIDER_TYPES = ['clinic', 'spa', 'hotel'];
 const SPECIES = SPECIES_IDS;
 const SEX = ['male', 'female'];
 const NEUTERED = ['yes', 'no', 'unknown'];
-const TIME_SLOTS = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LICENSE_RE = /^[A-Za-z0-9\s/.\-]+$/;
 
@@ -269,6 +269,19 @@ function validateChangePassword(input) {
   return { errors, value: { currentPassword, newPassword } };
 }
 
+/** R2A: đầu vào đặt lại mật khẩu. `errors.token` = token thiếu/quá dài (service đổi thành 400 chung, không lộ chi tiết). */
+function validateResetPassword(input) {
+  const token = str(input.token).trim();
+  const newPassword = str(input.newPassword);
+  const errors = {};
+  if (!token || token.length > 200) errors.token = 'invalid';
+  if (!newPassword) errors.newPassword = 'Vui lòng nhập mật khẩu mới.';
+  else if (!passwordOk(newPassword) || newPassword.length > 72) {
+    errors.newPassword = 'Mật khẩu mới cần ít nhất 8 ký tự, gồm cả chữ và số (tối đa 72 ký tự).';
+  }
+  return { errors, value: { token, newPassword } };
+}
+
 function parseWeight(raw, errors, key = 'weightKg') {
   if (raw === undefined || raw === null || raw === '') return null;
   const w = typeof raw === 'number' ? raw : Number(String(raw).replace(',', '.'));
@@ -396,7 +409,7 @@ const HEALTH_NOTES_MAX = 500;
 
 /**
  * Khai báo sức khỏe khi đặt lịch. grooming/hotel: `healthDeclaration` bắt buộc đúng `true`; `healthNotes` tùy chọn (≤ 500).
- * medical/emergency: bỏ qua cả hai trường (không báo lỗi dù có gửi). Không lọc nội dung ghi chú (giao diện tự escape).
+ * medical: bỏ qua cả hai trường (không báo lỗi dù có gửi). Không lọc nội dung ghi chú (giao diện tự escape).
  */
 function validateHealthDeclaration(input, category) {
   const empty = { healthDeclaration: false, healthNotes: null };
@@ -437,8 +450,7 @@ function validateBooking(input, now) {
 const SERVICE_CATEGORIES = [
   { id: 'medical', labels: ['Khám & điều trị', 'Tiêm chủng', 'Phòng bệnh', 'Phẫu thuật'] },
   { id: 'grooming', labels: ['Spa & làm đẹp', 'Cắt tỉa lông', 'Tắm & vệ sinh'] },
-  { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] },
-  { id: 'emergency', labels: ['Cấp cứu 24/7', 'Hồi sức cấp cứu'] }
+  { id: 'hotel', labels: ['Lưu trú', 'Trông giữ theo giờ'] }
 ];
 
 const SERVICE_LIMITS = {
@@ -447,7 +459,11 @@ const SERVICE_LIMITS = {
   nameMax: 200,
   unitMax: 30,
   descriptionMax: 500,
-  maxServicesPerProvider: 50
+  maxServicesPerProvider: 50,
+  durationMin: 5,
+  durationMax: 90,
+  durationStep: 5,
+  durationDefault: 30
 };
 
 function getServiceOptions() {
@@ -490,13 +506,13 @@ function validateServiceInput(input = {}, isUpdate = false) {
     value.description = '';
   }
 
-  // category: medical | grooming | hotel | emergency
+  // category: medical | grooming | hotel
   let catDef = null;
   if (input.category !== undefined || !isUpdate) {
     const rawCat = str(input.category).trim();
     catDef = SERVICE_CATEGORIES.find((c) => c.id === rawCat);
     if (!catDef) {
-      errors.category = 'Danh mục không hợp lệ (chỉ chấp nhận: medical, grooming, hotel, emergency).';
+      errors.category = 'Danh mục không hợp lệ (chỉ chấp nhận: medical, grooming, hotel).';
     } else {
       value.category = rawCat;
     }
@@ -555,11 +571,26 @@ function validateServiceInput(input = {}, isUpdate = false) {
     value.slotCapacity = 3;
   }
 
+  // durationMinutes (SLOT-A): số nguyên 5-90, bội của 5; thiếu khi tạo → 30. Hotel không dùng nhưng vẫn lưu.
+  if (input.durationMinutes !== undefined) {
+    const rawDur = typeof input.durationMinutes === 'string' ? Number(input.durationMinutes.trim() === '' ? NaN : input.durationMinutes) : Number(input.durationMinutes);
+    if (
+      typeof input.durationMinutes === 'boolean' || input.durationMinutes === null ||
+      !Number.isInteger(rawDur) || rawDur < SERVICE_LIMITS.durationMin || rawDur > SERVICE_LIMITS.durationMax || rawDur % SERVICE_LIMITS.durationStep !== 0
+    ) {
+      errors.durationMinutes = `Thời lượng dịch vụ phải là số phút nguyên từ ${SERVICE_LIMITS.durationMin} đến ${SERVICE_LIMITS.durationMax}, là bội của ${SERVICE_LIMITS.durationStep}.`;
+    } else {
+      value.durationMinutes = rawDur;
+    }
+  } else if (!isUpdate) {
+    value.durationMinutes = SERVICE_LIMITS.durationDefault;
+  }
+
   return { errors, value };
 }
 
 module.exports = {
-  EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validatePet,
+  EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validateResetPassword, validatePet,
   validateWeight, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
   HEALTH_CATEGORIES, NEXT_VISIT_MAX_DAYS,
   SERVICE_CATEGORIES, SERVICE_LIMITS, getServiceOptions, validateServiceInput

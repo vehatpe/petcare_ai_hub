@@ -2,7 +2,7 @@
 
 const crypto = require('node:crypto');
 const { notFound, validation, conflict, AppError } = require('../utils/errors');
-const { TIME_SLOTS } = require('../utils/validators');
+const { TIME_SLOTS } = require('../utils/time-slots');
 const { nowInTz, todayInTz, isValidYmd, addDays } = require('../utils/time');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { NOTIFICATION_TYPES: NT, formatWhen, MAX_WHEN_LIST } = require('../utils/notification-types');
@@ -110,6 +110,15 @@ function toWeeklySlotMap(custom, weeklyRows) {
 
 function createVetScheduleService({ models, config, clock = () => new Date(), notificationService = null }) {
   const notifier = createSafeNotifier({ models, notificationService });
+  /**
+   * R1: khóa ứng dụng theo bác sĩ ở ĐẦU mọi transaction ghi lịch bác sĩ (lưu lịch tuần/ScheduleCustom, thêm/sửa/xóa ngày vắng),
+   * cùng khóa với tạo lịch/xác nhận/gán bác sĩ nên hai bên không chạy đua. Hết hạn khóa -> 409 busy_retry.
+   */
+  async function lockVet(tx, vetId) {
+    if (!(await models.vetSchedule.acquireVetLock(tx, vetId))) {
+      throw conflict('Hệ thống đang bận, vui lòng thử lại.', undefined, 'busy_retry');
+    }
+  }
   /**
    * Cơ sở được thao tác: providerId truyền vào > cơ sở chính (Users.ProviderId) > (chỉ GET) liên kết active
    * đầu tiên theo DecidedAt tăng dần rồi ProviderId. Bác sĩ độc lập không có cơ sở chính.
@@ -222,42 +231,45 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
     const nowTime = now.time;
     const noticeDays = Number.isInteger(config?.vetScheduleNoticeDays) ? config.vetScheduleNoticeDays : 7;
     const noticeCutoffDate = addDays(today, noticeDays);
-    const vetFac = await models.vetSchedule.getForVetFacility(actor.id, providerId);
-    if (!vetFac) throw notFound('Không tìm thấy liên kết cơ sở đang hoạt động.');
-
-    const facData = await models.schedule.getForProvider(providerId, today);
-    const facMap = toWeeklySlotMap(facData.custom, facData.weeklyRows);
-
-    const conflictsWithFacility = [];
-    if (value.custom) {
-      for (const item of value.weekly) {
-        const facSlots = facMap.get(item.weekday) || new Set();
-        for (const time of item.slots) {
-          if (!facSlots.has(time)) {
-            conflictsWithFacility.push({ weekday: item.weekday, time });
-          }
-        }
-      }
-    }
-
-    const oldMap = toWeeklySlotMap(vetFac.custom, vetFac.weeklyRows);
     const newRows = value.custom
       ? value.weekly.flatMap((w) => w.slots.map((s) => ({ Weekday: w.weekday, SlotTime: s })))
       : [];
     const newMap = toWeeklySlotMap(value.custom, newRows);
 
-    const removedByWeekday = new Map();
-    for (let wd = 1; wd <= 7; wd += 1) {
-      const oldSlots = oldMap.get(wd);
-      const newSlots = newMap.get(wd);
-      const removed = new Set();
-      for (const t of oldSlots) {
-        if (!newSlots.has(t)) removed.add(t);
-      }
-      if (removed.size > 0) removedByWeekday.set(wd, removed);
-    }
+    // R1: mọi thứ đọc để quyết định (liên kết, lịch cũ, lịch bị ảnh hưởng) nằm TRONG transaction, SAU khóa bác sĩ,
+    // để không dựa vào ảnh chụp cũ khi có lần đặt lịch/gán bác sĩ đồng thời.
+    const { affectedTotal, conflictsWithFacility } = await models.transaction(async (tx) => {
+      await lockVet(tx, actor.id);
+      const vetFac = await models.vetSchedule.getForVetFacility(actor.id, providerId, tx);
+      if (!vetFac) throw notFound('Không tìm thấy liên kết cơ sở đang hoạt động.');
 
-    const affectedTotal = await models.transaction(async (tx) => {
+      const facData = await models.schedule.getForProvider(providerId, today);
+      const facMap = toWeeklySlotMap(facData.custom, facData.weeklyRows);
+
+      const conflicts = [];
+      if (value.custom) {
+        for (const item of value.weekly) {
+          const facSlots = facMap.get(item.weekday) || new Set();
+          for (const time of item.slots) {
+            if (!facSlots.has(time)) {
+              conflicts.push({ weekday: item.weekday, time });
+            }
+          }
+        }
+      }
+
+      const oldMap = toWeeklySlotMap(vetFac.custom, vetFac.weeklyRows);
+      const removedByWeekday = new Map();
+      for (let wd = 1; wd <= 7; wd += 1) {
+        const oldSlots = oldMap.get(wd);
+        const newSlots = newMap.get(wd);
+        const removed = new Set();
+        for (const t of oldSlots) {
+          if (!newSlots.has(t)) removed.add(t);
+        }
+        if (removed.size > 0) removedByWeekday.set(wd, removed);
+      }
+
       if (removedByWeekday.size > 0) {
         const initial = await models.vetSchedule.listAffectedBookingsForSchedule(
           actor.id,
@@ -319,7 +331,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
         targetId: actor.id,
         detail: JSON.stringify({ providerId, affectedCount: total })
       }, tx);
-      return total;
+      return { affectedTotal: total, conflictsWithFacility: conflicts };
     });
 
     return {
@@ -336,10 +348,11 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
   async function notifyAbsenceAffected(actor, absenceId, input) {
     const rows = await models.vetSchedule.listAffectedBookingsForAbsence(actor.id, input.from, input.to, input.mode, input.slots);
     if (!rows.length) return;
-    const summarize = (list) => ({
-      whenList: list.slice(0, MAX_WHEN_LIST).map((r) => formatWhen(r.date, r.time)),
-      moreCount: Math.max(0, list.length - MAX_WHEN_LIST)
-    });
+    // SLOT-B: một khung có thể có NHIỀU lịch của cùng bác sĩ/khách (cộng dồn phút) -> liệt kê mỗi mốc giờ MỘT lần.
+    const summarize = (list) => {
+      const whens = [...new Set(list.map((r) => formatWhen(r.date, r.time)))];
+      return { whenList: whens.slice(0, MAX_WHEN_LIST), moreCount: Math.max(0, whens.length - MAX_WHEN_LIST) };
+    };
     const group = (keyFn) => {
       const map = new Map();
       for (const r of rows) {
@@ -374,6 +387,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
     const absenceId = crypto.randomUUID();
 
     const result = await models.transaction(async (tx) => {
+      await lockVet(tx, actor.id);
       const currentCount = await models.vetSchedule.countAbsences(actor.id, tx);
       if (currentCount >= VET_LIMITS.absencesMax) {
         throw conflict(`Bạn đã đạt giới hạn tối đa ${VET_LIMITS.absencesMax} lịch vắng.`);
@@ -411,6 +425,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
     const input = validateAbsenceInput(body, today, maxDate);
 
     const result = await models.transaction(async (tx) => {
+      await lockVet(tx, actor.id);
       const updated = await models.vetSchedule.updateAbsence(actor.id, absenceId, input, tx);
       if (!updated) throw notFound('Không tìm thấy lịch vắng.');
       const affectedBookings = await models.vetSchedule.countAffectedBookingsForAbsence(
@@ -436,6 +451,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
 
   async function removeAbsence(actor, absenceId) {
     await models.transaction(async (tx) => {
+      await lockVet(tx, actor.id);
       const removed = await models.vetSchedule.removeAbsence(actor.id, absenceId, tx);
       if (!removed) throw notFound('Không tìm thấy lịch vắng.');
       await models.audit.log({

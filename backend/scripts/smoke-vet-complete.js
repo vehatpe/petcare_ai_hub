@@ -127,7 +127,7 @@ async function req(baseUrl, method, path, token, body) {
 
     await db.query(
       `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status, ConfirmedAt)
-       VALUES (@id, @code, @uid, @petId, @sid, @pid, @vetId, N'Miu', N'Khám tổng quát', N'Smoke Vet Complete', 150000, @bdate, '08:30', 'confirmed', SYSUTCDATETIME())`,
+       VALUES (@id, @code, @uid, @petId, @sid, @pid, @vetId, N'Miu', N'Khám tổng quát', N'Smoke Vet Complete', 150000, @bdate, '07:00', 'confirmed', SYSUTCDATETIME())`,
       {
         id: [T.guid, pastBookingId],
         code: [T.vstr(11), `BK-P${suffix.slice(-6).toUpperCase().padStart(7, '0')}`],
@@ -143,7 +143,7 @@ async function req(baseUrl, method, path, token, body) {
 
     await db.query(
       `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status, ConfirmedAt)
-       VALUES (@id, @code, @uid, @petId, @sid, @pid, @vetId, N'Miu', N'Khám tổng quát', N'Smoke Vet Complete', 150000, @bdate, '10:30', 'confirmed', SYSUTCDATETIME())`,
+       VALUES (@id, @code, @uid, @petId, @sid, @pid, @vetId, N'Miu', N'Khám tổng quát', N'Smoke Vet Complete', 150000, @bdate, '10:00', 'confirmed', SYSUTCDATETIME())`,
       {
         id: [T.guid, futureBookingId],
         code: [T.vstr(11), `BK-F${suffix.slice(-6).toUpperCase().padStart(7, '0')}`],

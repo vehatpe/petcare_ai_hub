@@ -27,6 +27,7 @@ async function createSqlModels(dbConfig) {
     chat: require('./chat.model')(db),
     audit: require('./audit.model')(db),
     notifications: require('./notification.model')(db),
+    passwordResets: require('./password-reset.model')(db),
     transaction: db.transaction,
     async ping() {
       const r = await pool.request().query('SELECT 1 AS ok;');

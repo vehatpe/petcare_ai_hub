@@ -246,7 +246,7 @@ test('booking.transferred: provider cơ sở cũ và mới nhận, khách (ngư�
   assert.match(mine(w.provB2)[0].body, /^Từ Chi nhánh Một sang Chi nhánh Hai · /);
   assert.equal(mine(w.provB2)[0].dedupeKey, `booking:${id}:transferred:1`);
   assert.equal(w.state.notifications.length, before + 3);
-  const x2 = await w.call('POST', `/bookings/${id}/transfer-branch`, w.c1, { serviceId: 'nsv-b1', date: TODAY, time: '16:30' });
+  const x2 = await w.call('POST', `/bookings/${id}/transfer-branch`, w.c1, { serviceId: 'nsv-b1', date: TODAY, time: '17:00' });
   assert.equal(x2.status, 200, JSON.stringify(x2.body));
   assert.equal(mine(w.provB2).length, 2, 'cơ sở Hai nhận thêm vì là cơ sở cũ của lần chuyển 2');
   assert.equal(mine(w.provB1a).length, 2);
@@ -344,7 +344,7 @@ test('notify/lookup lỗi → nghiệp vụ vẫn thành công và kết quả n
 
   const origList = m.notifications.listUserIdsByProvider;
   m.notifications.listUserIdsByProvider = async () => { throw new Error('tra cứu lỗi'); };
-  const id3 = await w.book(w.c1, 'nsv-b1', '16:30');
+  const id3 = await w.book(w.c1, 'nsv-b1', '17:00');
   assert.ok(id3);
   m.notifications.listUserIdsByProvider = origList;
 
@@ -358,14 +358,14 @@ test('_emit không bao giờ ném: notifier ném, ngữ cảnh null; thiếu not
 
   const calls = [];
   const models = {
-    bookings: { getNotificationContext: async (id) => (id === 'none' ? null : { id, ownerId: uid(99), providerId: 'p', providerName: 'P', vetId: null, serviceName: 'S', petName: null, date: '2026-06-15', time: '09:30' }) },
+    bookings: { getNotificationContext: async (id) => (id === 'none' ? null : { id, ownerId: uid(99), providerId: 'p', providerName: 'P', vetId: null, serviceName: 'S', petName: null, date: '2026-06-15', time: '08:30' }) },
     notifications: { filterActiveUserIds: async (ids) => ids, listUserIdsByProvider: async () => [] }
   };
   const throwing = createBookingService({ models, config: { timezone: 'Asia/Ho_Chi_Minh' }, notificationService: { notify: async (...a) => { calls.push(a); throw new Error('boom'); } } });
   assert.equal(await throwing._emit('booking.confirmed', 'b1', (c) => [{ audience: 'customer', userIds: [c.ownerId] }], { actorUserId: uid(1), dedupeKey: 'booking:b1:confirmed' }), undefined);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0][1].params.audience, 'customer');
-  assert.equal(calls[0][1].params.whenText, '15/06/2026 09:30');
+  assert.equal(calls[0][1].params.whenText, '15/06/2026 08:30');
   assert.equal(calls[0][1].params.petName, undefined, 'không có tên thú cưng thì không gửi khóa');
   assert.equal(calls[0][2].excludeUserId, uid(1));
   assert.equal(await throwing._emit('booking.confirmed', 'none', () => { throw new Error('không được gọi'); }), undefined);

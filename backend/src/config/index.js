@@ -2,6 +2,8 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 
+const { TIME_SLOTS, SLOT_LENGTH_MINUTES } = require('../utils/time-slots');
+
 const WEAK = /change[-_ ]?me|secret|example|password|default/i;
 
 function bool(v, def) {
@@ -110,6 +112,72 @@ function loadConfig(env = process.env) {
     historyMaxChars: parseBoundedInt(env.CHAT_HISTORY_MAX_CHARS, 4000, 500, 20000, 'CHAT_HISTORY_MAX_CHARS')
   };
 
+  // R2A: email giao dịch. Mặc định TẮT (dev/test không cần SMTP). Không bao giờ đưa giá trị bí mật vào thông báo lỗi.
+  const mailEnabled = bool(env.MAIL_ENABLED, false);
+  const smtpHost = String(env.SMTP_HOST || '').trim();
+  const smtpSecure = bool(env.SMTP_SECURE, false);
+  const smtpPort = strictInt(env, 'SMTP_PORT', smtpSecure ? 465 : 587, 1, 65535);
+  const mailFrom = String(env.MAIL_FROM || '').trim();
+  const appBaseUrl = String(env.APP_BASE_URL || '').trim().replace(/\/+$/, '') || (nodeEnv === 'production' ? '' : `http://localhost:${int(env.PORT, 3000)}`);
+  if (appBaseUrl) {
+    let parsed = null;
+    try { parsed = new URL(appBaseUrl); } catch (_) { parsed = null; }
+    if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      throw new Error('APP_BASE_URL phải là địa chỉ http(s) hợp lệ, không kèm tham số hay thông tin đăng nhập.');
+    }
+    if (nodeEnv === 'production' && mailEnabled && parsed.protocol !== 'https:') {
+      throw new Error('APP_BASE_URL phải dùng https khi chạy production và bật email.');
+    }
+  }
+  if (nodeEnv === 'production' && mailEnabled) {
+    const missing = [];
+    if (!smtpHost) missing.push('SMTP_HOST');
+    if (!mailFrom) missing.push('MAIL_FROM');
+    if (!appBaseUrl) missing.push('APP_BASE_URL');
+    if (missing.length > 0) throw new Error(`Bật MAIL_ENABLED ở production nhưng thiếu cấu hình: ${missing.join(', ')}.`);
+  }
+  const mail = {
+    enabled: mailEnabled,
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpSecure,
+    user: String(env.SMTP_USER || '').trim(),
+    pass: String(env.SMTP_PASS || ''),
+    from: mailFrom,
+    appBaseUrl
+  };
+
+  // R3: lịch `pending` treo tự hủy. Hằng `graceMinutes` (ân hạn cho lịch đặt gấp) cố định, không đọc từ môi trường.
+  const booking = {
+    pendingTtlHours: strictInt(env, 'BOOKING_PENDING_TTL_HOURS', 24, 1, 168),
+    minLeadMinutes: strictInt(env, 'BOOKING_MIN_LEAD_MINUTES', 120, 0, 1440),
+    graceMinutes: 30,
+    // R4: nhắc lịch `confirmed` MỘT lần khi còn <= reminderLeadHours giờ và còn > reminderMinMinutes phút tới giờ hẹn.
+    reminderLeadHours: strictInt(env, 'BOOKING_REMINDER_LEAD_HOURS', 24, 2, 168),
+    reminderMinMinutes: strictInt(env, 'BOOKING_REMINDER_MIN_MINUTES', 60, 0, 720),
+    // SLOT-A: ngân sách phút của MỘT khung (mặc định 90, biên 15–90; không vượt khoảng cách nhỏ nhất giữa hai khung liền nhau cùng buổi).
+    slotMinutes: strictInt(env, 'BOOKING_SLOT_MINUTES', 90, 15, 90)
+  };
+  const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  let minGap = SLOT_LENGTH_MINUTES;
+  for (let i = 1; i < TIME_SLOTS.length; i += 1) {
+    const sameHalf = (toMin(TIME_SLOTS[i]) < 12 * 60) === (toMin(TIME_SLOTS[i - 1]) < 12 * 60);
+    if (sameHalf) minGap = Math.min(minGap, toMin(TIME_SLOTS[i]) - toMin(TIME_SLOTS[i - 1]));
+  }
+  if (booking.slotMinutes > SLOT_LENGTH_MINUTES || booking.slotMinutes > minGap) {
+    throw new Error(`BOOKING_SLOT_MINUTES (${booking.slotMinutes}) không được lớn hơn ${Math.min(SLOT_LENGTH_MINUTES, minGap)} phút (khoảng cách giữa hai khung liền nhau).`);
+  }
+  if (booking.reminderLeadHours * 60 <= booking.reminderMinMinutes) {
+    throw new Error('BOOKING_REMINDER_LEAD_HOURS (đổi ra phút) phải lớn hơn BOOKING_REMINDER_MIN_MINUTES.');
+  }
+  // R3: job nền trong tiến trình. Mặc định BẬT, riêng NODE_ENV=test mặc định TẮT; JOBS_ENABLED=false để tắt hẳn.
+  const jobs = {
+    enabled: bool(env.JOBS_ENABLED, nodeEnv !== 'test'),
+    pendingExpiryEveryMs: strictInt(env, 'PENDING_EXPIRY_EVERY_MS', 5 * 60 * 1000, 10000, 3600000),
+    // R4: chu kỳ quét lịch cần nhắc (mặc định 10 phút).
+    reminderEveryMs: strictInt(env, 'REMINDER_EVERY_MS', 10 * 60 * 1000, 10000, 3600000)
+  };
+
   return {
     nodeEnv,
     port: int(env.PORT, 3000),
@@ -117,6 +185,8 @@ function loadConfig(env = process.env) {
     vetLicenseExpiringDays: parseBoundedInt(env.VET_LICENSE_EXPIRING_DAYS, 30, 1, 365, 'VET_LICENSE_EXPIRING_DAYS'),
     vetScheduleNoticeDays: parseBoundedInt(env.VET_SCHEDULE_NOTICE_DAYS, 7, 1, 60, 'VET_SCHEDULE_NOTICE_DAYS'),
     bookingCancelWindowHours,
+    booking,
+    jobs,
     // Dev convenience: allow VS Code Live Server (5500/5501) when CORS_ORIGIN is not set. Never in production.
     corsOrigin: env.CORS_ORIGIN || (nodeEnv === 'production' ? '' : 'http://localhost:5500,http://127.0.0.1:5500,http://localhost:5501,http://127.0.0.1:5501'),
     serveFrontend: bool(env.SERVE_FRONTEND, true),
@@ -168,7 +238,12 @@ function loadConfig(env = process.env) {
       cacheTtlMs: int(env.RAG_CACHE_TTL_MS, 60000),
       requireApproved: bool(env.RAG_REQUIRE_APPROVED, false)
     },
-    chat
+    chat,
+    mail,
+    passwordReset: {
+      // Sàn thời gian phản hồi của POST /auth/forgot-password (ms): làm mờ chênh lệch giữa email có/không tồn tại.
+      minResponseMs: strictInt(env, 'FORGOT_PASSWORD_MIN_MS', 250, 0, 2000)
+    }
   };
 }
 

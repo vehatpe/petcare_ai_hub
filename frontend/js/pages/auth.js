@@ -177,6 +177,8 @@ document.addEventListener('DOMContentLoaded', () => {
       setBusy(true);
       const role = selectedRole();
       const isVet = role === 'vet';
+      // R5: cùng nghĩa với ô ở trang đăng nhập; thiếu ô (hoặc không tích) = không ghi nhớ.
+      const rememberChecked = Boolean(registerForm.remember && registerForm.remember.checked);
       try {
         const user = await AuthService.register(isVet ? {
           role,
@@ -186,7 +188,8 @@ document.addEventListener('DOMContentLoaded', () => {
           password: registerForm.password.value,
           licenseNo: registerForm.vetLicenseNo.value,
           licenseExpiresOn: registerForm.vetLicenseExpires ? registerForm.vetLicenseExpires.value : '',
-          orgArea: registerForm.vetOrgArea.value
+          orgArea: registerForm.vetOrgArea.value,
+          remember: rememberChecked
         } : {
           role,
           fullName: registerForm.fullName.value,
@@ -197,7 +200,8 @@ document.addEventListener('DOMContentLoaded', () => {
           orgType: registerForm.orgType ? registerForm.orgType.value : '',
           orgArea: registerForm.orgArea ? registerForm.orgArea.value : '',
           licenseNo: registerForm.licenseNo ? registerForm.licenseNo.value : '',
-          taxCode: registerForm.taxCode ? registerForm.taxCode.value : ''
+          taxCode: registerForm.taxCode ? registerForm.taxCode.value : '',
+          remember: rememberChecked
         });
 
         if (user.status === 'active') {

@@ -35,6 +35,22 @@ function runner(source) {
   };
 }
 
+/**
+ * R1: khóa ứng dụng theo bác sĩ (`vet:<vetId>`), Exclusive, giữ tới hết transaction (@LockOwner='Transaction').
+ * PHẢI gọi ở ĐẦU transaction, TRƯỚC mọi UPDLOCK trên Bookings (thứ tự khóa nhất quán: bác sĩ -> Bookings).
+ * Trả true khi có khóa (mã >= 0); false khi hết hạn 5 giây/bị hủy/deadlock (mã < 0) -> service trả 409 busy_retry.
+ */
+const VET_LOCK_TIMEOUT_MS = 5000;
+async function acquireVetLock(tx, vetId) {
+  const rows = await tx.query(
+    `DECLARE @res INT;
+     EXEC @res = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = ${VET_LOCK_TIMEOUT_MS};
+     SELECT @res AS LockResult;`,
+    { resource: [T.str(255), `vet:${String(vetId).toLowerCase()}`] }
+  );
+  return Number(rows[0]?.LockResult ?? -1) >= 0;
+}
+
 const isDeadlock = (e) => !!(e && (e.number === 1205 || e.originalError?.number === 1205));
 
 function createDb(pool) {
@@ -67,4 +83,4 @@ const lc = (v) => (v === null || v === undefined ? v : String(v).toLowerCase());
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 const isUniqueViolation = (e) => e && (e.number === 2601 || e.number === 2627);
 
-module.exports = { sql, T, createDb, lc, iso, isUniqueViolation, isDeadlock };
+module.exports = { sql, T, createDb, lc, iso, isUniqueViolation, isDeadlock, acquireVetLock, VET_LOCK_TIMEOUT_MS };

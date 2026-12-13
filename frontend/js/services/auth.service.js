@@ -10,7 +10,7 @@
   'use strict';
 
   const NEXT_PATTERN = /^[a-z][a-z-]*\.html(?:\?[A-Za-z0-9=&%._-]*)?$/;
-  const PROVIDER_TYPES = ['clinic', 'spa', 'hotel', 'emergency'];
+  const PROVIDER_TYPES = ['clinic', 'spa', 'hotel'];
   const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
   const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -60,6 +60,21 @@
     }
   };
 
+  // R2B: Api.post trả thẳng `payload.data` (null với /auth/forgot-password), nên thông báo chung phải khớp chuỗi của máy chủ.
+  const FORGOT_GENERIC_MESSAGE = 'Nếu email tồn tại, chúng tôi đã gửi hướng dẫn đặt lại mật khẩu.';
+  const DASHBOARD_BY_ROLE = {
+    customer: 'customer-dashboard.html',
+    provider: 'provider-dashboard.html',
+    vet: 'vet-dashboard.html',
+    admin: 'admin-dashboard.html'
+  };
+
+  /** Trang chủ theo vai trò (đường dẫn tương đối với thư mục pages/); vai trò lạ → trang chủ chung. */
+  function roleHomeUrl(user) {
+    const file = user && DASHBOARD_BY_ROLE[user.role];
+    return file ? pageUrl(file) : homeUrl();
+  }
+
   const VET_PROFILE_KEYS = ['licenseExpiresOn', 'orgArea', 'specialty', 'experienceYears', 'qualifications', 'bio'];
 
   /** Turns an ApiError into an AuthError the forms already know how to display. */
@@ -81,6 +96,7 @@
     AVATAR_MAX_BYTES,
     pageUrl,
     homeUrl,
+    roleHomeUrl,
     safeNext,
     currentAsNext,
 
@@ -160,9 +176,12 @@
         delete data.taxCode;
       }
 
+      // R5: mặc định KHÔNG ghi nhớ (như đăng nhập). Chỉ ghi nhớ khi người dùng tích rõ ràng; cùng một giá trị cho
+      // thời hạn token (máy chủ: 1 ngày / 30 ngày) và nơi lưu phiên (sessionStorage / localStorage).
+      const remember = Boolean(input.remember);
       try {
-        const res = await Api.post('/auth/register', data, { auth: false });
-        if (res.token) Api.session.set({ token: res.token, user: res.user }, input.remember !== false);
+        const res = await Api.post('/auth/register', { ...data, remember }, { auth: false });
+        if (res.token) Api.session.set({ token: res.token, user: res.user }, remember);
         return res.user;
       } catch (err) {
         throw toAuthError(err);
@@ -259,6 +278,46 @@
         const data = await Api.del('/auth/me/avatar');
         Api.session.updateUser(data.user);
         return data.user;
+      } catch (err) {
+        throw toAuthError(err);
+      }
+    },
+
+    /**
+     * POST /auth/forgot-password (không cần đăng nhập). Máy chủ luôn trả 200 với cùng một thông báo dù email có tồn tại hay không,
+     * nên hàm trả { message } cố định. Email sai định dạng bị chặn trước khi gọi API (AuthError 'validation').
+     * Lỗi 429 / mạng được ném ra nguyên dạng (AuthError có `status`) để trang tự hiển thị.
+     */
+    async forgotPassword(email) {
+      const value = String(email || '').trim().toLowerCase();
+      if (!value) throw new AuthError('validation', 'Vui lòng nhập email.', { email: 'Vui lòng nhập email.' });
+      if (value.length > 254 || !validators.email(value)) {
+        throw new AuthError('validation', 'Email chưa đúng định dạng, ví dụ: ten@gmail.com.', { email: 'Email chưa đúng định dạng, ví dụ: ten@gmail.com.' });
+      }
+      try {
+        await Api.post('/auth/forgot-password', { email: value }, { auth: false });
+        return { message: FORGOT_GENERIC_MESSAGE };
+      } catch (err) {
+        throw toAuthError(err);
+      }
+    },
+
+    /**
+     * POST /auth/reset-password (không cần đăng nhập). Mật khẩu yếu bị chặn trước khi gọi API (cùng quy tắc với đổi mật khẩu).
+     * Token sai/hết hạn/đã dùng → AuthError code 'invalid_or_expired_token'. Không lưu token ở bất cứ đâu.
+     */
+    async resetPassword(token, newPassword) {
+      const tk = String(token || '').trim();
+      const pw = String(newPassword || '');
+      if (!tk) throw new AuthError('invalid_or_expired_token', 'Liên kết không hợp lệ hoặc đã hết hạn.');
+      const check = validators.passwordChecks(pw);
+      if (!check.length || !check.mix || pw.length > 72) {
+        const message = 'Mật khẩu mới cần ít nhất 8 ký tự, gồm cả chữ và số (tối đa 72 ký tự).';
+        throw new AuthError('validation', message, { newPassword: message });
+      }
+      try {
+        await Api.post('/auth/reset-password', { token: tk, newPassword: pw }, { auth: false });
+        return { ok: true };
       } catch (err) {
         throw toAuthError(err);
       }

@@ -19,5 +19,7 @@ module.exports = ({ bookingService }) => ({
   complete: wrap(async (req, res) => ok(res, await bookingService.completeByProvider(req.user.providerId, req.user.id, req.params.id), 'Đã hoàn tất lịch hẹn.')),
   completeByVet: wrap(async (req, res) => ok(res, await bookingService.completeByVet(req.user, req.params.id), 'Đã hoàn tất lịch hẹn.')),
   noShow: wrap(async (req, res) => ok(res, await bookingService.noShowByProvider(req.user.providerId, req.user.id, req.params.id), 'Đã ghi nhận khách vắng mặt.')),
-  assignVet: wrap(async (req, res) => ok(res, await bookingService.assignVet(req.user.providerId, req.user.id, req.params.id, req.body), 'Đã cập nhật bác sĩ phụ trách.'))
+  assignVet: wrap(async (req, res) => ok(res, await bookingService.assignVet(req.user.providerId, req.user.id, req.params.id, req.body), 'Đã cập nhật bác sĩ phụ trách.')),
+  // SLOT-B Việc 3b: bác sĩ có thể gán cho lịch + số phút còn lại thực tế (chỉ id + họ tên).
+  assignableVets: wrap(async (req, res) => ok(res, await bookingService.assignableVets(req.user.providerId, req.params.id)))
 });

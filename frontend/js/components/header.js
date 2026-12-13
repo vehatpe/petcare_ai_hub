@@ -71,7 +71,8 @@
           { text: 'Chuỗi chi nhánh', file: 'admin-providers.html' }
         ]
       },
-      { type: 'link', text: 'Quản lý tài khoản', file: 'admin-users.html' }
+      { type: 'link', text: 'Quản lý tài khoản', file: 'admin-users.html' },
+      { type: 'link', text: 'Lịch hẹn', file: 'admin-bookings.html' }
     ]
   };
 

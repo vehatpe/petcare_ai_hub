@@ -496,7 +496,7 @@ test('S10: Provider Services Management (Unit / DB giả)', async (t) => {
         petId,
         serviceId: sId,
         date: '2026-12-01',
-        time: '08:30'
+        time: '07:00'
       }
     });
     assert.equal(bookRes.status, 404);

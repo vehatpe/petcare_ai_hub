@@ -22,8 +22,7 @@
     const TYPE_LABEL = {
       clinic: 'Phòng khám / Bệnh viện thú y',
       spa: 'Spa & Cắt tỉa grooming',
-      hotel: 'Khách sạn thú cưng',
-      emergency: 'Cấp cứu thú y 24/7'
+      hotel: 'Khách sạn thú cưng'
     };
     const ROLE_LABEL = (window.HeaderLabels && window.HeaderLabels.ROLE_LABEL) || {};
 

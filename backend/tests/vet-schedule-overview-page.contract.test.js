@@ -31,8 +31,8 @@ async function setup(t, { nameB = 'CS Beta', activeB = true, customA = false, cu
     { vetId: vet.id, providerId: 'f8fe-a', status: 'active', scheduleCustom: customA, requestedAt: T0, decidedAt: T0 },
     { vetId: vet.id, providerId: 'f8fe-b', status: 'active', scheduleCustom: customB, requestedAt: T0, decidedAt: T1 }
   );
-  // Tại B (nếu custom) bác sĩ chỉ trực thứ Hai 08:30.
-  if (customB) state.vetSchedules.push({ vetId: vet.id, providerId: 'f8fe-b', weekday: 1, slotTime: '08:30' });
+  // Tại B (nếu custom) bác sĩ chỉ trực thứ Hai 07:00.
+  if (customB) state.vetSchedules.push({ vetId: vet.id, providerId: 'f8fe-b', weekday: 1, slotTime: '07:00' });
   const sess = { token: makeToken(vet, app.config), user: { id: vet.id, role: 'vet', fullName: vet.fullName, email: vet.email } };
   const open = (extra = {}) => openPage(app, { html: 'vet-schedule.html', session: sess, now: NOW, ...extra });
   return { app, state, vet, open };
@@ -97,7 +97,7 @@ test('F-8 FE (c) ô: Mở + "Trùng:", "Trực ở", "Nghỉ", không chặn tha
   const env = await setup(t);
   const page = await env.open();
   let html = page.el(R).innerHTML;
-  // Theo lịch cơ sở A (mở đủ), B trực thứ Hai 08:30 → 1 ô trùng.
+  // Theo lịch cơ sở A (mở đủ), B trực thứ Hai 07:00 → 1 ô trùng.
   assert.ok(html.includes('Trùng: CS Beta'));
   assert.ok(html.includes('Có 1 khung giờ trùng với cơ sở khác; lịch đặt đến trước sẽ được giữ'));
   assert.ok(html.includes('>Mở<'));
@@ -110,18 +110,18 @@ test('F-8 FE (c) ô: Mở + "Trùng:", "Trực ở", "Nghỉ", không chặn tha
   assert.ok(!html.includes('khung giờ trùng với cơ sở khác'), 'N = 0 thì ẩn dòng nhắc');
 
   // Bật lại ô trùng: không chặn, nhãn "Đang trực" + "Trùng:", dòng nhắc quay lại.
-  page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: '1', slot: '08:30' }, checked: true });
+  page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: '1', slot: '07:00' }, checked: true });
   html = page.el(R).innerHTML;
   assert.ok(html.includes('Đang trực') && html.includes('Trùng: CS Beta'));
   assert.ok(html.includes('Có 1 khung giờ trùng'));
-  assert.ok(/aria-label="[^"]*08:30: đang trực, trùng với: CS Beta"/.test(html));
+  assert.ok(/aria-label="[^"]*07:00: đang trực, trùng với: CS Beta"/.test(html));
 });
 
 test('F-8 FE (c) nhiều cơ sở cùng trực → "Trực ở N cơ sở", title liệt kê tên', async (t) => {
   const env = await setup(t);
   env.state.providers.push({ id: 'f8fe-c', name: 'CS Gamma', area: 'Q', type: 'clinic', isActive: true, isSample: false });
   env.state.vetFacilities.push({ vetId: env.vet.id, providerId: 'f8fe-c', status: 'active', scheduleCustom: true, requestedAt: T0, decidedAt: '2026-05-03T00:00:00.000Z' });
-  env.state.vetSchedules.push({ vetId: env.vet.id, providerId: 'f8fe-c', weekday: 1, slotTime: '08:30' });
+  env.state.vetSchedules.push({ vetId: env.vet.id, providerId: 'f8fe-c', weekday: 1, slotTime: '07:00' });
   const page = await env.open();
   page.fire(R, 'change', { name: 'vetScheduleMode', value: 'custom' });
   page.click(R, 'clear-row', { weekday: '1' });
@@ -133,11 +133,11 @@ test('F-8 FE (c) nhiều cơ sở cùng trực → "Trực ở N cơ sở", titl
 test('F-8 FE (c) cơ sở đóng → trung tính "Cơ sở đóng"', async (t) => {
   const env = await setup(t, { customB: false });
   env.state.providers.find((p) => p.id === 'f8fe-a').scheduleCustom = true;
-  env.state.providerSchedules.push({ providerId: 'f8fe-a', weekday: 1, slotTime: '08:30' });
+  env.state.providerSchedules.push({ providerId: 'f8fe-a', weekday: 1, slotTime: '07:00' });
   // B theo lịch cơ sở nhưng B mở đủ → mọi ô còn lại của A bị B phủ; kiểm riêng ô A đóng mà B không trực không tồn tại,
   // nên đóng B một phần:
   env.state.providers.find((p) => p.id === 'f8fe-b').scheduleCustom = true;
-  env.state.providerSchedules.push({ providerId: 'f8fe-b', weekday: 1, slotTime: '08:30' });
+  env.state.providerSchedules.push({ providerId: 'f8fe-b', weekday: 1, slotTime: '07:00' });
   const page = await env.open();
   const html = page.el(R).innerHTML;
   assert.ok(html.includes('Cơ sở đóng'));

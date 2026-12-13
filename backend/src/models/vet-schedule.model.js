@@ -1,6 +1,6 @@
 'use strict';
 
-const { T, lc } = require('./db');
+const { T, lc, acquireVetLock } = require('./db');
 const { HELD_VET_SQL } = require('../utils/vet-availability');
 const { weekdayOf } = require('../utils/time');
 
@@ -491,21 +491,6 @@ module.exports = (db) => {
       });
     }
 
-    const busyRows = await db.query(
-      `SELECT ${HELD_VET_SQL('b')} AS HeldVetId, b.BookingTime
-       FROM dbo.Bookings b
-       JOIN dbo.Vet_Facilities vf ON vf.VetId = ${HELD_VET_SQL('b')}
-       WHERE vf.ProviderId = @providerId AND vf.Status = 'active'
-         AND b.BookingDate = CAST(@date AS DATE)
-         AND b.Status <> 'cancelled' AND b.Status <> 'no_show';`,
-      { providerId: [T.vstr(50), providerId], date: [T.ymd, date] }
-    );
-    const busyByVet = new Map();
-    for (const r of busyRows) {
-      if (!busyByVet.has(r.HeldVetId)) busyByVet.set(r.HeldVetId, new Set());
-      busyByVet.get(r.HeldVetId).add(r.BookingTime);
-    }
-
     return vets.map((v) => ({
       vetId: lc(v.VetId),
       fullName: v.FullName,
@@ -515,12 +500,13 @@ module.exports = (db) => {
       avatarUrl: v.AvatarUrl || null,
       vetCustom: Boolean(v.ScheduleCustom),
       vetWeekSlots: v.ScheduleCustom ? (weekSlotsByVet.get(v.VetId) || new Set()) : null,
-      vetAbsences: absencesByVet.get(v.VetId) || [],
-      busySlots: busyByVet.get(v.VetId) || new Set()
+      vetAbsences: absencesByVet.get(v.VetId) || []
     }));
   }
 
   return {
+    /** R1: khóa bác sĩ dùng chung (db.js) — ĐẦU transaction của mọi thao tác ghi lịch bác sĩ. */
+    acquireVetLock: (tx, vetId) => acquireVetLock(tx, vetId),
     getForVetFacility,
     getForVetFacilities,
     saveVetSchedule,

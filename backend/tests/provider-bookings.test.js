@@ -73,6 +73,7 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
     name: 'Khám B',
     priceVnd: 150000,
     slotCapacity: 3,
+    durationMinutes: 90, // SLOT-B: giữ ngữ nghĩa cũ "một lịch chiếm trọn một làn 90 phút"
     isActive: true
   });
 
@@ -95,7 +96,7 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
   // Customer books at clinic-b
   const bBRes = await call('POST', '/bookings', {
     token: cust.token,
-    body: { petId: pet.id, serviceId: 'clinic-b-svc', date: '2026-06-16', time: '08:30' }
+    body: { petId: pet.id, serviceId: 'clinic-b-svc', date: '2026-06-16', time: '07:00' }
   });
   assert.equal(bBRes.status, 201, JSON.stringify(bBRes.body));
   const bBId = bBRes.data.id;
@@ -130,12 +131,12 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
     const res = await call('GET', '/provider/bookings?date=2026-06-15&status=pending', { token: provA.token });
     assert.equal(res.status, 200);
     assert.equal(res.data.items.length, 2);
-    assert.deepEqual(res.data.summary, { pending: 2, confirmed: 0, completed: 0, cancelled: 0, no_show: 0, needsReassign: 0 });
+    assert.deepEqual(res.data.summary, { pending: 2, confirmed: 0, completed: 0, cancelled: 0, no_show: 0, needsReassign: 0, awaitingVet: 0 });
 
     const expectedKeys = [
-      'awaitingClose', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
-      'customerName', 'customerPhone', 'date', 'healthDeclaration', 'healthNotes', 'id', 'needsReassign', 'noShowAt', 'notes',
-      'petName', 'petSpecies', 'preferredVet', 'priceVnd', 'reassignNote', 'reassignReason', 'serviceCategory', 'serviceName', 'status', 'time',
+      'awaitingClose', 'awaitingVet', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
+      'customerName', 'customerPhone', 'date', 'durationMinutes', 'etaTime', 'expiresAt', 'healthDeclaration', 'healthNotes', 'id', 'needsReassign', 'noShowAt', 'notes',
+      'petName', 'petSpecies', 'preferredVet', 'priceVnd', 'queueOrder', 'reassignNote', 'reassignReason', 'serviceCategory', 'serviceName', 'status', 'time',
       'transferredFrom', 'vet'
     ].sort();
     assert.deepEqual(Object.keys(res.data.items[0]).sort(), expectedKeys);
@@ -276,7 +277,7 @@ test('Provider Bookings API: timing boundaries (0, +1, -1 min), status matrix, v
   state.users.find((x) => x.id === provId).status = 'active';
 
   // Boundary: slot at 14:00 (0 min) -> confirm blocked (slot_passed)
-  const b0 = (await call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: 'medical-general', date: '2026-06-15', time: '16:30' } })).data;
+  const b0 = (await call('POST', '/bookings', { token: cust.token, body: { petId: pet.id, serviceId: 'medical-general', date: '2026-06-15', time: '17:00' } })).data;
   state.bookings.find((x) => x.id === b0.id).time = '14:00';
   assert.equal((await call('PATCH', `/bookings/${b0.id}/confirm`, { token: provToken })).body.code, 'slot_passed');
 

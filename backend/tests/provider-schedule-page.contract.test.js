@@ -244,7 +244,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     }
   });
 
-  await t.test('(b) default load -> segmented mode -> switch to custom shows 7x8 table', async () => {
+  await t.test('(b) default load -> segmented mode -> switch to custom shows 7x6 table', async () => {
     const page = await openSchedulePage(app, providerSession);
     assert.ok(page.root.innerHTML.includes('Lịch chuẩn theo tuần'));
     assert.ok(page.root.innerHTML.includes('Mở mọi khung giờ, mọi ngày'));
@@ -253,9 +253,9 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
 
     page.changeTarget({ name: 'scheduleMode', value: 'custom' });
     assert.ok(page.root.innerHTML.includes('sched-table'));
-    assert.ok(page.root.innerHTML.includes('08:30'));
-    assert.ok(page.root.innerHTML.includes('19:30'));
-    assert.ok(page.root.innerHTML.includes('Mở 8/8 khung'));
+    assert.ok(page.root.innerHTML.includes('07:00'));
+    assert.ok(page.root.innerHTML.includes('17:00'));
+    assert.ok(page.root.innerHTML.includes('Mở 6/6 khung'));
   });
 
   await t.test('(c) quick copy: apply-all & apply-weekdays + sticky save bar', async () => {
@@ -264,12 +264,12 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
 
     // Uncheck afternoon slots on Monday (weekday 1)
-    for (const slot of ['14:00', '15:30', '16:30', '18:00', '19:30']) {
+    for (const slot of ['14:00', '15:30', '17:00']) {
       page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot }, checked: false });
     }
     page.changeTarget({ id: 'schedCopySource', value: '1' });
     page.clickAction('apply-all');
-    assert.ok(page.root.innerHTML.includes('Mở 3/8 khung'));
+    assert.ok(page.root.innerHTML.includes('Mở 3/6 khung'));
 
     page.clickAction('save-weekly');
     await page.settle();
@@ -277,8 +277,8 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     assert.equal(puts.length, 1);
     assert.equal(puts[0].body.custom, true);
     assert.equal(puts[0].body.weekly.length, 7);
-    assert.deepEqual(puts[0].body.weekly[0].slots, ['08:30', '09:30', '10:30']);
-    assert.deepEqual(puts[0].body.weekly[6].slots, ['08:30', '09:30', '10:30']);
+    assert.deepEqual(puts[0].body.weekly[0].slots, ['07:00', '08:30', '10:00']);
+    assert.deepEqual(puts[0].body.weekly[6].slots, ['07:00', '08:30', '10:00']);
     assert.ok(page.root.innerHTML.includes('Đã đồng bộ với máy chủ'));
 
     // Test apply-weekdays keeps Sat/Sun
@@ -288,7 +288,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     await page.settle();
     const puts2 = page.getCalls('PUT', '/provider/schedule');
     assert.equal(puts2.length, 2);
-    assert.equal(puts2[1].body.weekly[0].slots.length, 8);
+    assert.equal(puts2[1].body.weekly[0].slots.length, 6);
     assert.equal(puts2[1].body.weekly[5].slots.length, 3);
     assert.equal(puts2[1].body.weekly[6].slots.length, 3);
 
@@ -342,7 +342,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
         return null;
       }
     });
-    page422.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '08:30' }, checked: true });
+    page422.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '07:00' }, checked: true });
     page422.clickAction('save-weekly');
     await page422.settle();
     assert.ok(page422.root.innerHTML.includes('Khung giờ Thứ Tư không hợp lệ'));
@@ -394,7 +394,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     const sl = await app.call('GET', `/services/${serviceId}/slots?date=${d2}`);
     assert.equal(sl.status, 200);
     const s14 = sl.data.find((x) => x.time === '14:00');
-    const s08 = sl.data.find((x) => x.time === '08:30');
+    const s08 = sl.data.find((x) => x.time === '07:00');
     assert.equal(s14.available, true);
     assert.equal(s14.note, 'Mở chiều cuối tuần');
     assert.equal(s08.reason, 'closed');
@@ -421,7 +421,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     const dTarget = addDays(today, 15);
     const bk = await app.call('POST', '/bookings', {
       token: cust.token,
-      body: { petId: pet.id, serviceId, date: dTarget, time: '09:30' }
+      body: { petId: pet.id, serviceId, date: dTarget, time: '08:30' }
     });
     assert.equal(bk.status, 201);
 
@@ -451,7 +451,7 @@ test('S38 provider-schedule & booking-flow & vet-booking contract tests', async 
     const page = await openSchedulePage(app, providerSession);
     // Make unsaved weekly draft change
     page.changeTarget({ name: 'scheduleMode', value: 'custom' });
-    page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '08:30' }, checked: false });
+    page.changeTarget({ dataset: { action: 'toggle-slot', weekday: '1', slot: '07:00' }, checked: false });
     assert.ok(page.root.innerHTML.includes('Có thay đổi chưa lưu'));
 
     const sched = await app.call('GET', '/provider/schedule', { token: providerSession.token });

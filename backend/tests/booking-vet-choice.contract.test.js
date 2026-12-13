@@ -31,7 +31,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     { id: 'p-bv-2', name: 'Phòng khám Không BS', area: 'Quận 2', type: 'clinic', isActive: true, isSample: false },
     { id: 'p-bv-s', name: 'Cơ sở mẫu', area: 'Quận 3', type: 'clinic', isActive: true, isSample: true }
   );
-  const mkSvc = (id, providerId, extra = {}) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name: `Dịch vụ ${id}`, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, isSample: false, active: true, ...extra });
+  const mkSvc = (id, providerId, extra = {}) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name: `Dịch vụ ${id}`, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, durationMinutes: 90, isSample: false, active: true, ...extra });
   state.services.push(mkSvc('s-bv-1', 'p-bv-1'), mkSvc('s-bv-2', 'p-bv-2'), mkSvc('s-bv-s', 'p-bv-s', { isSample: true }));
   const mkUser = (n, role, extra = {}) => ({
     id: uid(n), role, status: 'active', fullName: `Người dùng ${n}`, email: `bv${n}@b2fe.test`, phone: `09300000${String(n).padStart(2, '0')}`, providerId: null, ...extra
@@ -47,8 +47,8 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     state.vetFacilities.push({ vetId: v.id, providerId: 'p-bv-1', status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   }
 
-  // vetA: lịch riêng chỉ làm 08:30 vào thứ của ngày d  → các khung khác là vet_off
-  const put = await app.call('PUT', '/vet/schedule', { token: tok(vetA), body: { providerId: 'p-bv-1', custom: true, weekly: [{ weekday: weekdayOf(d), slots: ['08:30'] }] } });
+  // vetA: lịch riêng chỉ làm 07:00 vào thứ của ngày d  → các khung khác là vet_off
+  const put = await app.call('PUT', '/vet/schedule', { token: tok(vetA), body: { providerId: 'p-bv-1', custom: true, weekly: [{ weekday: weekdayOf(d), slots: ['07:00'] }] } });
   assert.equal(put.status, 200);
 
   const newCust = async () => {
@@ -60,9 +60,9 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     token: c.token, body: { petId: c.pet.id, serviceId, date, time, ...(preferredVetId ? { preferredVetId } : {}) }
   });
 
-  // vet_busy: khách khác giữ chỗ vetB lúc 10:30 ngày d (qua app thật)
+  // vet_busy: khách khác giữ chỗ vetB lúc 10:00 ngày d (qua app thật)
   const busyCust = await newCust();
-  assert.equal((await book(busyCust, 's-bv-1', d, '10:30', vetB.id)).status, 201);
+  assert.equal((await book(busyCust, 's-bv-1', d, '10:00', vetB.id)).status, 201);
 
   const openBooking = (c, serviceId, extra = {}) => openPage(app, { html: 'booking.html', session: c.session, now: NOW, search: `?service=${serviceId}`, ...extra });
   const W = 'bookingWizardCard';
@@ -108,8 +108,8 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const c = await newCust();
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d);
-    pick(page, 'time', '09:30');
-    pick(page, 'preferredVet', vetA.id); // vetA chỉ làm 08:30
+    pick(page, 'time', '08:30');
+    pick(page, 'preferredVet', vetA.id); // vetA chỉ làm 07:00
     assert.ok(page.el('wizardMessage').textContent.includes('Khung giờ đã chọn không còn khả dụng'));
     next(page);
     assert.ok(page.el('wizardMessage').textContent.length > 0);
@@ -132,7 +132,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d);
     pick(page, 'preferredVet', vetB.id);
-    pick(page, 'time', '09:30');
+    pick(page, 'time', '08:30');
     next(page);
     assert.equal(page.el('summaryVetRow').hidden, false);
     assert.equal(page.el('summaryVet').textContent, 'BS Hai');
@@ -153,7 +153,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const c = await newCust();
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d);
-    pick(page, 'time', '16:30');
+    pick(page, 'time', '17:00');
     next(page);
     assert.equal(page.el('summaryVet').textContent, 'Cơ sở sắp xếp');
     assert.equal(page.el('summaryVetHint').hidden, true, 'không chọn bác sĩ → không hiện dòng phụ');
@@ -192,7 +192,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const page = await openBooking(c, 's-bv-1');
     await toStep3(page, c, 's-bv-1', d3);
     pick(page, 'preferredVet', vetB.id);
-    pick(page, 'time', '09:30');
+    pick(page, 'time', '08:30');
     next(page);
     const abs = await app.call('POST', '/vet/absences', { token: tok(vetB), body: { mode: 'closed', from: d3, to: d3 } });
     assert.equal(abs.status, 201);
@@ -217,7 +217,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     const page = await openBooking(c, 's-bv-1', { fetchOverride });
     await toStep3(page, c, 's-bv-1', dP);
     pick(page, 'preferredVet', ghost);
-    pick(page, 'time', '16:30');
+    pick(page, 'time', '17:00');
     next(page);
     next(page);
     await page.settle(500);
@@ -230,11 +230,11 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
   const openProv = () => openPage(app, { html: 'provider-bookings.html', session: provSession, now: NOW, search: `?from=${today}&to=${addDays(today, 10)}` });
 
   const cX1 = await newCust(); const cX3 = await newCust(); const cX4 = await newCust(); const cX5 = await newCust(); const cXss = await newCust();
-  const x1 = await book(cX1, 's-bv-1', dP, '09:30', vetC.id);
-  const x3 = await book(cX3, 's-bv-1', dP, '09:30');
-  const x4 = await book(cX4, 's-bv-1', dP, '10:30');
-  const x5 = await book(cX5, 's-bv-1', dQ, '09:30', vetC.id);
-  const xs = await book(cXss, 's-bv-1', dX, '09:30', vetX.id);
+  const x1 = await book(cX1, 's-bv-1', dP, '08:30', vetC.id);
+  const x3 = await book(cX3, 's-bv-1', dP, '08:30');
+  const x4 = await book(cX4, 's-bv-1', dP, '10:00');
+  const x5 = await book(cX5, 's-bv-1', dQ, '08:30', vetC.id);
+  const xs = await book(cXss, 's-bv-1', dX, '08:30', vetX.id);
   for (const r of [x1, x3, x4, x5, xs]) assert.equal(r.status, 201, JSON.stringify(r.body));
   const idOf = (r) => r.data.id || r.data.booking?.id;
 
@@ -244,40 +244,54 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     assert.ok(html.includes('Khách chọn bác sĩ:') && html.includes('BS Ba'));
     assert.ok(html.includes('Cần gán bác sĩ'));
     page.click('providerBookingList', 'assign-vet', { id: idOf(x1) });
+    await page.settle(300);
     const modal = page.modals()[0];
     assert.ok(modal, 'hộp Gán phải mở');
     assert.ok(modal._html.includes(`value="${vetC.id}" selected`));
     modal.querySelector('[data-modal-cancel]').fire('click');
   });
 
-  await t.test('(g) 409 vet_slot_taken / vet_unavailable hiện thông điệp trong hộp, hộp không đóng', async () => {
-    const page = await openProv();
-    // vetC đang giữ 09:30 ngày dP (lịch x1) → gán x3 cho vetC: vet_slot_taken
+  await t.test('(g) 409 vet_slot_taken / vet_unavailable: thông điệp trong hộp, nạp lại danh sách, hộp không đóng (SLOT-C 3b)', async () => {
+    // Danh sách "cũ" (canAssign=true) ở lần nạp đầu để mô phỏng bác sĩ vừa kín/vắng giữa lúc mở hộp và bấm Lưu.
+    const staleFirst = (vet) => {
+      let served = false;
+      return async (method, url) => {
+        if (method === 'GET' && /\/assignable-vets/.test(url) && !served) {
+          served = true;
+          return new Response(JSON.stringify({ success: true, data: [{ vetId: vet.id, fullName: vet.fullName, remainingMinutes: 90, canAssign: true }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return null;
+      };
+    };
+    const openProvStale = (vet) => openPage(app, { html: 'provider-bookings.html', session: provSession, now: NOW, search: `?from=${today}&to=${addDays(today, 10)}`, fetchOverride: staleFirst(vet) });
+
+    // vetC đang giữ 08:30 ngày dP (lịch x1, 90 phút) → gán x3 cho vetC: vet_slot_taken
+    let page = await openProvStale(vetC);
     page.click('providerBookingList', 'assign-vet', { id: idOf(x3) });
+    await page.settle(300);
     let modal = page.modals()[0];
     modal.querySelector('#assignVetSelect').value = vetC.id;
+    const loadsBefore = page.getCalls('GET', '/assignable-vets').length;
     modal.querySelector('[data-modal-confirm]').fire('click');
-    await page.settle(300);
-    const err1 = modal.querySelector('[data-modal-error]');
-    assert.equal(err1.hidden, false);
-    const replay1 = await app.call('PATCH', `/bookings/${idOf(x3)}/vet`, { token: provSession.token, body: { vetId: vetC.id } });
-    assert.equal(replay1.status, 409);
-    assert.equal(err1.textContent, replay1.message, 'thông điệp phải là của server');
+    await page.settle(500);
+    assert.ok(modal._html.includes('Bác sĩ vừa kín khung giờ, vui lòng chọn lại'), modal._html);
+    assert.ok(page.getCalls('GET', '/assignable-vets').length > loadsBefore, 'phải nạp lại danh sách');
     assert.equal(modal.removed, false, 'hộp không được đóng');
+    assert.ok(/<option value="[^"]+" disabled>[^<]*Không đủ thời gian/.test(modal._html), 'danh sách mới: bác sĩ kín bị disabled kèm chữ');
     modal.querySelector('[data-modal-cancel]').fire('click');
 
-    // vetC vắng cả ngày dP → x4 gán vetC: vet_unavailable
+    // vetC vắng cả ngày dP → x4 gán vetC: vet_unavailable (thông điệp của máy chủ + nạp lại)
     assert.equal((await app.call('POST', '/vet/absences', { token: tok(vetC), body: { mode: 'closed', from: dP, to: dP } })).status, 201);
+    page = await openProvStale(vetC);
     page.click('providerBookingList', 'assign-vet', { id: idOf(x4) });
+    await page.settle(300);
     modal = page.modals()[0];
     modal.querySelector('#assignVetSelect').value = vetC.id;
     modal.querySelector('[data-modal-confirm]').fire('click');
-    await page.settle(300);
-    const err2 = modal.querySelector('[data-modal-error]');
-    assert.equal(err2.hidden, false);
+    await page.settle(500);
     const replay2 = await app.call('PATCH', `/bookings/${idOf(x4)}/vet`, { token: provSession.token, body: { vetId: vetC.id } });
     assert.equal(replay2.status, 409);
-    assert.equal(err2.textContent, replay2.message, 'thông điệp phải là của server');
+    assert.ok(modal._html.includes(replay2.message.replace(/&/g, '&amp;')), 'thông điệp phải là của máy chủ');
     assert.equal(modal.removed, false);
     modal.querySelector('[data-modal-cancel]').fire('click');
   });

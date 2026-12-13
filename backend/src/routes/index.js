@@ -43,7 +43,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter, forgotPasswordLimiter, resetPasswordLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -60,6 +60,9 @@ function createRouter({ services, mw, config, models }) {
 
   r.post('/auth/register', authLimiter, c.auth.register);
   r.post('/auth/login', authLimiter, c.auth.login);
+  // R2A: quên/đặt lại mật khẩu — công khai (không authenticate), mỗi route một limiter riêng.
+  r.post('/auth/forgot-password', forgotPasswordLimiter, c.auth.forgotPassword);
+  r.post('/auth/reset-password', resetPasswordLimiter, c.auth.resetPassword);
   r.get('/auth/me', meLimiter, authenticate, c.auth.me);
   r.put('/auth/me', authenticate, profileLimiter, c.auth.updateMe);
   r.put('/auth/me/avatar', authenticate, uploadLimiter, uploadSingle('avatar', config), c.auth.setAvatar);
@@ -104,6 +107,7 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/complete', provider, uuidParam('id'), c.booking.complete);
   r.patch('/bookings/:id/no-show', provider, uuidParam('id'), c.booking.noShow);
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
+  r.get('/bookings/:id/assignable-vets', provider, uuidParam('id'), c.booking.assignableVets);
 
   r.get('/provider/bookings', provider, c.booking.listForProvider);
   r.get('/provider/bookings/:id/health-screening', provider, uuidParam('id'), c.booking.healthScreening);
@@ -140,10 +144,13 @@ function createRouter({ services, mw, config, models }) {
   r.post('/admin/users/:id/reject', admin, uuidParam('id'), c.admin.reject);
   r.post('/admin/users/:id/disable', admin, uuidParam('id'), c.admin.disable);
   r.post('/admin/users/:id/enable', admin, uuidParam('id'), c.admin.enable);
+  r.post('/admin/users/:id/temp-password', admin, changePasswordLimiter, uuidParam('id'), c.admin.setTempPassword);
   r.post('/admin/users/:id/license-renewal/approve', admin, uuidParam('id'), c.admin.approveLicenseRenewal);
   r.post('/admin/users/:id/license-renewal/reject', admin, uuidParam('id'), c.admin.rejectLicenseRenewal);
   r.patch('/admin/users/:id/vet-license', admin, uuidParam('id'), c.admin.updateVetLicense);
   r.get('/admin/users/:id/vet-documents/:type', admin, uuidParam('id'), docTypeParam, documentViewLimiter, c.vetDocument.adminGet);
+  r.get('/admin/bookings', admin, c.admin.listBookings);
+  r.get('/admin/bookings/:id', admin, uuidParam('id'), c.admin.getBooking);
   r.get('/admin/providers', admin, c.admin.listProviders);
   r.get('/admin/providers/:id/license-document', admin, providerIdParam, c.admin.getProviderLicenseDocument);
   r.patch('/admin/providers/:id/parent', admin, providerIdParam, c.admin.setProviderParent);

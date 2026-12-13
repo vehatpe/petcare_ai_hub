@@ -16,7 +16,8 @@ const { createApp } = require('../src/app');
 const { todayInTz, addDays } = require('../src/utils/time');
 const { completeVetProfile, addRenewalRow, deleteVetDocs } = require('./lib/vet-doc-fixture');
 
-const T = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+const { TIME_SLOTS } = require('../src/utils/time-slots');
+const T = [...TIME_SLOTS]; // SLOT-0: lưới 6 khung × 90 phút
 
 async function getCounts(pool) {
   const r = await pool.request().query(`
@@ -131,8 +132,8 @@ async function run() {
     await q(`INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedAt) VALUES (@v, @p, 'active', SYSUTCDATETIME())`,
       { v: [sql.UniqueIdentifier, users.facVet.id], p: [sql.VarChar(50), pA] });
     for (const [sid, pid] of [[svcA, pA], [svcB, pB]]) {
-      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
-               VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 1)`, { id: [sql.VarChar(50), sid], pid: [sql.VarChar(50), pid] });
+      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive)
+               VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 90, 1)`, { id: [sql.VarChar(50), sid], pid: [sql.VarChar(50), pid] });
     }
     const login = async (email) => (await api('POST', '/auth/login', { body: { identifier: email, password: pw } })).data?.token;
     const tok = {};
@@ -257,11 +258,11 @@ async function run() {
       assert.ok(!JSON.stringify(sa.body).includes('reason'), 'không lộ lý do vắng');
 
       // custom=true tại A: chỉ 2 khung thứ Hai; B vẫn theo lịch cơ sở → không lộ chéo
-      const put = await api('PUT', '/vet/schedule', { token: indep.token, body: { providerId: pA, custom: true, weekly: [{ weekday: 1, slots: ['08:30', '09:30'] }] } });
+      const put = await api('PUT', '/vet/schedule', { token: indep.token, body: { providerId: pA, custom: true, weekly: [{ weekday: 1, slots: ['07:00', '08:30'] }] } });
       assert.equal(put.status, 200, JSON.stringify(put.body));
       const sa2 = await api('GET', `/provider/vet-links/${indep.id}/schedule`, { token: tok.provA });
       assert.equal(sa2.data.custom, true);
-      assert.deepEqual(sa2.data.weekly.find((d) => d.weekday === 1).slots, ['08:30', '09:30']);
+      assert.deepEqual(sa2.data.weekly.find((d) => d.weekday === 1).slots, ['07:00', '08:30']);
       const sb = await api('GET', `/provider/vet-links/${indep.id}/schedule`, { token: tok.provB });
       assert.equal(sb.data.custom, false);
       assert.deepEqual(sb.data.weekly[0].slots, T);
@@ -295,7 +296,7 @@ async function run() {
     await step('h. Hoàn tất lịch confirmed đã qua tại cơ sở không phải chính', async () => {
       const id = crypto.randomUUID();
       await q(`INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status, ConfirmedAt)
-               VALUES (@id, @code, @u, @pet, @sid, @pid, @v, N'Smoke', N'Khám Smoke', N'Smoke IV B', 100000, @d, '08:30', 'confirmed', SYSUTCDATETIME())`, {
+               VALUES (@id, @code, @u, @pet, @sid, @pid, @v, N'Smoke', N'Khám Smoke', N'Smoke IV B', 100000, @d, '07:00', 'confirmed', SYSUTCDATETIME())`, {
         id: [sql.UniqueIdentifier, id], code: [sql.VarChar(11), `BK-I${suffix}`.slice(0, 11)], u: [sql.UniqueIdentifier, users.cust.id], pet: [sql.UniqueIdentifier, pet1],
         sid: [sql.VarChar(50), svcB], pid: [sql.VarChar(50), pB], v: [sql.UniqueIdentifier, indep.id], d: [sql.Date, day(-2)]
       });

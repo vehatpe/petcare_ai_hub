@@ -6,6 +6,9 @@
  * Quy tắc quyền riêng tư (bắt buộc cho mọi loại):
  *  - `params` CHỈ nhận id, tên dịch vụ/cơ sở/bác sĩ và ngày giờ đã định dạng.
  *  - KHÔNG nhận ghi chú tự do, bình luận, nội dung chat, số điện thoại, email.
+ *    Ngoại lệ DUY NHẤT (R4): `booking.reminder` gửi KHÁCH nhận `providerPhone` = số điện thoại CÔNG KHAI của cơ sở
+ *    (`Providers.Phone`), chỉ khi qua `optPhone` (đúng định dạng số điện thoại, nếu không thì bỏ qua). Không bao giờ
+ *    nhận số cá nhân của bác sĩ/chủ cơ sở/khách.
  *  - Mỗi loại khai báo danh sách `allowed`; khóa lạ trong `params` làm `build` ném lỗi (không âm thầm bỏ qua).
  *  - Mọi chuỗi đưa vào nội dung đều bị bỏ ký tự điều khiển và cắt độ dài.
  */
@@ -27,6 +30,12 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_TRANSFERRED: 'booking.transferred',
   BOOKING_VET_ASSIGNED: 'booking.vet_assigned',
   BOOKING_VET_UNASSIGNED: 'booking.vet_unassigned',
+  // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
+  BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
+  // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
+  BOOKING_EXPIRED: 'booking.expired',
+  // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (khách và bác sĩ được gắn)
+  BOOKING_REMINDER: 'booking.reminder',
   // F6-C: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
   VETLINK_REQUESTED: 'vetlink.requested',
   VETLINK_APPROVED: 'vetlink.approved',
@@ -44,7 +53,7 @@ const NOTIFICATION_TYPES = Object.freeze({
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 /* eslint-enable no-control-regex */
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/;
-// Ngày/giờ đã định dạng, ví dụ "15/06/2026", "09:30", "2026-06-15".
+// Ngày/giờ đã định dạng, ví dụ "15/06/2026", "10:00", "2026-06-15".
 const WHEN_RE = /^[0-9][0-9 :/.-]{0,29}$/;
 // Danh sách ký tự cho phép của LinkUrl: PHẢI khớp CHECK CK_Notifications_LinkUrl trong migration 022.
 const LINK_RE = /^[A-Za-z0-9._~/?&=#%+-]+$/;
@@ -149,7 +158,8 @@ function bookingDef({ title, link, extraAllowed = [], lead }) {
       const parts = [petName ? `${serviceName} cho ${petName}` : serviceName, providerName, when];
       const body = lead ? `${lead(params)} · ${parts.join(' · ')}` : parts.join(' · ');
       return {
-        title,
+        // `title` có thể là hàm theo người nhận (R3: khách và cơ sở đọc hai câu khác nhau).
+        title: typeof title === 'function' ? title(audience) : title,
         body,
         linkUrl: bookingLink(audience, bookingId, link(audience)),
         entityType: 'booking',
@@ -158,6 +168,56 @@ function bookingDef({ title, link, extraAllowed = [], lead }) {
     }
   });
 }
+
+// Số điện thoại công khai của cơ sở để HIỂN THỊ (không tạo liên kết): chỉ chữ số và + ( ) . - khoảng trắng, 6-20 ký tự, có >= 8 chữ số.
+const PHONE_TEXT_RE = /^\+?[0-9][0-9 ().-]{5,19}$/;
+function optPhone(params, key) {
+  const v = params[key];
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v !== 'string') throw new Error(`invalid_param:${key}`);
+  const s = v.trim();
+  if (!PHONE_TEXT_RE.test(s) || s.replace(/\D/g, '').length < 8) return ''; // sai định dạng -> bỏ qua, không làm mất thông báo
+  return s;
+}
+
+// SLOT-B: giờ dự kiến có mặt 'HH:mm' (ước tính). Sai định dạng -> bỏ qua, không làm mất thông báo.
+function optEta(params, key) {
+  const v = params[key];
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v !== 'string') throw new Error(`invalid_param:${key}`);
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '';
+}
+
+/** R4: nhắc lịch. Khách: dịch vụ · cơ sở · giờ hẹn (+ số cơ sở); bác sĩ được gắn: "Bạn có lịch khám lúc ...". */
+const BOOKING_REMINDER_DEF = Object.freeze({
+  testOnly: false,
+  allowed: Object.freeze([...BOOKING_PARAMS, 'providerPhone', 'etaTime']),
+  build(params) {
+    const audience = reqAudience(params);
+    if (audience === 'provider') throw new Error('invalid_param:audience');
+    const bookingId = reqId(params, 'bookingId');
+    const serviceName = reqName(params, 'serviceName');
+    const providerName = reqName(params, 'providerName');
+    const when = reqWhen(params, 'whenText');
+    const petName = optName(params, 'petName');
+    const what = petName ? `${serviceName} cho ${petName}` : serviceName;
+    let body;
+    if (audience === 'vet') {
+      body = `Bạn có lịch khám lúc ${when} · ${what} · ${providerName}`;
+    } else {
+      const phone = optPhone(params, 'providerPhone');
+      const eta = optEta(params, 'etaTime');
+      body = `${what} · ${providerName} · ${when}${eta ? ` · Dự kiến có mặt khoảng ${eta} (ước tính)` : ''}${phone ? ` · Gọi cơ sở: ${phone}` : ''}`;
+    }
+    return {
+      title: audience === 'vet' ? 'Bạn có lịch khám sắp tới' : 'Nhắc lịch hẹn sắp tới',
+      body,
+      linkUrl: bookingLink(audience, bookingId),
+      entityType: 'booking',
+      entityId: bookingId
+    };
+  }
+});
 
 // ---------- F6-C ----------
 const MAX_WHEN_LIST = 3;
@@ -303,6 +363,27 @@ const F6C_DEFINITIONS = {
   })
 };
 
+/** R1: khách có lịch tại cơ sở vừa bị khóa. KHÔNG nêu lý do khóa; dẫn tới trang lịch của khách. */
+const FACILITY_SUSPENDED_DEF = Object.freeze({
+  testOnly: false,
+  allowed: Object.freeze(['audience', 'providerId', 'providerName', 'whenList', 'moreCount']),
+  build(p) {
+    if (reqAudience(p) !== 'customer') throw new Error('invalid_param:audience');
+    const providerName = reqName(p, 'providerName');
+    const list = reqWhenList(p, 'whenList').join(', ');
+    const more = optCount(p, 'moreCount');
+    const tail = more > 0 ? ` và ${more} lịch khác` : '';
+    const providerId = optId(p, 'providerId');
+    return {
+      title: 'Cơ sở tạm ngừng hoạt động',
+      body: `${providerName} đã tạm ngừng hoạt động. Lịch hẹn của bạn (${list}${tail}) có thể không được thực hiện; bạn có thể hủy lịch bất kỳ lúc nào.`,
+      linkUrl: 'customer-dashboard.html#bookingList',
+      entityType: providerId ? 'provider' : null,
+      entityId: providerId
+    };
+  }
+});
+
 function reqAudience2(params) {
   const v = params.audience;
   if (v !== 'vet' && v !== 'provider') throw new Error('invalid_param:audience');
@@ -377,8 +458,15 @@ const DEFINITIONS = Object.freeze({
   [NOTIFICATION_TYPES.BOOKING_VET_UNASSIGNED]: bookingDef({
     title: 'Lịch hẹn không còn giao cho bạn',
     link: () => ({ list: true })
-  })
-,
+  }),
+  [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,
+  [NOTIFICATION_TYPES.BOOKING_EXPIRED]: bookingDef({
+    title: (audience) => (audience === 'customer'
+      ? 'Lịch hẹn đã tự hủy vì cơ sở chưa xác nhận kịp'
+      : 'Lịch chờ xác nhận đã hết hạn'),
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_REMINDER]: BOOKING_REMINDER_DEF,
   ...F6C_DEFINITIONS
 });
 

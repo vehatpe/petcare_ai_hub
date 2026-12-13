@@ -106,7 +106,10 @@ async function run() {
     custB: mk('cb', 'customer', null, 6)
   };
   const userIds = Object.values(users).map((u) => u.id);
-  const T = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30'];
+  // SLOT-0: lưới 6 khung. T[0] và T[1] PHẢI khác nhau — nhiều bước dùng chúng như hai khung giờ
+  // khác nhau của CÙNG một lịch/thú cưng (ví dụ chuyển từ T[0] sang T[1]); trùng giờ sẽ tự đụng
+  // UX_Bookings_Pet_Slot (pet_clash) của chính nó.
+  const T = ['07:00', '08:30', '10:00', '14:00', '15:30', '17:00'];
   const todayYmd = nowInTz(new Date(), config.timezone).date;
   const day = (n) => addDaysYmd(todayYmd, n);
 
@@ -143,8 +146,8 @@ async function run() {
       [svc.b2spa, pB2, 'grooming', 90000, 3], [svc.other, pOther, 'medical', 100000, 3]
     ];
     for (const [sid, pid, cat, price, cap] of svcRows) {
-      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
-               VALUES (@id, @pid, @cat, N'Nhãn', N'Dịch vụ Smoke', @price, N'lần', @cap, 1)`, {
+      await q(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive)
+               VALUES (@id, @pid, @cat, N'Nhãn', N'Dịch vụ Smoke', @price, N'lần', @cap, 90, 1)`, {
         id: [sql.VarChar(50), sid], pid: [sql.VarChar(50), pid], cat: [sql.VarChar(30), cat], price: [sql.Int, price], cap: [sql.Int, cap]
       });
     }

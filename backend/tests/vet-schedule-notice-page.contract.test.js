@@ -14,7 +14,7 @@ const { openPage, FRONTEND } = require('./helpers/page-dom');
 const { todayInTz, addDays, weekdayOf } = require('../src/utils/time');
 
 const NOW = new Date('2026-06-10T03:00:00.000Z'); // 10:00 giờ VN
-const SLOTS = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+const SLOTS = ['07:00', '08:30', '10:00', '14:00', '15:30', '17:00'];
 const R = 'vetScheduleRoot';
 const XSS = '<img src=x onerror=alert(1)>';
 const uid = (n) => `bbbbbbbb-bbbb-4bbb-8bbb-${String(n).padStart(12, '0')}`;
@@ -83,10 +83,10 @@ test('N7-FE (b) schedule_notice_7_days: hộp thoại một nút liệt kê đú
   const env = await setup(t);
   const d3 = addDays(env.today, 3);
   const wd = weekdayOf(d3);
-  env.addBooking(env.vets[0], 1, d3, '08:30', 'Miu');
+  env.addBooking(env.vets[0], 1, d3, '07:00', 'Miu');
   const page = await env.open(env.vets[0]);
   env.toCustom(page);
-  env.toggleOff(page, wd, '08:30');
+  env.toggleOff(page, wd, '07:00');
   page.click(R, 'save-weekly');
   await page.settle();
 
@@ -97,7 +97,7 @@ test('N7-FE (b) schedule_notice_7_days: hộp thoại một nút liệt kê đú
   assert.ok(dlg.querySelector('#confirmText').textContent.includes('7 ngày'), 'thông điệp của server');
   const list = dlg.querySelector('#confirmList').innerHTML;
   assert.ok(list.includes(`${d3.slice(8, 10)}/${d3.slice(5, 7)}/${d3.slice(0, 4)}`), list);
-  assert.ok(list.includes('08:30') && list.includes('Miu'));
+  assert.ok(list.includes('07:00') && list.includes('Miu'));
   assert.equal(dlg.querySelector('#confirmMore'), null, 'không có "và còn" khi đủ danh sách');
   assert.ok(dlg.querySelector('#confirmNote').textContent.includes('liên hệ cơ sở'));
   // Helper DOM giả luôn trả về nút Hủy cho querySelector; kiểm HTML thật của hộp thoại.
@@ -105,7 +105,7 @@ test('N7-FE (b) schedule_notice_7_days: hộp thoại một nút liệt kê đú
   assert.ok(dlg.innerHTML.includes('data-act="ok"'));
   assert.equal(dlg.querySelector('[data-act="ok"]').textContent, 'Đã hiểu');
 
-  // Lưới giữ nguyên chỉnh sửa (08:30 của ngày đó vẫn tắt) + ô được tô cảnh báo; chưa lưu gì lên máy chủ.
+  // Lưới giữ nguyên chỉnh sửa (07:00 của ngày đó vẫn tắt) + ô được tô cảnh báo; chưa lưu gì lên máy chủ.
   const html = page.el(R).innerHTML;
   assert.ok(html.includes('vnote-cell-warn') && html.includes('Có lịch hẹn'));
   assert.ok(html.includes('Có thay đổi chưa lưu'));
@@ -120,7 +120,7 @@ test('N7-FE (b) schedule_notice_7_days: hộp thoại một nút liệt kê đú
 test('N7-FE (b) rút gọn: > 20 lịch bị khóa → "và còn N lịch khác"', async (t) => {
   const env = await setup(t);
   let n = 0;
-  for (let day = 1; day <= 3; day += 1) {
+  for (let day = 1; day <= 4; day += 1) {
     for (const slot of SLOTS) { n += 1; if (n <= 22) env.addBooking(env.vets[0], n, addDays(env.today, day), slot, `Pet ${n}`); }
   }
   const page = await env.open(env.vets[0]);
@@ -137,10 +137,10 @@ test('N7-FE (c) schedule_affected_confirm: xác nhận → PUT lần hai có con
   const env = await setup(t);
   const d12 = addDays(env.today, 12);
   const wd = weekdayOf(d12);
-  env.addBooking(env.vets[0], 1, d12, '09:30', 'Bông', 'pending');
+  env.addBooking(env.vets[0], 1, d12, '08:30', 'Bông', 'pending');
   const page = await env.open(env.vets[0]);
   env.toCustom(page);
-  env.toggleOff(page, wd, '09:30');
+  env.toggleOff(page, wd, '08:30');
 
   // Hủy
   page.click(R, 'save-weekly');
@@ -249,10 +249,10 @@ test('N7-FE (g) XSS: tên thú cưng độc hại hiển thị thành chữ ở 
   const env = await setup(t);
   const d3 = addDays(env.today, 3);
   const d12 = addDays(env.today, 12);
-  env.addBooking(env.vets[0], 1, d3, '08:30', XSS);
+  env.addBooking(env.vets[0], 1, d3, '07:00', XSS);
   const page = await env.open(env.vets[0]);
   env.toCustom(page);
-  env.toggleOff(page, weekdayOf(d3), '08:30');
+  env.toggleOff(page, weekdayOf(d3), '07:00');
   page.click(R, 'save-weekly');
   await page.settle();
   let list = page.dialogs[0].querySelector('#confirmList').innerHTML;
@@ -262,10 +262,10 @@ test('N7-FE (g) XSS: tên thú cưng độc hại hiển thị thành chữ ở 
   await page.settle(450);
 
   const env2 = await setup(t);
-  env2.addBooking(env2.vets[0], 1, d12, '09:30', XSS, 'pending');
+  env2.addBooking(env2.vets[0], 1, d12, '08:30', XSS, 'pending');
   const page2 = await env2.open(env2.vets[0]);
   env2.toCustom(page2);
-  env2.toggleOff(page2, weekdayOf(d12), '09:30');
+  env2.toggleOff(page2, weekdayOf(d12), '08:30');
   page2.click(R, 'save-weekly');
   await page2.settle();
   list = page2.dialogs[0].querySelector('#confirmList').innerHTML;
@@ -276,10 +276,10 @@ test('N7-FE (g) XSS: tên thú cưng độc hại hiển thị thành chữ ở 
 test('N7-FE (h) tiêu điểm trở về nút Lưu sau khi đóng hộp thoại', async (t) => {
   const env = await setup(t);
   const d3 = addDays(env.today, 3);
-  env.addBooking(env.vets[0], 1, d3, '08:30', 'Miu');
+  env.addBooking(env.vets[0], 1, d3, '07:00', 'Miu');
   const page = await env.open(env.vets[0]);
   env.toCustom(page);
-  env.toggleOff(page, weekdayOf(d3), '08:30');
+  env.toggleOff(page, weekdayOf(d3), '07:00');
   const saveBtn = page.el(R).querySelector('[data-action="save-weekly"]');
   let focused = 0;
   saveBtn.focus = () => { focused += 1; };

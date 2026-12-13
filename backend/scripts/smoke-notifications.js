@@ -235,7 +235,7 @@ async function run() {
 
     await step('h. Service.notify trên DB thật: nội dung dựng đúng, excludeUserId, người nhận lỗi (FK) không chặn người còn lại và KHÔNG ném', async () => {
       await q('DELETE FROM dbo.Notifications WHERE UserId IN (@a, @b)', { a: [sql.UniqueIdentifier, U('cust1')], b: [sql.UniqueIdentifier, U('cust2')] });
-      const params = { bookingId: crypto.randomUUID(), serviceName: 'Khám tổng quát', providerName: 'Smoke NT A', dateText: '15/06/2026', timeText: '09:30' };
+      const params = { bookingId: crypto.randomUUID(), serviceName: 'Khám tổng quát', providerName: 'Smoke NT A', dateText: '15/06/2026', timeText: '08:30' };
       assert.deepEqual(await svc.notify(U('cust1'), { type: 'system.test_booking', params, dedupeKey: `smoke:${tag}:bk` }), { created: 1 });
       assert.deepEqual(await svc.notify(U('cust1'), { type: 'system.test_booking', params, dedupeKey: `smoke:${tag}:bk` }), { created: 0 }, 'trùng dedupe');
       const [n] = (await models.notifications.listByUser(U('cust1'), { limit: 5 })).items;
@@ -307,7 +307,7 @@ async function run() {
 
     await step('l. Luồng đặt lịch thật: đặt lịch → provider 1 thông báo created chưa đọc; xác nhận → khách có confirmed; bấm lại vẫn 1; chéo user 404; read & read-all đúng', async () => {
       await wipeInboxes();
-      const b1 = await api('POST', '/bookings', { token: tok.cust1, body: { petId: petIds.cust1, serviceId: svcId, date: bookDay, time: '08:30' } });
+      const b1 = await api('POST', '/bookings', { token: tok.cust1, body: { petId: petIds.cust1, serviceId: svcId, date: bookDay, time: '07:00' } });
       assert.equal(b1.status, 201, JSON.stringify(b1.body));
       ids.b1 = b1.data.id;
       const created = await inboxOf(U('provA'), 'booking.created');
@@ -384,7 +384,7 @@ async function run() {
       assert.equal(abs.data.affectedBookings, 2);
       const c1 = await inboxOf(U('cust1'), 'schedule.absence_affected');
       assert.equal(c1.length, 1, 'hai lịch cùng một khách → một thông báo');
-      assert.match(c1[0].Body, /08:30/);
+      assert.match(c1[0].Body, /07:00/);
       assert.match(c1[0].Body, /14:00/);
       assert.equal((await inboxOf(U('provA'), 'schedule.absence_affected')).length, 1);
       assert.equal((await inboxOf(U('cust2'))).length, 0);

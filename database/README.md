@@ -146,7 +146,7 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 - `Bookings.HealthDeclaration` (BIT, mặc định 0), `Bookings.HealthNotes` (NVARCHAR(500) NULL), `Bookings.HealthDeclaredAt` (DATETIME2(3) NULL); `CK_Bookings_HealthNotes` chỉ cho phép ghi chú khi `HealthDeclaration = 1`.
 - `Medical_Records.NextVisitDate` (DATE NULL); `CK_MedicalRecords_NextVisit` yêu cầu `NextVisitDate >= VisitDate`. Giới hạn trên (≤ ngày khám + 366 ngày) do tầng service kiểm.
 - Không backfill. Lịch grooming/hotel tạo trước migration có `HealthDeclaration = 0`.
-- Nhóm dịch vụ: `grooming` (tắm/spa) và `hotel` (lưu trú) bắt buộc khai báo; `medical`/`emergency` bỏ qua. Dữ liệu cũ có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên (không sửa).
+- Nhóm dịch vụ: `grooming` (tắm/spa) và `hotel` (lưu trú) bắt buộc khai báo; `medical` bỏ qua. Dữ liệu cũ có `VetId`/`PreferredVetId` ở lịch grooming/hotel được giữ nguyên (không sửa).
 
 ## Migration 021: Hồ sơ giấy tờ bác sĩ (`Vet_Documents`)
 
@@ -165,3 +165,7 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 - Chỉ mục: `IX_Notifications_User_Created (UserId, CreatedAt DESC, NotificationId DESC)` cho danh sách/keyset; `IX_Notifications_User_Unread (UserId) WHERE IsRead = 0` cho đếm chưa đọc; `UX_Notifications_User_Dedupe (UserId, DedupeKey) WHERE DedupeKey IS NOT NULL` (unique lọc) chống tạo trùng cùng sự kiện.
 - Hai chỉ mục có `WHERE` cần `SET QUOTED_IDENTIFIER ON`; lệnh `SET` nằm cùng batch với `CREATE INDEX` để chạy đúng cả qua `sqlcmd` lẫn pool `mssql`.
 - Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` hai lần và `smoke-notifications.js`).
+
+## Migration 023: Đặt lại mật khẩu (`Password_Resets`)
+
+`migrations/023_Password_Resets.sql` (chạy lại được, mỗi lệnh DDL một batch `GO`): bảng `dbo.Password_Resets` lưu **chỉ SHA-256 của token** (dùng một lần, hạn 30 phút), `FK_Password_Resets_Users` **ON DELETE CASCADE** (xóa tài khoản thì yêu cầu đi theo, dọn dữ liệu thử không cần xóa trước), `UX_Password_Resets_TokenHash` unique, `IX_Password_Resets_User (UserId, CreatedAt DESC)` cho bộ đếm 3 yêu cầu/giờ. Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` và `smoke-password-reset.js`).

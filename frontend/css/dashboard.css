@@ -2707,3 +2707,15 @@
 .vdoc-renewal {
   margin-bottom: var(--space-3);
 }
+
+/* ---------- R5: admin-bookings (không dùng style="") ---------- */
+.dialog-backdrop[hidden] { display: none; }
+.abk-dialog { max-width: 640px; }
+
+/* SLOT-0: nhãn buổi dưới giờ ở đầu cột lưới lịch (Sáng / Chiều). */
+.sched-slot-sub {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}

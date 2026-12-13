@@ -106,7 +106,7 @@ test('Customer booking cancellation & lifecycle rules', async (t) => {
   await t.test('Snapshot test: modifying service price/name or pet name does not alter existing booking DTO', async () => {
     const res = await call('POST', '/bookings', {
       token: A.token,
-      body: { petId: petA.id, serviceId: 'medical-general', date: '2026-06-15', time: '10:30', notes: 'Tiêm phòng' }
+      body: { petId: petA.id, serviceId: 'medical-general', date: '2026-06-15', time: '10:00', notes: 'Tiêm phòng' }
     });
     assert.equal(res.status, 201);
     const bookingId = res.data.id;
@@ -209,10 +209,10 @@ test('Customer booking cancellation & lifecycle rules', async (t) => {
   });
 
   await t.test('Pending booking can be cancelled even if within 2 hours or close to slot', async () => {
-    // Create booking for 2026-06-22 at 09:30
+    // Create booking for 2026-06-22 at 08:30
     const createRes = await call('POST', '/bookings', {
       token: A.token,
-      body: { petId: petA.id, serviceId: 'medical-general', date: '2026-06-22', time: '09:30', notes: '' }
+      body: { petId: petA.id, serviceId: 'medical-general', date: '2026-06-22', time: '08:30', notes: '' }
     });
     assert.equal(createRes.status, 201);
     const bookingId = createRes.data.id;
@@ -230,13 +230,13 @@ test('Customer booking cancellation & lifecycle rules', async (t) => {
   await t.test('Yesterday confirmed booking cannot be cancelled (409 cancel_window)', async () => {
     const createRes = await call('POST', '/bookings', {
       token: A.token,
-      body: { petId: petA.id, serviceId: 'medical-general', date: '2026-06-25', time: '10:30', notes: '' }
+      body: { petId: petA.id, serviceId: 'medical-general', date: '2026-06-25', time: '10:00', notes: '' }
     });
     const bookingId = createRes.data.id;
     const rawBooking = app.testHelpers.state.bookings.find((b) => b.id === bookingId);
     rawBooking.status = 'confirmed';
 
-    // Current time is tomorrow: 2026-06-26 10:30 VN time
+    // Current time is tomorrow: 2026-06-26 10:00 VN time
     app.clock.current = new Date('2026-06-26T03:30:00.000Z');
     const cancelRes = await call('PATCH', `/bookings/${bookingId}/cancel`, {
       token: A.token,

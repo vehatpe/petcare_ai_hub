@@ -39,7 +39,7 @@ async function setup() {
   });
   state.services.push(
     mkSvc('sv-med', 'fac-a', 'medical'), mkSvc('sv-groom', 'fac-a', 'grooming'),
-    mkSvc('sv-hotel', 'fac-a', 'hotel'), mkSvc('sv-emg', 'fac-a', 'emergency')
+    mkSvc('sv-hotel', 'fac-a', 'hotel')
   );
   async function staff(role, providerId, fullName) {
     seq += 1;
@@ -61,7 +61,7 @@ async function setup() {
   const other = await app.registerCustomer();
   const pet = await app.createPet(cust.token, { name: 'Milu' });
   const book = (token, petId, over = {}) => call('POST', '/bookings', {
-    token, body: { petId, serviceId: 'sv-med', date: TOMORROW, time: '08:30', ...over }
+    token, body: { petId, serviceId: 'sv-med', date: TOMORROW, time: '07:00', ...over }
   });
   const row = (id) => state.bookings.find((b) => b.id === id);
   const confirm = (id) => call('PATCH', `/bookings/${id}/confirm`, { token: prov.token });
@@ -83,7 +83,7 @@ function assertAuditClean(state, forbidden = []) {
 
 // ---------------------------------------------------------------------------------------------------------------
 test('F-6 validator: khai báo sức khỏe theo nhóm dịch vụ', () => {
-  assert.deepEqual(VET_CATEGORIES, ['medical', 'emergency']);
+  assert.deepEqual(VET_CATEGORIES, ['medical']);
   assert.equal(isVetCategory('medical'), true);
   assert.equal(isVetCategory('grooming'), false);
 
@@ -103,7 +103,7 @@ test('F-6 validator: khai báo sức khỏe theo nhóm dịch vụ', () => {
     const both = validateHealthDeclaration({ healthNotes: 'x'.repeat(501) }, cat).errors;
     assert.ok(both.healthDeclaration && both.healthNotes);
   }
-  for (const cat of ['medical', 'emergency', undefined]) {
+  for (const cat of ['medical', undefined]) {
     const r = validateHealthDeclaration({ healthDeclaration: true, healthNotes: 'bỏ qua' }, cat);
     assert.deepEqual(r.errors, {});
     assert.deepEqual(r.value, { healthDeclaration: false, healthNotes: null });
@@ -137,14 +137,14 @@ test('F-6: needsReassign dùng MỘT truy vấn gộp (EXISTS), không N+1', asy
   const calls = [];
   const rows = Array.from({ length: 50 }, (_, i) => ({
     BookingId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, BookingCode: `BK-${i}`, ProviderId: 'fac-a',
-    BookingDate: '2026-06-16', BookingTime: '08:30', Status: 'pending', NeedsReassign: i % 2
+    BookingDate: '2026-06-16', BookingTime: '07:00', Status: 'pending', NeedsReassign: i % 2
   }));
   const stubDb = {
     async query(text, params) {
       calls.push({ text, params });
       if (/COUNT\(\*\) AS total/.test(text)) return [{ total: 50 }];
       if (/GROUP BY b\.Status/.test(text)) return [];
-      if (/COUNT\(\*\) AS n/.test(text)) return [{ n: 25 }];
+      if (/ AS n\b/.test(text)) return [{ n: 25 }];
       return rows;
     }
   };
@@ -166,8 +166,8 @@ test('F-6 đặt lịch: khai báo sức khỏe theo nhóm dịch vụ, DTO và 
   const { app, call, state, prov, provB, vet1, cust, other, pet, book, row, confirm, assign } = await setup();
   t.after(app.close);
   let slot = 0;
-  const times = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
-  // Mỗi vòng 8 khung giờ chuyển sang ngày kế tiếp để cùng một thú cưng không bị trùng giờ.
+  const times = ['07:00', '08:30', '10:00', '14:00', '15:30', '17:00'];
+  // Mỗi vòng 6 khung giờ chuyển sang ngày kế tiếp để cùng một thú cưng không bị trùng giờ.
   const nextSlot = () => { const i = slot++; return { time: times[i % times.length], date: new Date(Date.UTC(2026, 5, 20 + Math.floor(i / times.length))).toISOString().slice(0, 10) }; };
 
   for (const [svc, label] of [['sv-groom', 'grooming'], ['sv-hotel', 'hotel']]) {
@@ -198,8 +198,8 @@ test('F-6 đặt lịch: khai báo sức khỏe theo nhóm dịch vụ, DTO và 
     });
   }
 
-  await t.test('medical / emergency: bỏ qua cả hai trường, không báo lỗi, lưu 0/NULL', async () => {
-    for (const svc of ['sv-med', 'sv-emg']) {
+  await t.test('medical: bỏ qua cả hai trường, không báo lỗi, lưu 0/NULL', async () => {
+    for (const svc of ['sv-med']) {
       const r = await book(cust.token, pet.id, { serviceId: svc, ...nextSlot(), healthDeclaration: true, healthNotes: 'ghi chú' });
       assert.equal(r.status, 201, JSON.stringify(r.body));
       assert.equal(r.data.healthDeclaration, false);
@@ -235,7 +235,7 @@ test('F-6 đặt lịch: khai báo sức khỏe theo nhóm dịch vụ, DTO và 
   });
 
   await t.test('bác sĩ và API công khai KHÔNG thấy healthNotes/healthDeclaration', async () => {
-    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', date: '2026-06-17', time: '08:30', notes: 'khám' })).data;
+    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', date: '2026-06-17', time: '07:00', notes: 'khám' })).data;
     assert.equal((await confirm(m.id)).status, 200);
     assert.equal((await assign(m.id, vet1.user.id)).status, 200);
     const list = await call('GET', '/vet/bookings', { token: vet1.token });
@@ -267,7 +267,7 @@ test('F-6 đặt lịch: khai báo sức khỏe theo nhóm dịch vụ, DTO và 
     await assert.rejects(
       () => app.models.bookings.create({
         id: crypto.randomUUID(), code: 'BK-CKTEST01', ownerId: cust.user.id, petId: pet.id, petName: 'Milu', serviceId: 'sv-groom',
-        providerId: 'fac-a', serviceName: 'x', providerName: 'x', priceVnd: 1, date: '2026-06-25', time: '08:30', notes: '',
+        providerId: 'fac-a', serviceName: 'x', providerName: 'x', priceVnd: 1, date: '2026-06-25', time: '07:00', notes: '',
         healthDeclaration: false, healthNotes: 'không hợp lệ', status: 'pending'
       }, { capacity: 5 }),
       /CK_Bookings_HealthNotes/
@@ -281,7 +281,7 @@ test('F-6 đặt lịch: khai báo sức khỏe theo nhóm dịch vụ, DTO và 
 test('F-6 health-screening: quyền, trạng thái, nhóm dịch vụ, giới hạn 10 mũi, không rò thông tin', async (t) => {
   const { app, call, state, prov, provB, vet1, admin, cust, other, pet, book, row, confirm } = await setup();
   t.after(app.close);
-  const g = (await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '08:30', healthDeclaration: true, healthNotes: 'hơi mệt' })).data;
+  const g = (await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '07:00', healthDeclaration: true, healthNotes: 'hơi mệt' })).data;
   const screen = (id, token = prov.token) => call('GET', `/provider/bookings/${id}/health-screening`, { token });
 
   await t.test('cơ sở sở hữu: đúng trường, thú cưng chưa có mũi tiêm', async () => {
@@ -340,11 +340,11 @@ test('F-6 health-screening: quyền, trạng thái, nhóm dịch vụ, giới h�
   });
 
   await t.test('nhóm medical -> 409 not_applicable; lịch đã hủy / hoàn tất -> 409 not_applicable', async () => {
-    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', time: '09:30' })).data;
+    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', time: '08:30' })).data;
     const r = await screen(m.id);
     assert.equal(r.status, 409);
     assert.equal(r.body.code, 'not_applicable');
-    const h = (await book(cust.token, pet.id, { serviceId: 'sv-hotel', time: '10:30', healthDeclaration: true })).data;
+    const h = (await book(cust.token, pet.id, { serviceId: 'sv-hotel', time: '10:00', healthDeclaration: true })).data;
     assert.equal((await screen(h.id)).status, 200, 'hotel pending áp dụng');
     assert.equal((await confirm(h.id)).status, 200);
     assert.equal((await screen(h.id)).status, 200, 'hotel confirmed áp dụng');
@@ -389,7 +389,7 @@ test('F-6 ngày tái khám: kiểm hợp lệ, lưu, hiển thị ở bệnh án
   t.after(app.close);
 
   await t.test('sai định dạng / trước ngày khám / > 366 ngày -> 422 errors.nextVisitDate, không tạo bệnh án', async () => {
-    const { b, mr } = await closedVisit(ctx, { time: '08:30' });
+    const { b, mr } = await closedVisit(ctx, { time: '07:00' });
     for (const bad of ['2026-13-40', 'abc', 20260701, '2026-06-13', '2027-06-16']) {
       const r = await mr(bad);
       assert.equal(r.status, 422, String(bad));
@@ -403,11 +403,11 @@ test('F-6 ngày tái khám: kiểm hợp lệ, lưu, hiển thị ở bệnh án
   });
 
   await t.test('bằng ngày khám hợp lệ; bỏ trống -> null; hiển thị cho khách và bác sĩ', async () => {
-    const same = await closedVisit(ctx, { time: '09:30' });
+    const same = await closedVisit(ctx, { time: '08:30' });
     const r1 = await same.mr('2026-06-14');
     assert.equal(r1.status, 201);
     assert.equal(r1.data.nextVisitDate, '2026-06-14');
-    const none = await closedVisit(ctx, { time: '10:30' });
+    const none = await closedVisit(ctx, { time: '10:00' });
     const r2 = await none.mr();
     assert.equal(r2.status, 201);
     assert.equal(r2.data.nextVisitDate, null);
@@ -437,12 +437,12 @@ test('F-6 ngày tái khám: kiểm hợp lệ, lưu, hiển thị ở bệnh án
     const pet2 = await app.createPet(cust.token, { name: 'Mít' });
     const dates = [
       ['15:30', '2026-06-14', pet.id], // đã qua => loại
-      ['16:30', '2026-06-15', pet2.id], // hôm nay => lấy
-      ['18:00', '2026-12-01', pet.id],
-      ['19:30', '2026-08-01', pet2.id],
-      ['08:30', '2026-09-09', pet.id],
-      ['09:30', '2026-07-30', pet2.id],
-      ['10:30', '2026-10-10', pet.id]
+      ['17:00', '2026-06-15', pet2.id], // hôm nay => lấy
+      ['14:00', '2026-12-01', pet.id],
+      ['15:30', '2026-08-01', pet2.id],
+      ['07:00', '2026-09-09', pet.id],
+      ['08:30', '2026-07-30', pet2.id],
+      ['10:00', '2026-10-10', pet.id]
     ];
     const made = {};
     for (const [time, nextDate, petId] of dates) {
@@ -476,7 +476,7 @@ test('F-6 tiêm chủng do phòng khám: khóa với khách (hồi quy), bản o
   const ctx = await setup();
   const { app, call, vet1, cust, other, pet, book, confirm, assign, row } = ctx;
   t.after(app.close);
-  const b = (await book(cust.token, pet.id, { time: '08:30' })).data;
+  const b = (await book(cust.token, pet.id, { time: '07:00' })).data;
   await confirm(b.id);
   await assign(b.id, vet1.user.id);
   row(b.id).date = '2026-06-14';
@@ -527,16 +527,14 @@ test('F-6 vet_not_applicable: chặn gán/chọn bác sĩ cho dịch vụ không
     assert.equal(r.body.errors[field], VET_NA_MSG);
   };
 
-  await t.test('(a) assignVet: grooming/hotel -> 422; medical/emergency bình thường; vetId:null luôn được', async () => {
-    const g = (await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '08:30', healthDeclaration: true })).data;
+  await t.test('(a) assignVet: grooming/hotel -> 422; medical bình thường; vetId:null luôn được', async () => {
+    const g = (await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '07:00', healthDeclaration: true })).data;
     bad(await assign(g.id, vet1.user.id), 'vetId');
-    const h = (await book(cust.token, pet.id, { serviceId: 'sv-hotel', time: '09:30', healthDeclaration: true })).data;
+    const h = (await book(cust.token, pet.id, { serviceId: 'sv-hotel', time: '08:30', healthDeclaration: true })).data;
     bad(await assign(h.id, vet1.user.id), 'vetId');
     assert.equal(row(g.id).vetId ?? null, null, 'không ghi gì khi bị chặn');
-    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', time: '10:30' })).data;
+    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', time: '10:00' })).data;
     assert.equal((await assign(m.id, vet1.user.id)).status, 200);
-    const e = (await book(cust.token, pet.id, { serviceId: 'sv-emg', time: '14:00' })).data;
-    assert.equal((await assign(e.id, vet1.user.id)).status, 200);
     // dữ liệu cũ: lịch grooming đã có VetId -> gỡ bác sĩ vẫn được, không sửa dữ liệu khi chỉ đọc
     row(g.id).vetId = vet1.user.id;
     const list = (await call('GET', '/provider/bookings?limit=50', { token: prov.token })).data.items;
@@ -548,13 +546,12 @@ test('F-6 vet_not_applicable: chặn gán/chọn bác sĩ cho dịch vụ không
     assert.equal((await assign(g.id, 'abc')).status, 422);
   });
 
-  await t.test('(b) POST /bookings với preferredVetId: grooming/hotel -> 422; medical/emergency 201', async () => {
+  await t.test('(b) POST /bookings với preferredVetId: grooming/hotel -> 422; medical 201', async () => {
     bad(await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '15:30', healthDeclaration: true, preferredVetId: vet1.user.id }), 'preferredVetId');
     bad(await book(cust.token, pet.id, { serviceId: 'sv-hotel', time: '15:30', healthDeclaration: true, preferredVetId: vet1.user.id }), 'preferredVetId');
     assert.equal((await book(cust.token, pet.id, { serviceId: 'sv-med', time: '15:30', preferredVetId: vet1.user.id })).status, 201);
-    assert.equal((await book(cust.token, pet.id, { serviceId: 'sv-emg', time: '16:30', preferredVetId: vet1.user.id })).status, 201);
     // chỉ có preferredVetId sai định dạng vẫn là lỗi định dạng thường
-    assert.equal((await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '18:00', healthDeclaration: true, preferredVetId: 'x' })).status, 422);
+    assert.equal((await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '17:00', healthDeclaration: true, preferredVetId: 'x' })).status, 422);
   });
 
   await t.test('(c) GET /services/:id/vets: grooming/hotel -> [] không lỗi; medical có bác sĩ', async () => {
@@ -563,7 +560,7 @@ test('F-6 vet_not_applicable: chặn gán/chọn bác sĩ cho dịch vụ không
       assert.equal(r.status, 200);
       assert.deepEqual(r.data.vets, []);
     }
-    for (const svc of ['sv-med', 'sv-emg']) {
+    for (const svc of ['sv-med']) {
       const r = await call('GET', `/services/${svc}/vets?date=2026-06-20`);
       assert.equal(r.status, 200);
       assert.equal(r.data.vets.length, 1);
@@ -572,13 +569,13 @@ test('F-6 vet_not_applicable: chặn gán/chọn bác sĩ cho dịch vụ không
   });
 
   await t.test('(d) xác nhận lịch KHÔNG tự gán PreferredVetId cho grooming (dữ liệu cũ); medical vẫn tự gán', async () => {
-    const g = (await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '19:30', date: '2026-06-17', healthDeclaration: true })).data;
+    const g = (await book(cust.token, pet.id, { serviceId: 'sv-groom', time: '17:00', date: '2026-06-17', healthDeclaration: true })).data;
     row(g.id).preferredVetId = vet1.user.id; // dữ liệu cũ
     const rg = await confirm(g.id);
     assert.equal(rg.status, 200);
     assert.equal(rg.data.vet, null);
     assert.equal(row(g.id).vetId ?? null, null);
-    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', time: '19:30', date: '2026-06-18', preferredVetId: vet1.user.id })).data;
+    const m = (await book(cust.token, pet.id, { serviceId: 'sv-med', time: '17:00', date: '2026-06-18', preferredVetId: vet1.user.id })).data;
     const rm = await confirm(m.id);
     assert.equal(rm.status, 200);
     assert.equal(rm.data.vet.id, vet1.user.id);
@@ -596,11 +593,11 @@ test('F-6 needsReassign: tính động theo lịch vắng, summary toàn bộ, b
   const list = async (qs = '', token = prov.token) => call('GET', `/provider/bookings${qs}`, { token });
   const flagged = async (qs = '') => (await list(qs)).data.items.filter((x) => x.needsReassign).map((x) => x.id).sort();
 
-  const b1 = (await book(cust.token, pet.id, { time: '08:30' })).data; // confirmed + vet1
+  const b1 = (await book(cust.token, pet.id, { time: '07:00' })).data; // confirmed + vet1
   await confirm(b1.id); await assign(b1.id, vet1.user.id);
-  const b2 = (await book(cust.token, pet.id, { time: '09:30', preferredVetId: vet1.user.id })).data; // pending, giữ chỗ bằng PreferredVetId
-  const b3 = (await book(cust.token, pet.id, { time: '10:30' })).data; // pending, không bác sĩ
-  const b4 = (await book(cust.token, pet.id, { time: '08:30', date: '2026-06-17' })).data; // vet2, ngày khác
+  const b2 = (await book(cust.token, pet.id, { time: '08:30', preferredVetId: vet1.user.id })).data; // pending, giữ chỗ bằng PreferredVetId
+  const b3 = (await book(cust.token, pet.id, { time: '10:00' })).data; // pending, không bác sĩ
+  const b4 = (await book(cust.token, pet.id, { time: '07:00', date: '2026-06-17' })).data; // vet2, ngày khác
   await confirm(b4.id); await assign(b4.id, vet2.user.id);
   const b5 = (await book(cust.token, pet.id, { time: '15:30' })).data; // confirmed + vet1
   await confirm(b5.id); await assign(b5.id, vet1.user.id);
@@ -670,7 +667,7 @@ test('F-6 needsReassign: tính động theo lịch vắng, summary toàn bộ, b
     assert.equal(r.data.affectedBookings, 0);
     assert.deepEqual(await flagged(), []);
     assert.equal((await list()).data.summary.needsReassign, 0);
-    r = await put(['08:30']);
+    r = await put(['07:00']);
     assert.equal(r.data.affectedBookings, 1);
     assert.deepEqual(await flagged(), expectIds(b1));
     r = await call('PUT', `/vet/absences/${absId}`, { token: vet1.token, body: { from: TOMORROW, to: TOMORROW, mode: 'closed' } });
@@ -723,15 +720,15 @@ test('F-6 needsReassign: quá khứ / hủy / hoàn tất / vắng mặt / khôn
     row(b.id).date = date;
     return b;
   };
-  const live = await mk('08:30', TOMORROW, 'confirmed');
-  const todayB = await mk('09:30', TODAY === TOMORROW ? '2026-06-17' : TOMORROW, 'confirmed');
+  const live = await mk('07:00', TOMORROW, 'confirmed');
+  const todayB = await mk('08:30', TODAY === TOMORROW ? '2026-06-17' : TOMORROW, 'confirmed');
   row(todayB.id).date = TODAY; // đúng hôm nay vẫn tính (>= hôm nay)
   row(todayB.id).time = '19:30';
-  const past = await mk('10:30', TOMORROW, 'confirmed'); row(past.id).date = '2026-06-10';
+  const past = await mk('10:00', TOMORROW, 'confirmed'); row(past.id).date = '2026-06-10';
   const cancelled = await mk('14:00', TOMORROW, 'cancelled');
   const completed = await mk('15:30', TOMORROW, 'completed');
-  const noShow = await mk('16:30', TOMORROW, 'no_show');
-  const noVet = (await book(cust.token, pet.id, { time: '18:00' })).data;
+  const noShow = await mk('17:00', TOMORROW, 'no_show');
+  const noVet = (await book(cust.token, pet.id, { time: '17:00', date: '2026-06-19' })).data;
   // lịch vắng dựng trực tiếp để phủ cả quá khứ (API chỉ cho phép từ hôm nay)
   state.vetAbsences.push({ id: crypto.randomUUID(), vetId: vet1.user.id, from: '2026-06-01', to: '2026-06-30', mode: 'closed', slots: [] });
   const r = await call('GET', '/provider/bookings?limit=50', { token: prov.token });

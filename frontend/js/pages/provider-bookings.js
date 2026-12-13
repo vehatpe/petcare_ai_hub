@@ -12,6 +12,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const esc = Fmt.esc;
   const lockBanner = document.getElementById('providerLockBanner');
   const summaryEl = document.getElementById('bookingSummaryStrip');
+  const quickNeedsReassignBtn = document.getElementById('quickNeedsReassignBtn');
+  const quickAwaitingVetBtn = document.getElementById('quickAwaitingVetBtn');
   const listEl = document.getElementById('providerBookingList');
   const statusTabs = document.getElementById('statusTabs');
   const fromInput = document.getElementById('filterFromDate');
@@ -33,11 +35,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function readUrlFilters() {
     const q = new URLSearchParams(window.location.search);
-    const out = { status: '', from: '', to: '', awaitingClose: false, needsReassign: false, any: false };
+    const out = { status: '', from: '', to: '', awaitingClose: false, needsReassign: false, awaitingVet: false, any: false };
     const st = q.get('status');
     if (st && statusTabs && statusTabs.querySelector(`[data-status="${st}"]`)) { out.status = st; out.any = true; }
     if (q.get('awaitingClose') === '1') { out.awaitingClose = true; out.any = true; }
     if (q.get('needsReassign') === '1') { out.needsReassign = true; out.any = true; }
+    if (q.get('awaitingVet') === '1') { out.awaitingVet = true; out.any = true; }
     const date = q.get('date');
     if (isRealYmd(date)) { out.from = date; out.to = date; out.any = true; return out; }
     if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
@@ -57,6 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeStatus = urlFilters.status;
   let awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
   let needsReassignFilter = Boolean(urlFilters.needsReassign);
+  let awaitingVetFilter = Boolean(urlFilters.awaitingVet);
   let screeningToken = 0;
   let activeVets = [];
   let bookings = [];
@@ -96,6 +100,12 @@ document.addEventListener('DOMContentLoaded', () => {
       quickNeedsReassignBtn.classList.toggle('is-active', needsReassignFilter);
       quickNeedsReassignBtn.setAttribute('aria-pressed', String(needsReassignFilter));
     }
+    if (quickAwaitingVetBtn) {
+      // Số thật từ máy chủ (summary.awaitingVet): lịch đã xác nhận, dịch vụ y tế, chưa gắn bác sĩ.
+      quickAwaitingVetBtn.textContent = `Chưa có bác sĩ (${Number(s.awaitingVet || 0)})`;
+      quickAwaitingVetBtn.classList.toggle('is-active', awaitingVetFilter);
+      quickAwaitingVetBtn.setAttribute('aria-pressed', String(awaitingVetFilter));
+    }
   }
 
   function renderVetOptions() {
@@ -126,6 +136,38 @@ document.addEventListener('DOMContentLoaded', () => {
     return btns.join(' ');
   }
 
+  const ETA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  /**
+   * SLOT-C: "Khung 08:30 · thứ tự #2 · dự kiến ~08:45 (ước tính)". Chỉ hiện phần máy chủ có trả (`queueOrder`, `etaTime`);
+   * lịch đã hủy/vắng/hoàn tất và lưu trú không có thứ tự/ETA. Giờ hẹn chính thức vẫn là mốc khung.
+   */
+  function slotLineHtml(b) {
+    if (!(b.status === 'pending' || b.status === 'confirmed') || b.serviceCategory === 'hotel') return '';
+    const parts = [`Khung ${esc(b.time)}`];
+    if (Number.isInteger(b.queueOrder) && b.queueOrder > 0) parts.push(`thứ tự #${esc(String(b.queueOrder))}`);
+    if (typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) parts.push(`dự kiến ~${esc(b.etaTime)} (ước tính)`);
+    return parts.length > 1 ? `<p class="pet-summary">${parts.join(' · ')}</p>` : '';
+  }
+
+  const orderKey = (b) => (Number.isInteger(b.queueOrder) && b.queueOrder > 0 ? b.queueOrder : Number.MAX_SAFE_INTEGER);
+
+  /** Trong cùng một khung (cùng ngày + giờ, liền nhau) xếp theo `queueOrder`; thứ tự giữa các khung do máy chủ quyết, giữ nguyên. */
+  function sortWithinSlot(list) {
+    const out = [];
+    let i = 0;
+    while (i < list.length) {
+      let j = i + 1;
+      while (j < list.length && list[j].date === list[i].date && list[j].time === list[i].time) j += 1;
+      list.slice(i, j)
+        .map((b, k) => ({ b, k }))
+        .sort((x, y) => orderKey(x.b) - orderKey(y.b) || x.k - y.k)
+        .forEach((x) => out.push(x.b));
+      i = j;
+    }
+    return out;
+  }
+
   function bookingRow(b) {
     const st = (window.BookingService && BookingService.STATUS[b.status]) || { label: b.status, badge: 'badge-mint' };
     const vetText = b.vet && b.vet.name ? esc(b.vet.name) : 'Chưa gán';
@@ -145,6 +187,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const transferHtml = from
       ? `<p class="pet-summary"><strong>Chuyển từ</strong> ${esc(from.providerName || 'cơ sở khác')}${fromWhen ? ` lúc ${esc(fromWhen)}` : ''}</p>`
       : '';
+    // R3: hạn cơ sở phải xác nhận (máy chủ tính); hủy hệ thống hiện nhãn riêng thay vì lý do.
+    const expiresText = b.status === 'pending' && b.expiresAt ? Fmt.dateTime(b.expiresAt).replace(/\/\d{4}/, '') : '';
+    const expiryHtml = expiresText
+      ? `<p class="pet-summary"><strong>Cơ sở cần xác nhận trước</strong> ${esc(expiresText)}</p>`
+      : '';
+    const cancelHtml = b.cancelledBy === 'system'
+      ? '<p class="pet-summary"><strong>Tự hủy:</strong> quá hạn xác nhận</p>'
+      : (b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : '');
     const customerParts = [];
     if (b.customerName) customerParts.push(esc(b.customerName));
     if (b.customerPhone) customerParts.push(`<a href="tel:${esc(b.customerPhone)}" class="tel-link">${esc(b.customerPhone)}</a>`);
@@ -163,19 +213,22 @@ document.addEventListener('DOMContentLoaded', () => {
             ${from ? '<span class="badge badge-cream">Chuyển từ chi nhánh khác</span>' : ''}
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
+            ${b.awaitingVet ? '<span class="badge badge-warning">Chưa có bác sĩ</span>' : ''}
             ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
             ${b.healthDeclaration ? '<span class="badge badge-mint">Đã cam kết sức khỏe</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
+          ${slotLineHtml(b)}
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
           ${b.needsReassign ? `<p class="pet-summary reas-note ${b.reassignReason === 'license_expired' ? 'reas-note--license-expired' : 'reas-note--absence'}">${esc(b.reassignNote || (b.reassignReason === 'license_expired' ? 'Chứng chỉ hành nghề của bác sĩ đã hết hạn' : 'Bác sĩ đã báo vắng vào thời gian này'))}</p>` : ''}
           ${transferHtml}
           ${prefHtml}
           ${prefNote}
           <p class="pet-summary"><strong>Khách hàng:</strong> ${customerHtml}</p>
-          ${b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : ''}
+          ${expiryHtml}
+          ${cancelHtml}
         </div>
         <div class="pet-actions">
           ${buildActions(b)}
@@ -196,7 +249,21 @@ document.addEventListener('DOMContentLoaded', () => {
     Pager.bind(listEl, (nextPage) => loadBookings(nextPage));
   }
 
-  const quickNeedsReassignBtn = document.getElementById('quickNeedsReassignBtn');
+  if (quickAwaitingVetBtn) {
+    quickAwaitingVetBtn.addEventListener('click', () => {
+      awaitingVetFilter = !awaitingVetFilter;
+      if (awaitingVetFilter) {
+        if (fromInput) fromInput.value = '';
+        if (toInput) toInput.value = '';
+      }
+      const u = new URL(window.location.href);
+      if (awaitingVetFilter) u.searchParams.set('awaitingVet', '1');
+      else u.searchParams.delete('awaitingVet');
+      if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
+      loadBookings(1);
+    });
+  }
+
   if (quickNeedsReassignBtn) {
     quickNeedsReassignBtn.addEventListener('click', () => {
       needsReassignFilter = !needsReassignFilter;
@@ -237,6 +304,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (activeStatus) params.set('status', activeStatus);
     if (awaitingCloseFilter) params.set('awaitingClose', '1');
     if (needsReassignFilter) params.set('needsReassign', '1');
+    if (awaitingVetFilter) params.set('awaitingVet', '1');
     if (fromInput && fromInput.value) params.set('from', fromInput.value);
     if (toInput && toInput.value) params.set('to', toInput.value);
     if (vetSelect && vetSelect.value) params.set('vetId', vetSelect.value);
@@ -249,7 +317,7 @@ document.addEventListener('DOMContentLoaded', () => {
       listEl,
       () => Api.get(`/provider/bookings?${qs}`, undefined, { withMeta: true }),
       ({ data, meta }) => {
-        bookings = Array.isArray(data?.bookings) ? data.bookings : (Array.isArray(data?.items) ? data.items : []);
+        bookings = sortWithinSlot(Array.isArray(data?.bookings) ? data.bookings : (Array.isArray(data?.items) ? data.items : []));
         currentMeta = meta || { page: currentPage, limit: 20, total: bookings.length, totalPages: 1 };
         renderSummary(data?.summary);
         renderList();
@@ -342,97 +410,162 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /**
-   * Hộp "Gán bác sĩ". `submit(vetId)` gọi API; thành công -> đóng hộp, resolve(true);
-   * 409 vet_unavailable / vet_slot_taken -> hiện thông điệp server TRONG hộp, không đóng, giữ danh sách;
-   * lỗi khác -> đóng hộp và reject để màn hình xử lý như trước. Đóng/Hủy -> resolve(null).
+   * Hộp "Gán bác sĩ" (SLOT-C Việc 3b). Danh sách lấy từ `load()` = GET /bookings/:id/assignable-vets: mỗi bác sĩ hiện
+   * "Tên — còn Y phút"; bác sĩ `canAssign=false` bị `disabled` (mờ, không chọn được) kèm chữ "Không đủ thời gian" (không chỉ dùng màu).
+   * Không ai đủ thời gian → thông báo + khóa nút Lưu. `submit(vetId)` gọi API; thành công -> đóng, resolve(true).
+   * 409 vet_slot_taken -> "Bác sĩ vừa kín khung giờ, vui lòng chọn lại" + nạp lại danh sách (hộp không đóng);
+   * 409 vet_unavailable -> thông điệp máy chủ + nạp lại; lỗi khác -> đóng hộp và reject để màn hình xử lý. Đóng/Hủy -> resolve(null).
    */
-  function openAssignVetModal(booking, submit) {
+  function openAssignVetModal(booking, { load, submit }) {
     return new Promise((resolve, reject) => {
       const prevFocus = document.activeElement;
       const backdrop = document.createElement('div');
       backdrop.className = 'dialog-backdrop';
+      const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+      const curId = booking.vet && booking.vet.id ? booking.vet.id : '';
       const prefId = booking.preferredVet && booking.preferredVet.id ? booking.preferredVet.id : '';
-      const prefListed = Boolean(prefId) && activeVets.some((v) => v.id === prefId);
-      const currentVetId = booking.vet && booking.vet.id ? booking.vet.id : (prefListed ? prefId : '');
-      const prefHint = booking.preferredVet
-        ? `<p class="form-hint">Khách chọn bác sĩ: <strong>${esc(booking.preferredVet.fullName || 'Không rõ tên')}</strong>${prefListed ? '' : ' (hiện không có trong danh sách bác sĩ của cơ sở)'}.</p>`
-        : '';
-      const bodyHtml = activeVets.length
-        ? `${prefHint}<div class="form-group">
-             <label for="assignVetSelect">Chọn bác sĩ phụ trách</label>
-             <select id="assignVetSelect" class="form-control">
-               ${activeVets.map((v) => `<option value="${esc(v.id)}"${v.id === currentVetId ? ' selected' : ''}>${esc(v.fullName)}</option>`).join('')}
-             </select>
-           </div>`
-        : `<p>Cơ sở chưa có bác sĩ đang hoạt động. <a href="provider-vet-links.html">Xem liên kết bác sĩ</a>.</p>`;
+      let vets = [];
+      let phase = 'loading'; // loading | ready | error
+      let loadError = '';
+      let notice = '';
+      let busy = false;
+      let gen = 0;
+      let loadToken = 0;
+      let closed = false;
 
-      backdrop.innerHTML = `
+      const assignable = () => vets.filter((v) => v.canAssign);
+      function selectedId() {
+        const ok = assignable();
+        const pick = (id) => (id ? ok.find((v) => sameId(v.vetId, id)) : null);
+        const v = pick(curId) || pick(prefId) || ok[0] || null;
+        return v ? v.vetId : '';
+      }
+
+      function bodyHtml() {
+        if (phase === 'loading') return '<p class="panel-loading" role="status">Đang tải danh sách bác sĩ…</p>';
+        if (phase === 'error') {
+          return `<div class="panel-error" role="alert"><p>${esc(loadError || 'Không tải được danh sách bác sĩ.')}</p><button type="button" class="btn btn-outline btn-sm" data-assign-retry>Thử lại</button></div>`;
+        }
+        const listed = vets.some((v) => sameId(v.vetId, prefId));
+        const prefHint = booking.preferredVet
+          ? `<p class="form-hint">Khách chọn bác sĩ: <strong>${esc(booking.preferredVet.fullName || 'Không rõ tên')}</strong>${listed ? '' : ' (không có trong danh sách bác sĩ có thể nhận khung giờ này)'}.</p>`
+          : '';
+        const none = assignable().length === 0;
+        const noneHint = none
+          ? `<p class="form-alert form-alert-info" role="status">Khung giờ này chưa có bác sĩ đủ thời gian trống${vets.length ? '' : '. <a href="provider-vet-links.html">Xem liên kết bác sĩ</a>'}</p>`
+          : '';
+        if (!vets.length) return `${prefHint}${noneHint}`;
+        const chosen = selectedId();
+        const options = vets.map((v) => {
+          const minutes = Number.isFinite(Number(v.remainingMinutes)) ? Number(v.remainingMinutes) : 0;
+          const label = `${v.fullName} — còn ${minutes} phút${v.canAssign ? '' : ' · Không đủ thời gian'}`;
+          return `<option value="${esc(v.vetId)}"${v.canAssign ? '' : ' disabled'}${v.canAssign && sameId(v.vetId, chosen) ? ' selected' : ''}>${esc(label)}</option>`;
+        }).join('');
+        return `${prefHint}${noneHint}<div class="form-group">
+             <label for="assignVetSelect">Chọn bác sĩ phụ trách</label>
+             <select id="assignVetSelect" class="form-control">${options}</select>
+           </div>`;
+      }
+
+      function render() {
+        gen += 1;
+        const myGen = gen;
+        const canSave = phase === 'ready' && !busy && assignable().length > 0;
+        backdrop.innerHTML = `
         <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="assignVetTitle">
           <div class="dialog-header">
             <h3 id="assignVetTitle">Gán bác sĩ cho lịch hẹn</h3>
             <button type="button" class="dialog-close" aria-label="Đóng hộp thoại" data-modal-close>&times;</button>
           </div>
-          ${bodyHtml}
-          <div class="form-alert form-alert-error" role="alert" data-modal-error hidden></div>
+          ${bodyHtml()}
+          <div class="form-alert form-alert-error" role="alert" data-modal-error${notice ? '' : ' hidden'}>${esc(notice)}</div>
           <div class="dialog-actions">
-            <button type="button" class="btn btn-outline" data-modal-cancel>Đóng</button>
-            ${activeVets.length ? '<button type="button" class="btn btn-primary" data-modal-confirm>Lưu</button>' : ''}
+            <button type="button" class="btn btn-outline" data-modal-cancel${busy ? ' disabled' : ''}>Đóng</button>
+            <button type="button" class="btn btn-primary" data-modal-confirm${canSave ? '' : ' disabled'}>Lưu</button>
           </div>
         </div>`;
-      document.body.classList.add('dialog-open');
-      document.body.appendChild(backdrop);
+        // Mỗi lần dựng lại là nút mới: trình xử lý cũ (lần dựng trước) bị bỏ qua nhờ `myGen`.
+        const on = (sel, fn) => {
+          const el = backdrop.querySelector(sel);
+          if (el) el.addEventListener('click', () => { if (myGen === gen && !closed) fn(); });
+        };
+        on('[data-modal-close]', () => close(null));
+        on('[data-modal-cancel]', () => close(null));
+        on('[data-assign-retry]', () => reload({ showLoading: true }));
+        on('[data-modal-confirm]', onConfirm);
+        const focusEl = backdrop.querySelector('#assignVetSelect') || backdrop.querySelector('[data-modal-cancel]');
+        if (focusEl && typeof focusEl.focus === 'function') focusEl.focus();
+      }
 
-      const closeBtn = backdrop.querySelector('[data-modal-close]');
-      const cancelBtn = backdrop.querySelector('[data-modal-cancel]');
-      const confirmBtn = backdrop.querySelector('[data-modal-confirm]');
-      const selectEl = backdrop.querySelector('#assignVetSelect');
-      const errorEl = backdrop.querySelector('[data-modal-error]');
-      (selectEl || cancelBtn).focus();
-
-      const close = (val, err) => {
+      function close(val, err) {
+        if (closed) return;
+        closed = true;
         document.removeEventListener('keydown', onKey);
         document.body.classList.remove('dialog-open');
         backdrop.remove();
         if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
         if (err) reject(err); else resolve(val);
-      };
+      }
 
-      const onKey = (e) => {
+      /** Nạp (lại) danh sách bác sĩ. Lỗi 404/khóa cơ sở → đóng hộp để màn hình xử lý; lỗi khác → hiện trong hộp. */
+      async function reload({ showLoading = false } = {}) {
+        const token = ++loadToken;
+        if (showLoading) { phase = 'loading'; }
+        busy = true;
+        render();
+        try {
+          const data = await load();
+          if (token !== loadToken || closed) return;
+          vets = Array.isArray(data) ? data : (data && Array.isArray(data.vets) ? data.vets : []);
+          phase = 'ready';
+          loadError = '';
+        } catch (err) {
+          if (token !== loadToken || closed) return;
+          if (err && (err.status === 404 || err.code === 'facility_inactive')) { close(null, err); return; }
+          phase = 'error';
+          loadError = (err && err.message) || 'Không tải được danh sách bác sĩ.';
+        }
+        busy = false;
+        render();
+      }
+
+      async function onConfirm() {
+        if (busy || phase !== 'ready') return;
+        const selectEl = backdrop.querySelector('#assignVetSelect');
+        const chosen = selectEl ? vets.find((v) => sameId(v.vetId, selectEl.value)) : null;
+        if (!chosen) { notice = 'Vui lòng chọn một bác sĩ.'; render(); return; }
+        if (!chosen.canAssign) { notice = 'Không đủ thời gian'; render(); return; }
+        notice = '';
+        busy = true;
+        render();
+        try {
+          await submit(chosen.vetId);
+          close(true);
+        } catch (err) {
+          if (closed) return;
+          if (err && err.status === 409 && (err.code === 'vet_slot_taken' || err.code === 'vet_unavailable')) {
+            notice = err.code === 'vet_slot_taken'
+              ? 'Bác sĩ vừa kín khung giờ, vui lòng chọn lại.'
+              : (err.message || 'Bác sĩ không làm việc hoặc đang vắng vào giờ này.');
+            await reload(); // danh sách phút còn lại đã đổi: nạp lại, giữ hộp mở
+            return;
+          }
+          close(null, err);
+        }
+      }
+
+      function onKey(e) {
         if (e.key === 'Escape') {
           e.preventDefault();
           close(null);
         }
-      };
-      document.addEventListener('keydown', onKey);
-      if (closeBtn) closeBtn.addEventListener('click', () => close(null));
-      cancelBtn.addEventListener('click', () => close(null));
-      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(null); });
-      if (confirmBtn && selectEl) {
-        confirmBtn.addEventListener('click', async () => {
-          if (confirmBtn.disabled) return;
-          confirmBtn.disabled = true;
-          cancelBtn.disabled = true;
-          if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
-          try {
-            await submit(selectEl.value);
-            close(true);
-          } catch (err) {
-            if (err && err.status === 409 && (err.code === 'vet_unavailable' || err.code === 'vet_slot_taken')) {
-              if (errorEl) {
-                errorEl.textContent = err.message || (err.code === 'vet_slot_taken'
-                  ? 'Bác sĩ đã có lịch cùng giờ.'
-                  : 'Bác sĩ không làm việc hoặc đang vắng vào giờ này.');
-                errorEl.hidden = false;
-              }
-              confirmBtn.disabled = false;
-              cancelBtn.disabled = false;
-              selectEl.focus();
-              return;
-            }
-            close(null, err);
-          }
-        });
       }
+
+      document.body.classList.add('dialog-open');
+      document.body.appendChild(backdrop);
+      document.addEventListener('keydown', onKey);
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(null); });
+      reload({ showLoading: true });
     });
   }
 
@@ -463,7 +596,11 @@ document.addEventListener('DOMContentLoaded', () => {
       await runAction(btn, async () => {
         const confirmed = await Api.patch(`/bookings/${encodeURIComponent(id)}/confirm`, {});
         const autoVet = confirmed && confirmed.vet && confirmed.vet.name && !(booking && booking.vet) ? confirmed.vet.name : '';
-        if (autoVet) {
+        const vetAuto = confirmed && confirmed.vetAutoAssign;
+        if (vetAuto === 'unavailable' || vetAuto === 'failed') {
+          // R1: có đề nghị bác sĩ nhưng không gán được — cơ sở phải gán tay, không để lịch lặng lẽ thiếu bác sĩ.
+          Toast.show({ title: 'Đã xác nhận', message: 'Đã xác nhận nhưng chưa gán được bác sĩ khách đề nghị — hãy gán bác sĩ cho lịch này.', type: 'warning' });
+        } else if (autoVet) {
           Toast.show({ title: `Đã xác nhận và gán bác sĩ ${autoVet}`, message: 'Đã gán đúng bác sĩ khách đề nghị cho lịch hẹn.', type: 'success' });
         } else {
           Toast.show({ title: 'Đã xác nhận', message: 'Lịch hẹn đã được xác nhận.', type: 'success' });
@@ -497,7 +634,10 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (action === 'assign-vet' && booking) {
       let assigned = null;
       try {
-        assigned = await openAssignVetModal(booking, (vetId) => Api.patch(`/bookings/${encodeURIComponent(id)}/vet`, { vetId }));
+        assigned = await openAssignVetModal(booking, {
+          load: () => Api.get(`/bookings/${encodeURIComponent(id)}/assignable-vets`),
+          submit: (vetId) => Api.patch(`/bookings/${encodeURIComponent(id)}/vet`, { vetId })
+        });
       } catch (err) {
         if (err && err.code === 'facility_inactive') setLockState(true, err.message);
         Toast.show({ title: 'Không thể cập nhật lịch hẹn', message: (err && err.message) || 'Vui lòng thử lại.', type: 'danger' });

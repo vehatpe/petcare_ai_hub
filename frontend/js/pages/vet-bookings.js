@@ -45,7 +45,7 @@
     }
     function readUrlFilters() {
       const q = new URLSearchParams(window.location.search);
-      const out = { status: '', record: '', from: '', to: '', awaitingClose: false, any: false };
+      const out = { status: '', record: '', from: '', to: '', awaitingClose: false, any: false, legacyExplicit: false };
       const st = q.get('status');
       if (st && VALID_STATUSES.has(st)) { out.status = st; out.any = true; }
       const rec = q.get('record');
@@ -62,18 +62,25 @@
         out.from = date;
         out.to = date;
         out.any = true;
+        // Tham số "date" đơn lẻ (link cũ) không được coi là bấm nút "Hôm nay"/"Sắp tới".
+        out.legacyExplicit = true;
       } else {
-        if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
-        if (isRealYmd(q.get('to'))) { out.to = q.get('to'); out.any = true; }
+        if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; out.legacyExplicit = true; }
+        if (isRealYmd(q.get('to'))) { out.to = q.get('to'); out.any = true; out.legacyExplicit = true; }
       }
       return out;
     }
 
     let searchTimer = null;
     let awaitingCloseFilter = false;
+    // true khi bộ lọc hiện tại đến từ tham số URL cũ (from/to/date) chứ không phải
+    // từ việc bấm nút nhanh "Hôm nay"/"Sắp tới"/"Tất cả" — trùng ngày với hôm nay
+    // chỉ là ngẫu nhiên nên không được tô sáng nút tương ứng.
+    let legacyExplicitRange = false;
     const today = todayVnIso();
     const urlFilters = readUrlFilters();
     if (urlFilters.any) {
+      legacyExplicitRange = Boolean(urlFilters.legacyExplicit);
       if (statusEl) statusEl.value = urlFilters.status;
       if (recordEl) recordEl.value = urlFilters.record;
       awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
@@ -95,9 +102,9 @@
     function updateQuickButtons() {
       const t = todayVnIso();
       const noDates = !fromEl.value && !toEl.value;
-      const isToday = !awaitingCloseFilter && fromEl.value === t && toEl.value === t;
-      const isUpcoming = !awaitingCloseFilter && fromEl.value === t && !toEl.value;
-      const isAll = !awaitingCloseFilter && noDates;
+      const isToday = !awaitingCloseFilter && !legacyExplicitRange && fromEl.value === t && toEl.value === t;
+      const isUpcoming = !awaitingCloseFilter && !legacyExplicitRange && fromEl.value === t && !toEl.value;
+      const isAll = !awaitingCloseFilter && !legacyExplicitRange && noDates;
       setPressed(todayBtn, isToday, 'btn-outline');
       setPressed(upcomingBtn, isUpcoming, 'btn-outline');
       setPressed(allBtn, isAll, 'btn-ghost');
@@ -135,6 +142,35 @@
       return query;
     }
 
+
+    const ETA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+    /** SLOT-C: "Khung 08:30 · thứ tự #2 · dự kiến ~08:45 (ước tính)"; chỉ hiện phần máy chủ có trả, chỉ cho lịch còn hiệu lực. */
+    function slotLine(b) {
+      if (!(b.status === 'pending' || b.status === 'confirmed')) return '';
+      const parts = [`Khung ${esc(b.time)}`];
+      if (Number.isInteger(b.queueOrder) && b.queueOrder > 0) parts.push(`thứ tự #${esc(String(b.queueOrder))}`);
+      if (typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) parts.push(`dự kiến ~${esc(b.etaTime)} (ước tính)`);
+      return parts.length > 1 ? parts.join(' · ') : '';
+    }
+
+    const orderKey = (b) => (Number.isInteger(b.queueOrder) && b.queueOrder > 0 ? b.queueOrder : Number.MAX_SAFE_INTEGER);
+
+    /** Cùng khung (cùng ngày + giờ, liền nhau) xếp theo `queueOrder`; giữa các khung giữ thứ tự máy chủ. */
+    function sortWithinSlot(list) {
+      const out = [];
+      let i = 0;
+      while (i < list.length) {
+        let j = i + 1;
+        while (j < list.length && list[j].date === list[i].date && list[j].time === list[i].time) j += 1;
+        list.slice(i, j).map((b, k) => ({ b, k }))
+          .sort((x, y) => orderKey(x.b) - orderKey(y.b) || x.k - y.k)
+          .forEach((x) => out.push(x.b));
+        i = j;
+      }
+      return out;
+    }
+
     function renderItem(b) {
       const st = (window.BookingService && BookingService.STATUS[b.status]) || {
         label: b.status || 'Chờ xử lý',
@@ -160,6 +196,7 @@
               <a href="vet-booking.html?id=${encodeURIComponent(b.id)}">${esc(b.serviceName || 'Dịch vụ khám')}</a>
             </p>
             ${timeDateLine ? `<p class="booking-when">${timeDateLine}</p>` : ''}
+            ${slotLine(b) ? `<p class="booking-meta">${slotLine(b)}</p>` : ''}
             <p class="booking-meta">${petInfo}${ownerInfo ? ` · ${ownerInfo}` : ''}</p>
             <div class="booking-foot">
               <span class="badge ${st.badge}">${esc(st.label)}</span>
@@ -177,7 +214,7 @@
 
     function renderList(payload) {
       const { data, meta } = payload && !Array.isArray(payload) ? payload : { data: payload, meta: null };
-      const items = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+      const items = sortWithinSlot(Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []));
       currentMeta = meta || { page: currentPage, limit: 20, total: items.length, totalPages: 1 };
       updateInfo(currentMeta.total);
       if (!items.length) {
@@ -242,18 +279,21 @@
       } else if (action === 'filter-today') {
         const t = todayVnIso();
         awaitingCloseFilter = false;
+        legacyExplicitRange = false;
         clearAwaitingParam();
         fromEl.value = t;
         toEl.value = t;
         loadBookings();
       } else if (action === 'filter-upcoming') {
         awaitingCloseFilter = false;
+        legacyExplicitRange = false;
         clearAwaitingParam();
         fromEl.value = todayVnIso();
         toEl.value = '';
         loadBookings();
       } else if (action === 'filter-all') {
         awaitingCloseFilter = false;
+        legacyExplicitRange = false;
         clearAwaitingParam();
         fromEl.value = '';
         toEl.value = '';

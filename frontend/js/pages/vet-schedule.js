@@ -10,7 +10,8 @@
   const esc = (v) => Fmt.esc(v);
 
   // Danh mục khung giờ của hệ thống (không phải luật khả dụng); máy chủ vẫn kiểm tra từng khung.
-  const SLOT_TIMES = ['08:30', '09:30', '10:30', '14:00', '15:30', '16:30', '18:00', '19:30'];
+  const TimeSlots = window.TimeSlots;
+  const SLOT_TIMES = TimeSlots.TIME_SLOTS;
   const DEFAULT_LIMITS = { reasonMax: 200, absencesMax: 200, horizonDays: 365, rangeMaxDays: 60 };
 
   const rootEl = document.getElementById('vetScheduleRoot');
@@ -409,7 +410,7 @@
           <thead>
             <tr>
               <th scope="col" class="sched-day-col">Thứ</th>
-              ${SLOT_TIMES.map((s) => `<th scope="col">${esc(s)}</th>`).join('')}
+              ${SLOT_TIMES.map((s) => `<th scope="col">${esc(s)}<span class="sched-slot-sub">${esc(TimeSlots.periodLabel(s))}</span></th>`).join('')}
               ${editable ? '<th scope="col">Thao tác</th>' : ''}
             </tr>
           </thead>
@@ -428,7 +429,9 @@
                   ${SLOT_TIMES.map((slot) => renderSlotCell(w, slot, editable, open)).join('')}
                   ${editable ? `
                     <td class="sched-row-actions">
-                      <button type="button" class="btn btn-outline btn-xs" data-action="select-row" data-weekday="${esc(w.weekday)}">Chọn hết</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-action="select-morning" data-weekday="${esc(w.weekday)}">Cả buổi sáng</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-action="select-afternoon" data-weekday="${esc(w.weekday)}">Cả buổi chiều</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-action="select-row" data-weekday="${esc(w.weekday)}">Cả ngày</button>
                       <button type="button" class="btn btn-outline btn-xs" data-action="clear-row" data-weekday="${esc(w.weekday)}">Bỏ hết</button>
                     </td>` : ''}
                 </tr>`;
@@ -1133,6 +1136,15 @@
     if (action === 'select-row') {
       const row = draftWeekly.find((w) => Number(w.weekday) === Number(btn.dataset.weekday));
       if (row) { row.slots = [...SLOT_TIMES]; render(); }
+      return;
+    }
+    if (action === 'select-morning' || action === 'select-afternoon') {
+      const row = draftWeekly.find((w) => Number(w.weekday) === Number(btn.dataset.weekday));
+      if (row) {
+        const add = TimeSlots.slotsOfPeriod(action === 'select-morning' ? 'morning' : 'afternoon');
+        row.slots = sortSlots([...(row.slots || []), ...add]);
+        render();
+      }
       return;
     }
     if (action === 'clear-row') {

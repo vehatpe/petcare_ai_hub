@@ -140,6 +140,75 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  /**
+   * R2B: hiển thị mật khẩu tạm MỘT lần. Mật khẩu chỉ nằm trong ô chỉ-đọc của hộp thoại (đọc từ `data` rồi xóa khỏi `data`),
+   * không vào storage/log/Toast; mọi cách đóng (nút, Esc) đều xóa ô nhập và gỡ hộp thoại khỏi DOM.
+   */
+  function showTempPasswordDialog(fullName, data) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'pc-dialog';
+    dlg.setAttribute('aria-labelledby', 'tempPwTitle');
+    dlg.setAttribute('aria-describedby', 'tempPwWarn');
+    dlg.innerHTML = `
+      <div class="pc-dialog-body">
+        <h2 id="tempPwTitle">Mật khẩu tạm đã được đặt</h2>
+        <p id="tempPwFor"></p>
+        <label class="u-label-strong" for="tempPwValue">Mật khẩu tạm:</label>
+        <input class="form-control" id="tempPwValue" type="text" readonly autocomplete="off" spellcheck="false">
+        <p class="vnote-hint" id="tempPwWarn">Chỉ hiển thị một lần; hãy gửi cho người dùng qua kênh an toàn.</p>
+        <p class="form-hint" id="tempPwCopyStatus" role="status" aria-live="polite"></p>
+        <div class="pc-dialog-actions pc-dialog-actions-row">
+          <button type="button" class="btn btn-outline" data-act="copy">Sao chép</button>
+          <button type="button" class="btn btn-primary" data-act="close">Đóng</button>
+        </div>
+      </div>`;
+    dlg.querySelector('#tempPwFor').textContent = `Tài khoản: ${fullName}. Người dùng phải đổi mật khẩu ở lần đăng nhập kế tiếp.`;
+    const input = dlg.querySelector('#tempPwValue');
+    const status = dlg.querySelector('#tempPwCopyStatus');
+    input.value = data.temporaryPassword;
+    data.temporaryPassword = ''; // không giữ thêm bản nào ngoài ô chỉ-đọc
+
+    async function copyPassword() {
+      const text = input.value;
+      if (!text) return;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(text);
+          status.textContent = 'Đã sao chép mật khẩu tạm.';
+          return;
+        }
+      } catch (_) { /* bị từ chối quyền: dùng cách chọn văn bản bên dưới */ }
+      let copied = false;
+      try {
+        input.focus();
+        if (typeof input.select === 'function') input.select();
+        copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+      } catch (_) { copied = false; }
+      status.textContent = copied
+        ? 'Đã sao chép mật khẩu tạm.'
+        : 'Không sao chép tự động được. Mật khẩu đã được chọn, hãy nhấn Ctrl+C.';
+    }
+
+    dlg.addEventListener('click', (e) => {
+      const act = e.target.getAttribute && e.target.getAttribute('data-act');
+      if (act === 'copy') copyPassword();
+      else if (act === 'close') dlg.close();
+      // Bấm ra nền KHÔNG đóng: tránh mất mật khẩu (chỉ hiện một lần) do thao tác nhầm.
+    });
+    dlg.addEventListener('close', () => {
+      input.value = '';
+      status.textContent = '';
+      dlg.innerHTML = '';
+      dlg.remove();
+    });
+
+    document.body.appendChild(dlg);
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+    input.focus();
+    if (typeof input.select === 'function') input.select();
+  }
+
   // Giấy tờ bác sĩ (DOC-FE): nút xem theo loại đang có; thiếu loại bắt buộc → nhãn "Chưa có …".
   function vetDocsHtml(u) {
     const svc = window.VetDocumentService;
@@ -254,7 +323,11 @@ document.addEventListener('DOMContentLoaded', () => {
     let actionButtons = '';
     if (!isSelf) {
       if (u.status === 'active') {
-        actionButtons = `<button type="button" class="btn btn-outline-danger btn-sm" data-action="disable" data-user-id="${esc(u.id)}" data-user-role="${esc(u.role)}">Khóa</button>`;
+        // R2B: chỉ tài khoản không phải quản trị viên và đang hoạt động mới được đặt mật khẩu tạm (máy chủ cũng chặn).
+        const tempPasswordBtn = u.role !== 'admin'
+          ? `<button type="button" class="btn btn-outline btn-sm" data-action="set-temp-password" data-user-id="${esc(u.id)}">Đặt mật khẩu tạm</button>`
+          : '';
+        actionButtons = `${tempPasswordBtn}<button type="button" class="btn btn-outline-danger btn-sm" data-action="disable" data-user-id="${esc(u.id)}" data-user-role="${esc(u.role)}">Khóa</button>`;
       } else if (u.status === 'disabled') {
         actionButtons = `<button type="button" class="btn btn-outline btn-sm" data-action="enable" data-user-id="${esc(u.id)}" data-user-role="${esc(u.role)}">Mở khóa</button>`;
       } else if (u.status === 'pending') {
@@ -490,6 +563,31 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     } else if (action === 'edit-vet-license') {
       openEditVetLicenseDialog(targetUser, btn);
+    } else if (action === 'set-temp-password') {
+      if (targetUser.role === 'admin' || targetUser.status !== 'active') return;
+      const ok = await Dialog.confirm({
+        title: 'Đặt mật khẩu tạm',
+        text: `Đặt mật khẩu tạm cho ${targetUser.fullName}? Người dùng sẽ bị đăng xuất khỏi mọi thiết bị và phải đổi mật khẩu ở lần đăng nhập kế tiếp. Các liên kết đặt lại mật khẩu đang chờ cũng sẽ mất hiệu lực.`,
+        confirmLabel: 'Đặt mật khẩu tạm',
+        danger: true
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const data = await Api.post(`/admin/users/${encodeURIComponent(targetUserId)}/temp-password`);
+        if (!data || typeof data.temporaryPassword !== 'string' || !data.temporaryPassword) {
+          Toast.error('Không đặt được mật khẩu tạm', 'Máy chủ không trả về mật khẩu tạm. Vui lòng thử lại.');
+        } else {
+          Toast.success('Đã đặt mật khẩu tạm', `Tài khoản: ${targetUser.fullName}.`);
+          showTempPasswordDialog(targetUser.fullName, data);
+        }
+      } catch (err) {
+        Toast.error('Không đặt được mật khẩu tạm', err.message || 'Vui lòng thử lại sau.');
+        // Tài khoản đã đổi trạng thái/không còn: làm mới danh sách để nút phản ánh đúng.
+        if (err.code === 'not_active' || err.status === 404) loadInitial();
+      } finally {
+        btn.disabled = false;
+      }
     }
   });
 

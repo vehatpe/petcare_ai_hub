@@ -44,6 +44,28 @@ test('Phase B: Helmet CSP header removes unsafe-inline from script-src', async (
   assert.match(csp, /img-src[^;]*https:\/\/res\.cloudinary\.com/);
 });
 
+test('R5: CSP style-src không còn unsafe-inline, vẫn cho self + Google Fonts', async (t) => {
+  const app = await startTestApp();
+  t.after(app.close);
+
+  const res = await app.call('GET', '/health');
+  const csp = res.headers.get('content-security-policy') || '';
+  const directive = (name) => (csp.split(';').map((d) => d.trim()).find((d) => d.startsWith(`${name} `)) || '');
+
+  const styleSrc = directive('style-src');
+  assert.ok(styleSrc, 'phải có chỉ thị style-src');
+  assert.doesNotMatch(styleSrc, /'unsafe-inline'/, "style-src KHÔNG được chứa 'unsafe-inline'");
+  assert.doesNotMatch(csp, /'unsafe-inline'/, "không chỉ thị nào được chứa 'unsafe-inline'");
+  assert.match(styleSrc, /'self'/);
+  assert.match(styleSrc, /https:\/\/fonts\.googleapis\.com/);
+
+  const fontSrc = directive('font-src');
+  assert.match(fontSrc, /'self'/);
+  assert.match(fontSrc, /https:\/\/fonts\.gstatic\.com/);
+  // script-src giữ nguyên (không nới lỏng khi siết style-src)
+  assert.doesNotMatch(directive('script-src'), /'unsafe-inline'|'unsafe-eval'/);
+});
+
 test('Phase B: Separate rate limiters', async (t) => {
   // Test with tight limits: authMax = 2, aiMax = 2, meMax = 100
   const app = await startTestApp({

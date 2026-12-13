@@ -28,6 +28,14 @@ module.exports = ({ adminService }) => ({
     ok(res, data, 'Mở khóa tài khoản thành công.');
   }),
 
+  // R2A: mật khẩu tạm chỉ xuất hiện đúng MỘT lần trong phản hồi này (no-store: không cache, không lưu lịch sử).
+  setTempPassword: wrap(async (req, res) => {
+    const data = await adminService.setTempPassword(req.user.id, req.params.id);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    ok(res, data, 'Đã đặt mật khẩu tạm. Hãy chuyển cho người dùng ngay, mật khẩu sẽ không hiển thị lại.');
+  }),
+
   getProviderLicenseDocument: wrap(async (req, res) => {
     const { buffer, mime, ext } = await adminService.getProviderLicenseDocument(req.user, req.params.id);
     res.status(200);
@@ -44,6 +52,19 @@ module.exports = ({ adminService }) => ({
     const { items, meta } = await adminService.listProviders(req.query);
     res.setHeader('Cache-Control', 'no-store');
     ok(res, { items }, 'Lấy danh sách cơ sở thành công.', 200, meta);
+  }),
+
+  // R5: lịch hẹn cho admin (chỉ đọc). no-store: dữ liệu vận hành, không cache ở trình duyệt/proxy.
+  listBookings: wrap(async (req, res) => {
+    const { items, meta } = await adminService.listBookings(req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, { items }, 'Lấy danh sách lịch hẹn thành công.', 200, meta);
+  }),
+
+  getBooking: wrap(async (req, res) => {
+    const data = await adminService.getBooking(req.user.id, req.params.id);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data, 'Lấy chi tiết lịch hẹn thành công.');
   }),
 
   setProviderParent: wrap(async (req, res) =>

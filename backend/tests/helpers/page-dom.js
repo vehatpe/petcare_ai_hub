@@ -139,9 +139,12 @@ function makeEl(id) {
  * @param opts.session {token,user} hoặc null
  * @param opts.search  chuỗi query (vd '?service=abc')
  * @param opts.now     Date cố định cho `new Date()` trong trang
+ * @param opts.hash    chuỗi fragment ban đầu (vd. '#token=abc'); mặc định ''
+ * @param opts.clipboard true → có `navigator.clipboard.writeText` ghi vào `clipboardWrites` (mặc định: không có `navigator`)
+ * @param opts.unrefTimers true → mọi hẹn giờ không giữ tiến trình sống (trang có đếm ngược/chuyển trang trễ)
  * @param opts.fetchOverride (method,url,init) => Response|null|throw
  */
-async function openPage(app, { html, session, search = '', now, fetchOverride, settleMs = 250, withOpen = false }) {
+async function openPage(app, { html, session, search = '', hash = '', now, fetchOverride, settleMs = 250, withOpen = false, clipboard = false, unrefTimers = false }) {
   const htmlPath = path.join(FRONTEND, 'pages', html);
   const elements = new Map();
   const created = [];
@@ -151,6 +154,9 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
   const store = new Map();
   const calls = [];
   const openedTabs = [];
+  const navigations = []; // đối số các lần location.replace/assign
+  const historyCalls = []; // đối số url của history.replaceState
+  const clipboardWrites = [];
   if (session) store.set('petcare_session', JSON.stringify(session));
 
   const document = {
@@ -187,7 +193,21 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
   const windowObj = {
     scrollY: 0,
     scrollTo: (...a) => { scrollCalls.push(a); },
-    location: { hostname: '127.0.0.1', port, protocol: 'http:', origin, pathname: `/pages/${html}`, search, href: `${origin}/pages/${html}${search}` },
+    location: {
+      hostname: '127.0.0.1', port, protocol: 'http:', origin, pathname: `/pages/${html}`, search, hash, href: `${origin}/pages/${html}${search}${hash}`,
+      replace(u) { navigations.push(String(u)); },
+      assign(u) { navigations.push(String(u)); }
+    },
+    history: {
+      replaceState(_state, _title, url) {
+        historyCalls.push(url === undefined ? undefined : String(url));
+        if (url === undefined || url === null) return;
+        const u = new URL(String(url), `${origin}/pages/${html}`);
+        windowObj.location.search = u.search;
+        windowObj.location.hash = u.hash;
+        windowObj.location.href = u.href;
+      }
+    },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
@@ -200,7 +220,7 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
     CustomEvent: class { constructor(t) { this.type = t; } },
     FormData: globalThis.FormData,
     // Hẹn giờ dài (vd. thu hồi blob URL sau 60 giây) không được giữ tiến trình test sống.
-    setTimeout: (fn, ms, ...a) => { const h = setTimeout(fn, ms, ...a); if (ms >= 10000 && h && h.unref) h.unref(); return h; },
+    setTimeout: (fn, ms, ...a) => { const h = setTimeout(fn, ms, ...a); if ((unrefTimers || ms >= 10000) && h && h.unref) h.unref(); return h; },
     clearTimeout, URL, URLSearchParams,
     fetch: async (url, init = {}) => {
       const method = (init.method || 'GET').toUpperCase();
@@ -220,6 +240,9 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
       return globalThis.fetch(fullUrl, init);
     }
   };
+  if (clipboard) {
+    windowObj.navigator = { clipboard: { writeText: async (text) => { clipboardWrites.push(String(text)); } } };
+  }
   if (withOpen) {
     windowObj.open = () => {
       const tab = { closed: false, location: { href: '' }, close() { this.closed = true; } };
@@ -267,7 +290,8 @@ async function openPage(app, { html, session, search = '', now, fetchOverride, s
   const modals = () => kids.filter((k) => !k.removed && k._html.includes('data-modal-confirm'));
 
   return {
-    el, fire, click, settle, calls, openedTabs, scrollCalls, win: windowObj, document, store, dialogs, toastTitles, toastMessages, modals,
+    el, fire, click, settle, calls, openedTabs, navigations, historyCalls, clipboardWrites, scrollCalls, win: windowObj, document, store, dialogs, toastTitles, toastMessages, modals,
+    bodyKids: () => kids.filter((k) => !k.removed),
     getCalls: (method, part) => calls.filter((c) => (!method || c.method === method) && (!part || c.url.includes(part)))
   };
 }

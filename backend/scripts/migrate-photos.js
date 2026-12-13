@@ -1,21 +1,25 @@
-'use strict';
+"use strict";
 
-require('dotenv').config({ path: require('node:path').resolve(__dirname, '../.env') });
-const sql = require('mssql');
-const { loadConfig } = require('../src/config');
-const { createDb, T } = require('../src/models/db');
-const { createStorageService } = require('../src/services/storage.service');
-const { sniffFile } = require('../src/utils/file-sniff');
+require("dotenv").config({
+  path: require("node:path").resolve(__dirname, "../.env"),
+});
+const sql = require("mssql");
+const { loadConfig } = require("../src/config");
+const { createDb, T } = require("../src/models/db");
+const { createStorageService } = require("../src/services/storage.service");
+const { sniffFile } = require("../src/utils/file-sniff");
 
 const BATCH_SIZE = 20;
 const DATA_URL_RE = /^data:image\/[a-z0-9.+-]+;base64,/i;
 
 function decodeBase64Photo(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
+  if (typeof raw !== "string" || !raw.trim()) return null;
   const trimmed = raw.trim();
-  const base64Part = DATA_URL_RE.test(trimmed) ? trimmed.replace(DATA_URL_RE, '') : trimmed;
+  const base64Part = DATA_URL_RE.test(trimmed)
+    ? trimmed.replace(DATA_URL_RE, "")
+    : trimmed;
   if (!base64Part) return null;
-  const buf = Buffer.from(base64Part, 'base64');
+  const buf = Buffer.from(base64Part, "base64");
   return buf.length > 0 ? buf : null;
 }
 
@@ -25,14 +29,21 @@ function decodeBase64Photo(raw) {
  * `ownerId` (tùy chọn) giới hạn trong thú cưng của một chủ nuôi; CLI không dùng, chỉ để smoke test
  * không đụng vào dữ liệu thật của DB dev.
  */
-async function migratePhotos({ db, storage, dryRun = false, batchSize = BATCH_SIZE, ownerId = null, log = console.log } = {}) {
+async function migratePhotos({
+  db,
+  storage,
+  dryRun = false,
+  batchSize = BATCH_SIZE,
+  ownerId = null,
+  log = console.log,
+} = {}) {
   const stats = {
     scanned: 0,
     migrated: 0,
     skipped: 0,
     failed: 0,
     skippedIds: [],
-    failedIds: []
+    failedIds: [],
   };
 
   let afterId = null;
@@ -44,7 +55,7 @@ async function migratePhotos({ db, storage, dryRun = false, batchSize = BATCH_SI
          AND (@ownerId IS NULL OR OwnerId = @ownerId)
          AND (@afterId IS NULL OR PetId > @afterId)
        ORDER BY PetId`,
-      { afterId: [T.guid, afterId], ownerId: [T.guid, ownerId] }
+      { afterId: [T.guid, afterId], ownerId: [T.guid, ownerId] },
     );
     if (!rows.length) break;
 
@@ -67,7 +78,10 @@ async function migratePhotos({ db, storage, dryRun = false, batchSize = BATCH_SI
           continue;
         }
 
-        const uploaded = await storage.upload(buffer, { folder: 'pets', ext: detected.ext });
+        const uploaded = await storage.upload(buffer, {
+          folder: "pets",
+          ext: detected.ext,
+        });
         const res = await db.exec(
           `UPDATE dbo.Pets
            SET PhotoUrl = @url, PhotoPublicId = @publicId, Photo = NULL, UpdatedAt = SYSUTCDATETIME()
@@ -75,8 +89,8 @@ async function migratePhotos({ db, storage, dryRun = false, batchSize = BATCH_SI
           {
             id: [T.guid, row.PetId],
             url: [T.vstr(500), uploaded.url],
-            publicId: [T.vstr(200), uploaded.publicId]
-          }
+            publicId: [T.vstr(200), uploaded.publicId],
+          },
         );
 
         const affected = res?.rowsAffected?.[0] || 0;
@@ -94,7 +108,9 @@ async function migratePhotos({ db, storage, dryRun = false, batchSize = BATCH_SI
       } catch (err) {
         stats.failed += 1;
         stats.failedIds.push(petId);
-        log(`[migrate-photos] Lỗi PetId=${petId}: ${err?.message || 'unknown_error'}`);
+        log(
+          `[migrate-photos] Lỗi PetId=${petId}: ${err?.message || "unknown_error"}`,
+        );
       }
     }
   }
@@ -103,13 +119,15 @@ async function migratePhotos({ db, storage, dryRun = false, batchSize = BATCH_SI
 }
 
 async function main() {
-  const dryRun = process.argv.includes('--dry-run');
+  const dryRun = process.argv.includes("--dry-run");
   const config = loadConfig();
-  const driver = config.storage?.driver || 'local';
+  const driver = config.storage?.driver || "local";
 
   console.log(`[migrate-photos] Bắt đầu (driver=${driver}, dryRun=${dryRun}).`);
-  if (driver !== 'cloudinary') {
-    console.log('[migrate-photos] Lưu ý: đang dùng driver "local". Khi đưa lên production, hãy chạy với STORAGE_DRIVER=cloudinary.');
+  if (driver !== "cloudinary") {
+    console.log(
+      '[migrate-photos] Lưu ý: đang dùng driver "local". Khi đưa lên production, hãy chạy với STORAGE_DRIVER=cloudinary.',
+    );
   }
 
   const pool = await sql.connect(config.db);
@@ -118,13 +136,15 @@ async function main() {
     const storage = createStorageService({ config });
     const stats = await migratePhotos({ db, storage, dryRun });
     console.log(
-      `[migrate-photos] Hoàn tất: quét=${stats.scanned}, đã chuyển=${stats.migrated}, bỏ qua=${stats.skipped}, lỗi=${stats.failed}`
+      `[migrate-photos] Hoàn tất: quét=${stats.scanned}, đã chuyển=${stats.migrated}, bỏ qua=${stats.skipped}, lỗi=${stats.failed}`,
     );
     if (stats.skippedIds.length) {
-      console.log(`[migrate-photos] PetId bỏ qua: ${stats.skippedIds.join(', ')}`);
+      console.log(
+        `[migrate-photos] PetId bỏ qua: ${stats.skippedIds.join(", ")}`,
+      );
     }
     if (stats.failedIds.length) {
-      console.log(`[migrate-photos] PetId lỗi: ${stats.failedIds.join(', ')}`);
+      console.log(`[migrate-photos] PetId lỗi: ${stats.failedIds.join(", ")}`);
       process.exitCode = 1;
     }
   } finally {
@@ -134,7 +154,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error('[migrate-photos] Lỗi nghiêm trọng:', err?.message || err);
+    console.error("[migrate-photos] Lỗi nghiêm trọng:", err?.message || err);
     process.exit(1);
   });
 }

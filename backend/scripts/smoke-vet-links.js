@@ -104,9 +104,12 @@ async function run() {
         assert.ok(r.recordset[0].oid, `Missing table ${tbl}`);
       }
       const idx = await pool.request().query(
-        `SELECT 1 AS ok FROM sys.indexes WHERE name = 'UX_Bookings_Vet_GlobalSlot' AND object_id = OBJECT_ID('dbo.Bookings')`
+        `SELECT 1 AS ok FROM sys.indexes WHERE name = 'IX_Bookings_Slot_Vet' AND object_id = OBJECT_ID('dbo.Bookings')`
       );
-      assert.ok(idx.recordset.length > 0, 'Missing UX_Bookings_Vet_GlobalSlot');
+      assert.ok(idx.recordset.length > 0, 'Missing IX_Bookings_Slot_Vet');
+      // SLOT-B (migration 029): chỉ mục duy nhất bác sĩ-khung đã bị BỎ (cộng dồn phút thay cho một-bác-sĩ-một-khung).
+      const oldUx = await pool.request().query(`SELECT 1 AS ok FROM sys.indexes WHERE name = 'UX_Bookings_Vet_GlobalSlot' AND object_id = OBJECT_ID('dbo.Bookings')`);
+      assert.equal(oldUx.recordset.length, 0, 'UX_Bookings_Vet_GlobalSlot phải đã bị bỏ bởi migration 029');
     });
 
     // (b) Backfill: mọi vet có ProviderId đều có dòng Vet_Facilities
@@ -147,8 +150,8 @@ async function run() {
       await pool.request()
         .input('id', sql.VarChar(50), sid)
         .input('pid', sql.VarChar(50), pid)
-        .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
-                VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 1)`);
+        .query(`INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive)
+                VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke', 100000, N'lần', 3, 90, 1)`);
     }
 
     const login = async (u) => (await api('POST', '/auth/login', { body: { identifier: u.email, password: pw } })).data?.token;
@@ -210,14 +213,16 @@ async function run() {
       assert.equal(s1.status, 200, JSON.stringify(s1.body));
       assert.equal(s1.data.custom, false);
       assert.equal(s1.data.weekly.length, 7);
-      assert.ok(s1.data.weekly.every((d) => d.slots.length === 8));
+      // SLOT-0 (migration 026): lưới giờ hiện tại là 6 khung x 90 phút (backend/src/utils/time-slots.js
+      // TIME_SLOTS). 8 là lưới CŨ trước migration 026, chỉ còn dùng để đọc dữ liệu cũ.
+      assert.ok(s1.data.weekly.every((d) => d.slots.length === 6));
       assert.ok(!JSON.stringify(s1.body).includes('reason'));
       // custom=true ở cơ sở 2 → chỉ khung đã chọn; cơ sở 1 (chính) không bị ảnh hưởng
-      const put = await api('PUT', '/vet/schedule', { token: tok.vet, body: { providerId: pChild, custom: true, weekly: [{ weekday: 2, slots: ['09:30'] }] } });
+      const put = await api('PUT', '/vet/schedule', { token: tok.vet, body: { providerId: pChild, custom: true, weekly: [{ weekday: 2, slots: ['08:30'] }] } });
       assert.equal(put.status, 200, JSON.stringify(put.body));
       const s2 = await api('GET', `/provider/vet-links/${users.vet.id}/schedule`, { token: tok.prov2 });
       assert.equal(s2.data.custom, true);
-      assert.deepEqual(s2.data.weekly.find((d) => d.weekday === 2).slots, ['09:30']);
+      assert.deepEqual(s2.data.weekly.find((d) => d.weekday === 2).slots, ['08:30']);
       assert.equal(s2.data.weekly.find((d) => d.weekday === 1).slots.length, 0);
       const s3 = await api('GET', `/provider/vet-links/${users.vet.id}/schedule`, { token: tok.prov1 });
       assert.equal(s3.status, 200);
@@ -241,8 +246,8 @@ async function run() {
     const pet1 = (await api('POST', '/pets', { token: tok.cust, body: { name: 'SmokeVL1', species: 'dog', sex: 'male', birthDate: '2024-01-01' } })).data;
     const pet2 = (await api('POST', '/pets', { token: tok.cust, body: { name: 'SmokeVL2', species: 'cat', sex: 'female', birthDate: '2024-01-01' } })).data;
     assert.ok(pet1?.id && pet2?.id, 'pet creation failed');
-    const bkChild = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet1.id, serviceId: svcChild, date: futureDate, time: '08:30' } })).data;
-    const bkParent = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet2.id, serviceId: svcParent, date: futureDate, time: '08:30' } })).data;
+    const bkChild = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet1.id, serviceId: svcChild, date: futureDate, time: '07:00' } })).data;
+    const bkParent = (await api('POST', '/bookings', { token: tok.cust, body: { petId: pet2.id, serviceId: svcParent, date: futureDate, time: '07:00' } })).data;
     assert.ok(bkChild?.id && bkParent?.id, 'booking creation failed');
     assert.equal((await api('PATCH', `/bookings/${bkChild.id}/confirm`, { token: tok.prov2 })).status, 200);
     assert.equal((await api('PATCH', `/bookings/${bkParent.id}/confirm`, { token: tok.prov1 })).status, 200);

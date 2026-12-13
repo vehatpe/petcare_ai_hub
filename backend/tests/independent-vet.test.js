@@ -321,7 +321,7 @@ test('hoàn tất lịch đã qua tại cơ sở không phải chính của vet 
   const pet = await app.createPet(cust.token);
   const bk = {
     id: uid(900), code: 'BK-IND-1', userId: cust.user.id, petId: pet.id, providerId: 'f-b', vetId: row.id,
-    serviceId: 'sv-b', serviceName: 'Khám', petName: 'Bơ', priceVnd: 100000, date: '2026-06-09', time: '09:30', status: 'confirmed'
+    serviceId: 'sv-b', serviceName: 'Khám', petName: 'Bơ', priceVnd: 100000, date: '2026-06-09', time: '08:30', status: 'confirmed'
   };
   state.bookings.push(bk);
   const done = await app.call('PATCH', `/vet/bookings/${bk.id}/complete`, { token, body: {} });

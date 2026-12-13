@@ -32,8 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const TYPE_LABEL = {
     clinic: 'Phòng khám',
     spa: 'Spa & Grooming',
-    hotel: 'Khách sạn thú cưng',
-    emergency: 'Cấp cứu thú y'
+    hotel: 'Khách sạn thú cưng'
   };
 
   /**

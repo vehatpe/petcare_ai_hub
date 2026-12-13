@@ -132,7 +132,8 @@
   color: var(--text-secondary);
 }
 
-.auth-switch a {
+.auth-switch a,
+.auth-options a {
   font-weight: 700;
   color: var(--color-dark-forest);
   text-decoration: underline;
@@ -141,7 +142,8 @@
   text-underline-offset: 3px;
 }
 
-.auth-switch a:hover {
+.auth-switch a:hover,
+.auth-options a:hover {
   text-decoration-color: var(--color-dark-forest);
 }
 

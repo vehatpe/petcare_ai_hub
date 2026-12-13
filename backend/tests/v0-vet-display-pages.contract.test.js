@@ -317,7 +317,7 @@ test('V0 provider-vet-links: tab mặc định, số chờ duyệt, thẻ thốn
     const SECRET = 'Lý do riêng tư không được lộ';
     state.vetAbsences.push(
       { id: uid(801), vetId: v.id, from: addDays(today, 2), to: addDays(today, 4), mode: 'closed', slots: [], reason: SECRET },
-      { id: uid(802), vetId: v.id, from: addDays(today, 7), to: addDays(today, 7), mode: 'custom', slots: ['09:30'], reason: SECRET }
+      { id: uid(802), vetId: v.id, from: addDays(today, 7), to: addDays(today, 7), mode: 'custom', slots: ['08:30'], reason: SECRET }
     );
     const page = await open('provider-vet-links.html', fac.owner, { search: '' });
     const opener = await clickSchedule(page, v.id);
@@ -329,7 +329,7 @@ test('V0 provider-vet-links: tab mặc định, số chờ duyệt, thẻ thốn
     assert.ok(html.includes('Chỉ hiển thị giờ làm tại cơ sở của bạn.'));
     assert.ok(html.includes('Theo lịch của cơ sở') && !html.includes('Lịch riêng của bác sĩ'));
     for (const label of ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật']) assert.ok(html.includes(label), label);
-    assert.ok(html.includes('08:30') && html.includes('19:30'));
+    assert.ok(html.includes('07:00') && html.includes('17:00'));
     assert.ok(html.includes('Nghỉ cả ngày') && html.includes('Vắng một số khung giờ'));
     assert.ok(!html.includes(SECRET), 'không lộ lý do vắng');
     await closeDialog(page, dlg);
@@ -338,12 +338,12 @@ test('V0 provider-vet-links: tab mặc định, số chờ duyệt, thẻ thốn
 
     // chuyển sang lịch riêng
     state.vetFacilities.find((x) => x.vetId === v.id).scheduleCustom = true;
-    state.vetSchedules.push({ vetId: v.id, providerId: fac.id, weekday: 1, slotTime: '10:30' });
+    state.vetSchedules.push({ vetId: v.id, providerId: fac.id, weekday: 1, slotTime: '10:00' });
     await clickSchedule(page, v.id, opener);
     dlg = dlgOf(page);
     html = dlg.innerHTML;
     assert.ok(html.includes('Lịch riêng của bác sĩ') && !html.includes('Theo lịch của cơ sở'));
-    assert.ok(html.includes('10:30') && !html.includes('19:30'));
+    assert.ok(html.includes('10:00') && !html.includes('17:00'));
     assert.ok(html.includes('Nghỉ'), 'ngày không có khung giờ ghi "Nghỉ"');
     await closeDialog(page, dlg);
   });

@@ -113,10 +113,10 @@ async function run() {
     let targetDate = addDays(today, 2);
     const targetWd = weekdayOf(targetDate);
 
-    // 1. PUT custom schedule: only 08:30 on targetWd
+    // 1. PUT custom schedule: only 07:00 on targetWd
     const putRes = await api('PUT', '/provider/schedule', {
       token: pToken,
-      body: { custom: true, weekly: [{ weekday: targetWd, slots: ['08:30'] }] }
+      body: { custom: true, weekly: [{ weekday: targetWd, slots: ['07:00'] }] }
     });
     assertOk(putRes.status === 200 && putRes.data.custom === true, 'PUT /provider/schedule');
 
@@ -125,7 +125,7 @@ async function run() {
       getSched1.status === 200
       && getSched1.data.custom === true
       && Array.isArray(getSched1.data.weekly) && getSched1.data.weekly.length === 7
-      && JSON.stringify(getSched1.data.weekly[targetWd - 1].slots) === JSON.stringify(['08:30']),
+      && JSON.stringify(getSched1.data.weekly[targetWd - 1].slots) === JSON.stringify(['07:00']),
       'GET /provider/schedule after PUT custom'
     );
 
@@ -133,10 +133,10 @@ async function run() {
     assertOk(slots1.status === 200, 'GET slots');
     assertOk(slots1.data.find((s) => s.time === '14:00')?.reason === 'closed', '14:00 closed');
 
-    // Đặt lịch vào khung MỞ (08:30) khi chưa có ngày nghỉ -> 201
+    // Đặt lịch vào khung MỞ (07:00) khi chưa có ngày nghỉ -> 201
     const bkOpen = await api('POST', '/bookings', {
       token: cToken,
-      body: { petId, serviceId, date: targetDate, time: '08:30' }
+      body: { petId, serviceId, date: targetDate, time: '07:00' }
     });
     assertOk(bkOpen.status === 201 && bkOpen.data?.id, 'POST /bookings open slot -> 201');
     const openBookingId = bkOpen.data.id;
@@ -175,7 +175,7 @@ async function run() {
 
     const bkDayOff = await api('POST', '/bookings', {
       token: cToken,
-      body: { petId, serviceId, date: targetDate, time: '08:30' }
+      body: { petId, serviceId, date: targetDate, time: '07:00' }
     });
     assertOk(bkDayOff.status === 409 && bkDayOff.body.code === 'slot_closed', 'POST /bookings day_off -> 409 slot_closed');
 
@@ -187,7 +187,7 @@ async function run() {
 
     const slotsAfterDel = await api('GET', `/services/${serviceId}/slots?date=${targetDate}`);
     assertOk(slotsAfterDel.status === 200, 'GET slots after DELETE day off');
-    assertOk(slotsAfterDel.data.find((s) => s.time === '08:30')?.reason !== 'day_off', '08:30 no longer day_off');
+    assertOk(slotsAfterDel.data.find((s) => s.time === '07:00')?.reason !== 'day_off', '07:00 no longer day_off');
 
     // 4. S37: Date overrides (range 3 days custom ['14:00'], PUT closed, duplicate range 409, DELETE + ProviderDayOffSlots, CK_ProviderDaysOff_Mode, vet too_early)
     const rangeFrom = addDays(targetDate, 2);
@@ -202,7 +202,7 @@ async function run() {
 
     const rSlots = await api('GET', `/services/${serviceId}/slots?date=${rangeFrom}`);
     assertOk(rSlots.status === 200 && rSlots.data.find((s) => s.time === '14:00')?.available === true, 'rangeFrom 14:00 available');
-    assertOk(rSlots.data.find((s) => s.time === '08:30')?.reason === 'closed', 'rangeFrom 08:30 closed');
+    assertOk(rSlots.data.find((s) => s.time === '07:00')?.reason === 'closed', 'rangeFrom 07:00 closed');
     assertOk(rSlots.data.find((s) => s.time === '14:00')?.note === 'Ca chiều', 'rangeFrom note matches reason');
 
     const bkCustomOk = await api('POST', '/bookings', {
@@ -212,9 +212,9 @@ async function run() {
     assertOk(bkCustomOk.status === 201, 'POST /bookings custom 14:00 -> 201');
     const bkCustomFail = await api('POST', '/bookings', {
       token: cToken,
-      body: { petId, serviceId, date: rangeFrom, time: '08:30' }
+      body: { petId, serviceId, date: rangeFrom, time: '07:00' }
     });
-    assertOk(bkCustomFail.status === 409 && bkCustomFail.body.code === 'slot_closed', 'POST /bookings custom 08:30 -> 409');
+    assertOk(bkCustomFail.status === 409 && bkCustomFail.body.code === 'slot_closed', 'POST /bookings custom 07:00 -> 409');
 
     const putOv1 = await api('PUT', `/provider/days-off/${ov1.id}`, {
       token: pToken,

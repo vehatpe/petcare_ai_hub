@@ -108,6 +108,7 @@ function makeFmt() {
     initials: (s) => String(s || 'U').slice(0, 2).toUpperCase(),
     dateLong: (d) => String(d || ''),
     dateShort: (d) => String(d || ''),
+    dateTime: (d) => String(d || ''), // R3: hạn xác nhận (expiresAt) được định dạng bằng Fmt.dateTime
     parseDate: (d) => (d ? new Date(`${d}T00:00:00Z`) : null),
     todayIso: () => '2026-06-15',
     vnd: (n) => `${Number(n || 0).toLocaleString('vi-VN')} đ`
@@ -149,7 +150,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
   // Tạo 3 lịch: b1 (confirmed >= 2h: 14:00, gán BS. Minh S15), b2 (cancelled by provider: 15:30), b3 (sample pending: 16:00)
   const b1Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-15', time: '14:00' } });
   const b2Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcId, date: '2026-06-15', time: '15:30' } });
-  const b3Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcSampleId, date: '2026-06-16', time: '08:30' } });
+  const b3Res = await call('POST', '/bookings', { token: custToken, body: { petId: pet.id, serviceId: svcSampleId, date: '2026-06-16', time: '07:00' } });
   assert.equal(b1Res.status, 201);
   assert.equal(b2Res.status, 201);
   assert.equal(b3Res.status, 201);
@@ -253,6 +254,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
       Api: {
         get: async (url, _query, opts) => {
           if (url === '/provider/profile') return { isActive: true };
+          if (url.includes('/assignable-vets')) return [{ vetId, fullName: 'BS. Minh S15', remainingMinutes: 90, canAssign: true }];
           if (url.startsWith('/provider/vets')) return { vets: [{ id: vetId, fullName: 'BS. Minh S15', status: 'active' }] };
           if (url.startsWith('/provider/bookings')) {
             if (opts && opts.withMeta) {
@@ -294,8 +296,9 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     });
     const modalEl = (document.body._children || []).pop();
     assert.ok(modalEl, 'assign-vet modal must be appended to body');
+    await new Promise((r) => setTimeout(r, 30)); // SLOT-C: danh sách bác sĩ nạp bất đồng bộ từ assignable-vets
     assert.ok(
-      modalEl.innerHTML.includes(`<option value="${vetId}" selected>BS. Minh S15</option>`),
+      modalEl.innerHTML.includes(`<option value="${vetId}" selected>BS. Minh S15 — còn 90 phút</option>`),
       'assign-vet modal must preselect current vet.id'
     );
 

@@ -125,7 +125,7 @@ async function run() {
     await mkSvc(A.providerId, 'grooming', 'Spa & Grooming', 1, 2);
     await mkSvc(A.providerId, 'medical', 'Khám bệnh', 1, 3);
     await mkSvc(A.providerId, 'hotel', 'Lưu trú', 0, 4);
-    const sB1 = await mkSvc(B.providerId, 'emergency', 'Cấp cứu', 1, 5);
+    const sB1 = await mkSvc(B.providerId, 'medical', 'Khám bệnh', 1, 5);
 
     // Lịch hẹn — ngày tính từ "hôm nay" theo config.timezone
     const today = nowInTz(new Date(), config.timezone).date;

@@ -70,8 +70,9 @@ module.exports = (db) => ({
   async findById(id) {
     return map((await db.query(`SELECT ${COLS} ${FROM_USERS} WHERE u.UserId = @id`, { id: [T.guid, id] }))[0]);
   },
-  async updatePassword(userId, passwordHash, mustChangePassword = false) {
-    await db.query(
+  /** `runner` (tùy chọn): transaction đang mở (R2A đặt lại mật khẩu / mật khẩu tạm cần ghi cùng transaction). Mặc định: pool. */
+  async updatePassword(userId, passwordHash, mustChangePassword = false, runner = db) {
+    await runner.query(
       `UPDATE dbo.Users
        SET PasswordHash = @hash, MustChangePassword = @mustChangePassword, TokenVersion = TokenVersion + 1
        WHERE UserId = @id`,

@@ -1,7 +1,7 @@
 'use strict';
 
 const { AppError, notFound, validation, conflict } = require('../utils/errors');
-const { TIME_SLOTS } = require('../utils/validators');
+const { TIME_SLOTS } = require('../utils/time-slots');
 const { todayInTz, isValidYmd, addDays } = require('../utils/time');
 const { WEEKDAY_LABELS, isSlotOpen } = require('../utils/schedule');
 

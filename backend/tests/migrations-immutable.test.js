@@ -30,7 +30,14 @@ const EXPECTED_HASHES = {
   'database/migrations/019_Health_Screening_And_NextVisit.sql': '55017e191ed9b4043d550b8ab284b283a01bcd64d91e8edd12f6373965037d99',
   'database/migrations/020_Vet_Professional_Profile.sql': '808d13d2f4d34af64326779012352af6404ec09566141af59870f3b36e979b33',
   'database/migrations/021_Vet_Documents.sql': '2bb329c845a6eea6b97f8e1292ab944ecb4b002a20e6c308dfa09ec4421e8d1a',
-  'database/migrations/022_Notifications.sql': '482d2fdca3cc859ee8066e2b31522423065e22315f31d0e196574e796bf1f013'
+  'database/migrations/022_Notifications.sql': '482d2fdca3cc859ee8066e2b31522423065e22315f31d0e196574e796bf1f013',
+  'database/migrations/023_Password_Resets.sql': 'ca847c33000923ff4078a380297079364e126a030080c725a9deb17f927c3779',
+  'database/migrations/024_Booking_System_Cancel.sql': 'b05fcbc9c578eb13db9486c2aed7c2a73e6744d1e9dade8266fbe8393398bccb',
+  'database/migrations/025_Booking_Reminders.sql': 'a631d891ed67552a6c4c36650385d5727985a4819ef268d441cfe68b5733d9f5',
+  'database/migrations/026_Slot_Grid_90.sql': '5f8d0e1742d5e7289e2317558bb375535ddab42be29ef43ac566ca595836bff7',
+  'database/migrations/027_Remove_Emergency.sql': 'f37186b3561411096bd8865cba5be78077e641d2e1674cade6f3aa70a46d16cd',
+  'database/migrations/028_Service_Duration.sql': '3161ab1d6ecf1ac810120b14bd517e890f197c124250f8988f2b258745ef63de',
+  'database/migrations/029_Drop_Vet_Slot_Unique.sql': '800fe576c027b1569ad30261af708ab26cba008a5efd00a19e8785a538117cc9'
 };
 
 function computeChecksum(filePath) {
@@ -38,7 +45,7 @@ function computeChecksum(filePath) {
   return crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
 }
 
-test('Applied migrations 001-022 are immutable (SHA-256 matches)', () => {
+test('Applied migrations 001-028 are immutable (SHA-256 matches)', () => {
   for (const [relPath, expected] of Object.entries(EXPECTED_HASHES)) {
     const absPath = path.join(ROOT, relPath);
     assert.ok(fs.existsSync(absPath), `Missing migration file: ${relPath}`);

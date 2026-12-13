@@ -8,8 +8,8 @@
 (function () {
   'use strict';
 
-  const CATEGORY_LABEL = { medical: 'Khám & điều trị', grooming: 'Spa & làm đẹp', hotel: 'Lưu trú', emergency: 'Cấp cứu' };
-  const TYPE_LABEL = { clinic: 'Phòng khám', spa: 'Spa & Grooming', hotel: 'Khách sạn thú cưng', emergency: 'Cấp cứu thú y' };
+  const CATEGORY_LABEL = { medical: 'Khám & điều trị', grooming: 'Spa & làm đẹp', hotel: 'Lưu trú' };
+  const TYPE_LABEL = { clinic: 'Phòng khám', spa: 'Spa & Grooming', hotel: 'Khách sạn thú cưng' };
   const cache = {};
 
   function once(key, load) {

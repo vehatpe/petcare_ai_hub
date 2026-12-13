@@ -73,3 +73,38 @@ WHERE NOT (
 - Tạo `dbo.Notifications` (hộp thông báo mỗi người dùng), `FK_Notifications_Users` **ON DELETE CASCADE**, `CK_Notifications_LinkUrl` (chỉ đường dẫn nội bộ), 3 chỉ mục: `IX_Notifications_User_Created`, `IX_Notifications_User_Unread` (lọc `IsRead = 0`), `UX_Notifications_User_Dedupe` (unique lọc `DedupeKey IS NOT NULL`). Không đổi bảng nào khác.
 - Mọi script dọn dữ liệu thử không cần xóa `Notifications` trước `Users` (CASCADE).
 - Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–021.
+
+### Migration `023_Password_Resets.sql` (R2A)
+- Tạo `dbo.Password_Resets` (`ResetId`, `UserId`, `TokenHash CHAR(64)`, `ExpiresAt`, `UsedAt`, `CreatedAt`, `RequestIpHash`), `FK_Password_Resets_Users` **ON DELETE CASCADE**, `UX_Password_Resets_TokenHash` (unique), `IX_Password_Resets_User (UserId, CreatedAt DESC)`.
+- Chỉ lưu SHA-256 của token (token gốc chỉ nằm trong email); `RequestIpHash` là HMAC của IP, không lưu IP gốc.
+- Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–022.
+- Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` hai lần và `smoke-password-reset.js`).
+
+### Migration `026_Slot_Grid_90.sql` (SLOT-0)
+- Đổi lịch làm việc từ lưới 8 khung cũ sang **6 khung × 90 phút**: `07:00, 08:30, 10:00` (sáng) và `14:00, 15:30, 17:00` (chiều); khung `19:30` bị bỏ.
+- Ánh xạ (khung mới ← khung cũ): `07:00←08:30` · `08:30←08:30,09:30` · `10:00←09:30,10:30` · `14:00←14:00` · `15:30←15:30,16:30` · `17:00←16:30,18:00`. Khung mới có mặt nếu có **ít nhất một** khung cũ tương ứng có mặt. Bảng ánh xạ này khớp `LEGACY_SLOT_MAP` trong `backend/src/utils/time-slots.js` (test `slot-grid.test.js` đối chiếu).
+- Bốn bảng: `ProviderSchedules`, `ProviderDayOffSlots` (khung MỞ riêng của ngày ngoại lệ `custom`), `Vet_Schedules` (bỏ `CK_VetSchedules_SlotTime` 8 giờ), `Vet_AbsenceSlots` (khung bác sĩ vắng: khung mới đóng nếu có ≥ 1 khung cũ tương ứng đóng, bảo thủ). Mỗi bảng thêm `CK_<Bảng>_SlotTime6`.
+- Không idempotent nếu chạy lại phép ánh xạ, nên mỗi bảng nằm trong MỘT `BEGIN TRAN … COMMIT` và chỉ chạy khi `CK_<Bảng>_SlotTime6` chưa tồn tại. Chạy lần hai không đổi gì.
+- `Bookings.BookingTime` **không** bị đụng tới: lịch ở giờ cũ (`09:30, 10:30, 16:30, 18:00, 19:30`) vẫn xem/hủy/xác nhận/hoàn tất được, nhưng không đặt mới/chuyển chi nhánh sang giờ cũ được.
+- Truy vấn chỉ-đọc liệt kê lịch tương lai còn hiệu lực đang ở giờ cũ (để chủ dự án liên hệ/hủy thủ công; hệ thống KHÔNG tự dời lịch):
+```sql
+SELECT BookingId, BookingCode, ProviderId, ServiceId, BookingDate, BookingTime, Status
+FROM dbo.Bookings
+WHERE Status IN ('pending', 'confirmed')
+  AND BookingDate >= CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS DATE) /* hôm nay theo giờ VN (UTC+7) */
+  AND BookingTime NOT IN ('07:00', '08:30', '10:00', '14:00', '15:30', '17:00')
+ORDER BY BookingDate, BookingTime;
+```
+- Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–025.
+
+### Migration `027_Remove_Emergency.sql` (SLOT-0)
+- Gỡ nhóm `emergency`: `Providers.Type`, `Users.OrgType` → `clinic`; `Services.Category` → `medical` (và `Services.CategoryLabel` đổi sang nhãn đầu của nhóm `medical`).
+- Bỏ các CHECK còn chứa `'emergency'` (tìm tên thật trong `sys.check_constraints`) rồi tạo lại `CK_Providers_Type`, `CK_Users_OrgType`, `CK_Services_Category` không còn `'emergency'`. Chạy lại không đổi gì.
+- `001_Create_Schema.sql` và seed đã băm nên giữ nguyên: seed không chứa `emergency` nên chạy lại seed sau 027 không vi phạm CHECK. Trên DB trống thứ tự là 001 → 002 → seed → migration 003…027.
+- Truy vấn đo ảnh hưởng (chạy TRƯỚC 027, chỉ-đọc):
+```sql
+SELECT (SELECT COUNT(*) FROM dbo.Providers WHERE Type = 'emergency') AS Providers,
+       (SELECT COUNT(*) FROM dbo.Users WHERE OrgType = 'emergency') AS Users,
+       (SELECT COUNT(*) FROM dbo.Services WHERE Category = 'emergency') AS Services;
+```
+- Hash SHA-256 (CRLF→LF) đã khóa trong `migrations-immutable.test.js`. Không sửa migration 001–026.

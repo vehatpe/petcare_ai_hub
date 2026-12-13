@@ -78,7 +78,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   );
   const mkSvc = (id, providerId, extra = {}) => ({
     id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name: `Khám ${id}`,
-    priceVnd: 100000, unit: 'lượt', slotCapacity: 2, isSample: false, active: true, ...extra
+    priceVnd: 100000, unit: 'lượt', slotCapacity: 2, durationMinutes: 90, isSample: false, active: true, ...extra
   });
   state.services.push(
     mkSvc('x-sv-root', 'x-root', { priceVnd: 100000 }),
@@ -107,9 +107,9 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   }
   const tok = (u) => makeToken(u, app.config);
 
-  // vetA chỉ làm 08:30 vào thứ của ngày dV → các khung khác là vet_off
+  // vetA chỉ làm 07:00 vào thứ của ngày dV → các khung khác là vet_off
   const dV = d(6);
-  const put = await app.call('PUT', '/vet/schedule', { token: tok(vetA), body: { providerId: 'x-b1', custom: true, weekly: [{ weekday: weekdayOf(dV), slots: ['08:30'] }] } });
+  const put = await app.call('PUT', '/vet/schedule', { token: tok(vetA), body: { providerId: 'x-b1', custom: true, weekly: [{ weekday: weekdayOf(dV), slots: ['07:00'] }] } });
   assert.equal(put.status, 200);
 
   const newCust = async () => {
@@ -154,13 +154,13 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   // ---------- (b) nút + một lệnh options + một bảng mỗi lúc ----------
   await t.test('(b) nút chỉ ở lịch pending/confirmed; bấm → ĐÚNG MỘT GET transfer-options; mở bảng thứ hai đóng bảng thứ nhất', async () => {
     const c = await newCust();
-    const pend = await book(c, 'x-sv-root', d(3), '08:30');
-    const conf = await book(c, 'x-sv-root', d(4), '08:30');
+    const pend = await book(c, 'x-sv-root', d(3), '07:00');
+    const conf = await book(c, 'x-sv-root', d(4), '07:00');
     await confirm(conf);
-    const canc = await book(c, 'x-sv-root', d(5), '08:30');
+    const canc = await book(c, 'x-sv-root', d(5), '07:00');
     assert.equal((await app.call('PATCH', `/bookings/${canc.id}/cancel`, { token: c.token, body: {} })).status, 200);
-    const done = await book(c, 'x-sv-root', d(7), '08:30');
-    const noshow = await book(c, 'x-sv-root', d(8), '08:30');
+    const done = await book(c, 'x-sv-root', d(7), '07:00');
+    const noshow = await book(c, 'x-sv-root', d(8), '07:00');
     state.bookings.find((x) => x.id === done.id).status = 'completed';
     state.bookings.find((x) => x.id === noshow.id).status = 'no_show';
 
@@ -207,9 +207,11 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     await openPanel(page, bl.id);
     expectNoSubmit(page, 'Mỗi lịch chỉ được chuyển tối đa 2 lần.');
 
-    // too_late: lịch confirmed sát giờ (hôm nay 10:30, bây giờ 10:00)
+    // too_late: lịch confirmed sát giờ (hôm nay 10:00, bây giờ 10:00)
     const ct = await newCust();
-    const bt = await book(ct, 'x-sv-root', d(0), '10:30');
+    const bt = await book(ct, 'x-sv-root', d(0), '14:00');
+    // SLOT-0: không còn khung cách 10:00 đúng 30 phút; đưa lịch về giờ cũ 10:30 trên dữ liệu giả (lịch cũ vẫn tồn tại).
+    app.testHelpers.state.bookings.find((x) => x.id === bt.id).time = '10:30';
     await confirm(bt);
     page = await openDash(ct);
     await openPanel(page, bt.id);
@@ -286,10 +288,10 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     assert.ok(!h.includes('@') && !/\b09\d{8}\b/.test(h), 'không lộ email/SĐT');
     assert.ok(submitDisabled(page), 'chưa có giờ');
 
-    pickTime(page, '09:30');
+    pickTime(page, '08:30');
     assert.equal(submitDisabled(page), false, 'đủ dịch vụ + ngày + giờ → bật');
 
-    // chọn bác sĩ chỉ làm 08:30 → lưới theo bác sĩ, giờ 09:30 bị bỏ chọn, nút tắt lại
+    // chọn bác sĩ chỉ làm 07:00 → lưới theo bác sĩ, giờ 08:30 bị bỏ chọn, nút tắt lại
     pickVet(page, vetA.id);
     h = html(page);
     assert.ok(h.includes('Bác sĩ không làm việc'));
@@ -305,7 +307,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     assert.ok(!html(page).includes('Bác sĩ không làm việc'));
 
     // đổi chi nhánh → bỏ chọn dịch vụ và giờ
-    pickTime(page, '09:30');
+    pickTime(page, '08:30');
     assert.equal(submitDisabled(page), false);
     pickBranch(page, 'x-b2');
     h = html(page);
@@ -324,8 +326,8 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   // ---------- (e) gửi ----------
   await t.test('(e) hộp xác nhận thật (hủy → 0 lệnh gọi, bấm đúp chỉ một hộp); xác nhận → ĐÚNG MỘT POST {serviceId,date,time}; item thay bằng DTO mới, giữ vị trí', async () => {
     const c = await newCust();
-    const bA = await book(c, 'x-sv-root', d(4), '08:30'); // đứng đầu danh sách
-    const bB = await book(c, 'x-sv-root', d(9), '08:30'); // đứng sau; sau chuyển sẽ sớm hơn bA nhưng vị trí UI không đổi
+    const bA = await book(c, 'x-sv-root', d(4), '07:00'); // đứng đầu danh sách
+    const bB = await book(c, 'x-sv-root', d(9), '07:00'); // đứng sau; sau chuyển sẽ sớm hơn bA nhưng vị trí UI không đổi
     const page = await openDash(c);
     const posOf = (code) => html(page).indexOf(`Mã ${code}`);
     assert.ok(posOf(bA.code) < posOf(bB.code));
@@ -334,7 +336,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     await openPanel(page, bB.id);
     const dateS = d(2);
     await configure(page, { branch: 'x-b1', service: 'x-sv-b1', date: dateS });
-    pickTime(page, '10:30');
+    pickTime(page, '10:00');
     assert.equal(submitDisabled(page), false);
 
     submitClick(page);
@@ -342,7 +344,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     await page.settle(60);
     assert.equal(page.dialogs.length, 1, 'bấm đúp chỉ mở một hộp xác nhận');
     const text = page.dialogs[0]._subs.get('#confirmText').textContent;
-    for (const piece of ['Chi nhánh Một', 'Khám x-sv-b1', '10:30', '150.000', 'Lịch sẽ cần chi nhánh mới xác nhận lại']) assert.ok(text.includes(piece), `hộp xác nhận thiếu "${piece}": ${text}`);
+    for (const piece of ['Chi nhánh Một', 'Khám x-sv-b1', '10:00', '150.000', 'Lịch sẽ cần chi nhánh mới xác nhận lại']) assert.ok(text.includes(piece), `hộp xác nhận thiếu "${piece}": ${text}`);
     assert.equal(page.dialogs[0]._subs.get('[data-act="ok"]').textContent, 'Xác nhận chuyển');
     assert.equal(page.dialogs[0]._subs.get('[data-act="cancel"]').textContent, 'Giữ lịch hiện tại');
     pressDialog(page, 0, 'cancel');
@@ -358,14 +360,14 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     const posts = page.getCalls('POST', '/transfer-branch');
     assert.equal(posts.length, 1);
     assert.ok(posts[0].url.includes(`/bookings/${bB.id}/transfer-branch`));
-    assert.deepEqual(posts[0].body, { serviceId: 'x-sv-b1', date: dateS, time: '10:30' }, 'không có preferredVetId khi chưa chọn bác sĩ');
+    assert.deepEqual(posts[0].body, { serviceId: 'x-sv-b1', date: dateS, time: '10:00' }, 'không có preferredVetId khi chưa chọn bác sĩ');
 
     assert.equal(panelCount(page), 0, 'bảng đóng sau khi thành công');
     const card = cardOf(page, bB.code);
     assert.ok(card.includes('Khám x-sv-b1') && card.includes('Chi nhánh Một'), card.slice(0, 600));
     assert.ok(card.includes('Chờ xác nhận'), 'pending');
     assert.ok(card.includes('Đã chuyển từ Chuỗi Gốc'));
-    assert.ok(card.includes('10:30'));
+    assert.ok(card.includes('10:00'));
     assert.ok(toasts(page).includes('Đã chuyển lịch sang Chi nhánh Một. Chi nhánh sẽ xác nhận lại lịch của bạn.'), toasts(page));
     assert.ok(posOf(bA.code) < posOf(bB.code), 'vị trí trong danh sách giữ nguyên dù ngày đã sớm hơn');
     assert.equal(page.getCalls('GET', '/bookings?').length, listCallsBefore, 'không tải lại danh sách');
@@ -378,19 +380,19 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
 
   await t.test('(e) có chọn bác sĩ → body có preferredVetId', async () => {
     const c = await newCust();
-    const b = await book(c, 'x-sv-root', d(4), '16:30');
+    const b = await book(c, 'x-sv-root', d(4), '17:00');
     const page = await openDash(c);
     await openPanel(page, b.id);
     await configure(page, { branch: 'x-b1', service: 'x-sv-b1', date: d(5) });
     pickVet(page, vetB.id);
-    pickTime(page, '18:00');
+    pickTime(page, '17:00');
     submitClick(page);
     await page.settle(60);
     pressDialog(page, 0, 'ok');
     await page.settle(700);
     const posts = page.getCalls('POST', '/transfer-branch');
     assert.equal(posts.length, 1);
-    assert.deepEqual(posts[0].body, { serviceId: 'x-sv-b1', date: d(5), time: '18:00', preferredVetId: vetB.id });
+    assert.deepEqual(posts[0].body, { serviceId: 'x-sv-b1', date: d(5), time: '17:00', preferredVetId: vetB.id });
     assert.ok(cardOf(page, b.code).includes('Bác sĩ đề nghị: BS Hai'));
   });
 
@@ -398,16 +400,16 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   await t.test('(f) 409 kín chỗ: thông điệp server TRONG bảng, bảng không đóng, slots tải lại, giờ bị bỏ chọn, giữ chi nhánh/dịch vụ/ngày', async () => {
     const c = await newCust();
     const rival = await newCust();
-    const b = await book(c, 'x-sv-root', d(4), '19:30');
+    const b = await book(c, 'x-sv-root', d(4), '15:30');
     const page = await openDash(c);
     await openPanel(page, b.id);
     const dateF = d(7);
     await configure(page, { branch: 'x-b2', service: 'x-sv-b2', date: dateF });
-    pickTime(page, '18:00');
+    pickTime(page, '17:00');
     submitClick(page);
     await page.settle(60);
     // đối thủ giành khung 15:00 (sức chứa 1) trước khi khách xác nhận
-    await book(rival, 'x-sv-b2', dateF, '18:00');
+    await book(rival, 'x-sv-b2', dateF, '17:00');
     const slotsBefore = page.getCalls('GET', '/services/x-sv-b2/slots').length;
     pressDialog(page, 0, 'ok');
     await page.settle(800);
@@ -422,7 +424,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     assert.ok(/name="xfer-branch" value="x-b2"[^>]*checked/.test(h), 'giữ chi nhánh');
     assert.ok(/name="xfer-service" value="x-sv-b2"[^>]*checked/.test(h), 'giữ dịch vụ');
     assert.ok(h.includes(`value="${dateF}"`), 'giữ ngày');
-    assert.ok(/name="xfer-time" value="18:00"[^>]*disabled/.test(h) && h.includes('kín chỗ'), 'khung 15:00 giờ kín chỗ');
+    assert.ok(/name="xfer-time" value="17:00"[^>]*disabled/.test(h) && h.includes('Hết chỗ'), 'khung 17:00 hiện trạng thái Hết chỗ (SLOT-C)');
     assert.ok(submitDisabled(page));
     // lịch không bị đổi
     assert.equal((await bookingList(c)).find((x) => x.id === b.id).providerId, 'x-root');
@@ -431,7 +433,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   await t.test('(f) 409 vet_slot_taken (hai khách thật): thông điệp server, vets + slots tải lại, giờ bị bỏ, giữ bác sĩ', async () => {
     const c = await newCust();
     const rival = await newCust();
-    const b = await book(c, 'x-sv-root', d(4), '09:30');
+    const b = await book(c, 'x-sv-root', d(4), '08:30');
     const page = await openDash(c);
     await openPanel(page, b.id);
     const dateF = d(8);
@@ -446,7 +448,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     pressDialog(page, 0, 'ok');
     await page.settle(800);
 
-    const msg = 'Bác sĩ đã có lịch hẹn vào khung giờ này. Vui lòng chọn bác sĩ hoặc khung giờ khác.';
+    const msg = 'Bác sĩ đã kín khung giờ này, vui lòng chọn khung khác hoặc bác sĩ khác.';
     assert.equal(panelCount(page), 1);
     assert.ok(html(page).includes(msg), 'thông điệp server trong bảng');
     assert.ok(page.getCalls('GET', '/services/x-sv-b1/vets').length > vetsBefore, 'vets tải lại');
@@ -460,13 +462,13 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   await t.test('(f) 409 transfer_limit / not_transferable / transfer_too_late: thông điệp server + tải lại transfer-options', async () => {
     // transfer_limit: hai lần chuyển xảy ra ở kênh khác khi bảng đang mở
     const c = await newCust();
-    const b = await book(c, 'x-sv-root', d(4), '18:00');
+    const b = await book(c, 'x-sv-root', d(4), '17:00');
     let page = await openDash(c);
     await openPanel(page, b.id);
     await configure(page, { branch: 'x-b2', service: 'x-sv-b2', date: d(9) });
-    pickTime(page, '09:30');
-    assert.equal((await xferApi(c, b.id, { serviceId: 'x-sv-b1', date: d(4), time: '10:30' })).status, 200);
-    assert.equal((await xferApi(c, b.id, { serviceId: 'x-sv-b2', date: d(4), time: '19:30' })).status, 200);
+    pickTime(page, '08:30');
+    assert.equal((await xferApi(c, b.id, { serviceId: 'x-sv-b1', date: d(4), time: '10:00' })).status, 200);
+    assert.equal((await xferApi(c, b.id, { serviceId: 'x-sv-b2', date: d(4), time: '15:30' })).status, 200);
     const optsBefore = page.getCalls('GET', '/transfer-options').length;
     submitClick(page);
     await page.settle(60);
@@ -485,7 +487,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     page = await openDash(c2);
     await openPanel(page, b2.id);
     await configure(page, { branch: 'x-b2', service: 'x-sv-b2', date: d(10) });
-    pickTime(page, '09:30');
+    pickTime(page, '08:30');
     assert.equal((await app.call('PATCH', `/bookings/${b2.id}/cancel`, { token: c2.token, body: {} })).status, 200);
     submitClick(page);
     await page.settle(60);
@@ -502,7 +504,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     page = await openDash(c3);
     await openPanel(page, b3.id);
     await configure(page, { branch: 'x-b2', service: 'x-sv-b2', date: d(11) });
-    pickTime(page, '09:30');
+    pickTime(page, '08:30');
     const savedClock = app.clock.current;
     app.clock.current = new Date('2026-06-10T06:30:00.000Z'); // 13:30 giờ VN: còn 30 phút < cửa sổ hủy
     try {
@@ -519,11 +521,11 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
 
   await t.test('(f) 404: Toast, đóng bảng, danh sách tải lại từ trang đầu', async () => {
     const c = await newCust();
-    const b = await book(c, 'x-sv-root', d(4), '10:30');
+    const b = await book(c, 'x-sv-root', d(4), '10:00');
     const page = await openDash(c);
     await openPanel(page, b.id);
     await configure(page, { branch: 'x-b1', service: 'x-sv-b1', date: d(12) });
-    pickTime(page, '09:30');
+    pickTime(page, '08:30');
     const listBefore = page.getCalls('GET', '/bookings?').length;
     const svc = state.services.find((x) => x.id === 'x-sv-b1');
     svc.active = false; svc.isActive = false; // dịch vụ đích bị ngừng khi khách đang chọn
@@ -558,7 +560,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     await openPanel(page, b.id);
     await configure(page, { branch: 'x-b1', service: 'x-sv-b1', date: d(13) });
     pickVet(page, ghost);
-    pickTime(page, '18:00');
+    pickTime(page, '17:00');
     submitClick(page);
     await page.settle(60);
     pressDialog(page, 0, 'ok');
@@ -580,11 +582,11 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
       return null;
     };
     const c2 = await newCust();
-    const b2 = await book(c2, 'x-sv-root', d(4), '10:30');
+    const b2 = await book(c2, 'x-sv-root', d(4), '10:00');
     page = await openDash(c2, { fetchOverride: fetchOverride2 });
     await openPanel(page, b2.id);
     await configure(page, { branch: 'x-b2', service: 'x-sv-b2-spa', date: d(13) });
-    pickTime(page, '16:30');
+    pickTime(page, '17:00');
     submitClick(page);
     await page.settle(60);
     pressDialog(page, 0, 'ok');
@@ -598,7 +600,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   // ---------- (g) hiển thị sau chuyển ----------
   await t.test('(g) thẻ khách "Đã chuyển từ …"; provider đích thấy huy hiệu + "Cần xác nhận lại"; provider cũ không còn thấy lịch', async () => {
     const c = await newCust();
-    const b = await book(c, 'x-sv-root', d(4), '09:30');
+    const b = await book(c, 'x-sv-root', d(4), '08:30');
     await confirm(b);
     const dateG = d(6);
     const r = await xferApi(c, b.id, { serviceId: 'x-sv-b1', date: dateG, time: '14:00' });
@@ -634,7 +636,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   // ---------- (h) XSS ----------
   await t.test('(h) XSS: tên chi nhánh/dịch vụ/bác sĩ hiển thị thành chữ ở bảng, thẻ khách và thẻ provider', async () => {
     const c = await newCust();
-    const b = await book(c, 'x-sv-root', d(4), '16:30');
+    const b = await book(c, 'x-sv-root', d(4), '17:00');
     const page = await openDash(c);
     await openPanel(page, b.id);
     pickBranch(page, 'x-bx');

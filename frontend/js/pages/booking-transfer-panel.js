@@ -19,6 +19,16 @@
 
   const esc = Fmt.esc;
 
+  // R4: số điện thoại công khai của cơ sở. Chỉ thành liên kết `tel:` khi KHỚP NGUYÊN VĂN `+?` rồi 8-15 chữ số
+  // (không tự "làm sạch" chuỗi lạ); sai định dạng thì chỉ hiện chữ, không bao giờ vào `href`.
+  const TEL_RE = /^\+?\d{8,15}$/;
+  function callHtml(phone) {
+    const raw = typeof phone === 'string' ? phone.trim() : '';
+    if (!raw) return '';
+    const num = TEL_RE.test(raw) ? `<a href="tel:${esc(raw)}">${esc(raw)}</a>` : esc(raw);
+    return `<span class="booking-meta">Gọi cơ sở: ${num}</span>`;
+  }
+
   const TRANSFER_NOTE = 'Lịch sẽ chuyển về trạng thái chờ xác nhận tại chi nhánh mới.';
 
   /** Thông điệp theo `reason` do máy chủ trả khi transferable = false. */
@@ -35,7 +45,7 @@
   /** Nhãn lý do khung giờ không khả dụng (theo `reason` của máy chủ). */
   const SLOT_REASON_LABELS = {
     past: 'đã qua giờ',
-    full: 'kín chỗ',
+    full: 'Hết chỗ',
     closed: 'cơ sở không nhận lịch',
     day_off: 'cơ sở nghỉ'
   };
@@ -51,9 +61,21 @@
   const PAGE_STATUSES = ['pending', 'confirmed'];
   const SERVER_STATE_CODES = ['not_transferable', 'transfer_too_late', 'transfer_limit'];
 
-  function slotLabel(t) {
-    const h = Number(String(t).split(':')[0]);
-    return `${t} ${h < 12 ? 'Sáng' : h < 18 ? 'Chiều' : 'Tối'}`;
+  // SLOT-0: nhãn khung = giờ mở khung; nhóm Sáng/Chiều là tiêu đề nhóm (lưới 6 khung từ config/time-slots.js).
+  const TimeSlots = window.TimeSlots;
+  const slotLabel = (t) => String(t);
+  function groupedXferSlots(list, renderChip) {
+    let html = '';
+    let lastPeriod = '';
+    list.forEach((t) => {
+      const period = TimeSlots.periodOf(t.time);
+      if (period !== lastPeriod) {
+        html += `<p class="slot-group-title">${esc(TimeSlots.periodLabel(t.time))}</p>`;
+        lastPeriod = period;
+      }
+      html += renderChip(t);
+    });
+    return html;
   }
 
   const moneyPlain = (n) => `${new Intl.NumberFormat('vi-VN').format(Math.abs(n))}đ`;
@@ -454,11 +476,11 @@
           const anyFree = list.some((t) => t.available);
           const noteFound = list.find((t) => t && typeof t.note === 'string' && t.note.trim());
           const note = noteFound ? `<p class="form-alert form-alert-info" role="status">Ghi chú của cơ sở: ${esc(noteFound.note.trim())}</p>` : '';
-          inner = `${note}<div class="xfer-slots" role="radiogroup" aria-label="Khung giờ hẹn mới">${list.map((t) => `
+          inner = `${note}<div class="xfer-slots" role="radiogroup" aria-label="Khung giờ hẹn mới">${groupedXferSlots(list, (t) => `
             <label class="xfer-slot${t.time === st.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
               <input type="radio" name="xfer-time" value="${esc(t.time)}" class="visually-hidden" data-xfer-key="time:${esc(t.time)}"${t.time === st.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
               <span>${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}</span>
-            </label>`).join('')}</div>${anyFree ? '' : '<p class="form-hint">Ngày này không còn khung giờ trống. Vui lòng chọn ngày khác.</p>'}`;
+            </label>`)}</div>${anyFree ? '' : '<p class="form-hint">Ngày này không còn khung giờ trống. Vui lòng chọn ngày khác.</p>'}`;
         }
       }
       return `
@@ -507,6 +529,7 @@
       const serverError = st.error ? `<p class="form-alert form-alert-error xfer-alert" role="alert">${esc(st.error)}</p>` : '';
       if (!opts.transferable) {
         return `${open}${head}${serverError}<p class="form-alert form-alert-info xfer-alert" role="status">${esc(reasonMessage(opts.reason, opts.maxTransfers))}</p>
+          ${opts.reason === 'too_late' ? callHtml(opts.providerPhone) : ''}
           <div class="xfer-actions">${closeBtn}</div></div>`;
       }
 
@@ -536,5 +559,5 @@
     return { button, section, dismiss, isOpen: () => Boolean(st), isOpenFor: (id) => Boolean(st) && String(st.bookingId) === String(id) };
   }
 
-  window.BookingTransferPanel = { create, reasonMessage, priceDiffText };
+  window.BookingTransferPanel = { create, reasonMessage, priceDiffText, callHtml };
 })();

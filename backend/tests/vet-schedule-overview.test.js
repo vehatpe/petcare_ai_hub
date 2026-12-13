@@ -138,20 +138,20 @@ test('F-8 overview: thứ tự theo DecidedAt rồi ProviderId, ổn định gi�
 
 test('F-8 overview: custom true/false; weekly = lịch hiệu lực GIAO giờ mở cửa; openWeekly = giờ mở cửa', async (t) => {
   const { state, get } = await setup(t);
-  // Cơ sở X có lịch riêng: thứ Hai chỉ mở 08:30 và 09:30; các ngày khác đóng.
+  // Cơ sở X có lịch riêng: thứ Hai chỉ mở 07:00 và 08:30; các ngày khác đóng.
   state.providers.push(mkProvider('f8-x', 'Cơ sở X', { scheduleCustom: true }), mkProvider('f8-y', 'Cơ sở Y'));
   state.providerSchedules.push(
-    { providerId: 'f8-x', weekday: 1, slotTime: '08:30' },
-    { providerId: 'f8-x', weekday: 1, slotTime: '09:30' }
+    { providerId: 'f8-x', weekday: 1, slotTime: '07:00' },
+    { providerId: 'f8-x', weekday: 1, slotTime: '08:30' }
   );
   const vet = mkVet(6);
   state.users.push(vet);
-  // Tại X bác sĩ chọn lịch riêng: 08:30 (trong giờ mở), 14:00 (NGOÀI giờ mở), và thứ Ba 08:30 (cơ sở đóng cả ngày).
+  // Tại X bác sĩ chọn lịch riêng: 07:00 (trong giờ mở), 14:00 (NGOÀI giờ mở), và thứ Ba 07:00 (cơ sở đóng cả ngày).
   link(state, vet, 'f8-x', '2026-05-01T00:00:00.000Z', { scheduleCustom: true });
   state.vetSchedules.push(
     { vetId: vet.id, providerId: 'f8-x', weekday: 1, slotTime: '14:00' },
-    { vetId: vet.id, providerId: 'f8-x', weekday: 1, slotTime: '08:30' },
-    { vetId: vet.id, providerId: 'f8-x', weekday: 2, slotTime: '08:30' }
+    { vetId: vet.id, providerId: 'f8-x', weekday: 1, slotTime: '07:00' },
+    { vetId: vet.id, providerId: 'f8-x', weekday: 2, slotTime: '07:00' }
   );
   // Tại Y bác sĩ theo lịch cơ sở (Y mở đủ).
   link(state, vet, 'f8-y', '2026-05-02T00:00:00.000Z');
@@ -161,9 +161,9 @@ test('F-8 overview: custom true/false; weekly = lịch hiệu lực GIAO giờ m
   const [x, y] = res.data.facilities;
   assert.equal(x.providerId, 'f8-x');
   assert.equal(x.custom, true);
-  assert.deepEqual(day(x, 'openWeekly', 1), ['08:30', '09:30']);
+  assert.deepEqual(day(x, 'openWeekly', 1), ['07:00', '08:30']);
   assert.deepEqual(day(x, 'openWeekly', 2), []);
-  assert.deepEqual(day(x, 'weekly', 1), ['08:30'], 'ô 14:00 nằm ngoài giờ mở cửa KHÔNG được có trong weekly');
+  assert.deepEqual(day(x, 'weekly', 1), ['07:00'], 'ô 14:00 nằm ngoài giờ mở cửa KHÔNG được có trong weekly');
   assert.deepEqual(day(x, 'weekly', 2), [], 'cơ sở đóng cả ngày thứ Ba → weekly rỗng dù bác sĩ đã bật');
   assert.deepEqual(day(x, 'weekly', 3), []);
 
@@ -176,15 +176,15 @@ test('F-8 overview: custom true/false; weekly = lịch hiệu lực GIAO giờ m
 test('F-8 overview: theo lịch cơ sở (custom:false) tại cơ sở đóng một phần → weekly bằng đúng giờ mở cửa', async (t) => {
   const { state, get } = await setup(t);
   state.providers.push(mkProvider('f8-part', 'Chỉ mở sáng', { scheduleCustom: true }));
-  state.providerSchedules.push({ providerId: 'f8-part', weekday: 3, slotTime: '10:30' });
+  state.providerSchedules.push({ providerId: 'f8-part', weekday: 3, slotTime: '10:00' });
   const vet = mkVet(7);
   state.users.push(vet);
   link(state, vet, 'f8-part', '2026-05-01T00:00:00.000Z');
   const res = await get(vet);
   const f = res.data.facilities[0];
   assert.equal(f.custom, false);
-  assert.deepEqual(day(f, 'weekly', 3), ['10:30']);
-  assert.deepEqual(day(f, 'openWeekly', 3), ['10:30']);
+  assert.deepEqual(day(f, 'weekly', 3), ['10:00']);
+  assert.deepEqual(day(f, 'openWeekly', 3), ['10:00']);
   assert.deepEqual(day(f, 'weekly', 1), []);
 });
 
@@ -236,14 +236,14 @@ test('F-8 overview: absences chỉ có khoảng ngày + chế độ, không lý 
 test('F-8 overview: không lộ lịch/liên kết/lịch vắng của bác sĩ khác', async (t) => {
   const { state, get, today } = await setup(t);
   state.providers.push(mkProvider('f8-shared', 'Dùng chung', { scheduleCustom: true }), mkProvider('f8-only-other', 'Chỉ bác sĩ kia'));
-  state.providerSchedules.push({ providerId: 'f8-shared', weekday: 1, slotTime: '08:30' }, { providerId: 'f8-shared', weekday: 1, slotTime: '09:30' });
+  state.providerSchedules.push({ providerId: 'f8-shared', weekday: 1, slotTime: '07:00' }, { providerId: 'f8-shared', weekday: 1, slotTime: '08:30' });
   const me = mkVet(10);
   const other = mkVet(11);
   state.users.push(me, other);
   link(state, me, 'f8-shared', '2026-05-01T00:00:00.000Z');
   link(state, other, 'f8-shared', '2026-05-01T00:00:00.000Z', { scheduleCustom: true });
   link(state, other, 'f8-only-other', '2026-05-02T00:00:00.000Z');
-  state.vetSchedules.push({ vetId: other.id, providerId: 'f8-shared', weekday: 1, slotTime: '09:30' });
+  state.vetSchedules.push({ vetId: other.id, providerId: 'f8-shared', weekday: 1, slotTime: '08:30' });
   state.vetAbsences.push({ id: 'ab-other', vetId: other.id, from: addDays(today, 1), to: addDays(today, 1), mode: 'closed', slots: [], reason: SECRET_REASON });
 
   const res = await get(me);
@@ -251,7 +251,7 @@ test('F-8 overview: không lộ lịch/liên kết/lịch vắng của bác sĩ 
   assert.deepEqual(res.data.facilities.map((f) => f.providerId), ['f8-shared']);
   const shared = res.data.facilities[0];
   assert.equal(shared.custom, false, 'lịch riêng của bác sĩ khác không ảnh hưởng tôi');
-  assert.deepEqual(day(shared, 'weekly', 1), ['08:30', '09:30']);
+  assert.deepEqual(day(shared, 'weekly', 1), ['07:00', '08:30']);
   assert.deepEqual(res.data.absences, []);
   assert.ok(!JSON.stringify(res.body).includes('f8-only-other'));
 });
@@ -260,7 +260,7 @@ test('F-8 overview: số lời gọi model KHÔNG đổi giữa 1 và 3 cơ sở
   const { app, state, get } = await setup(t);
   const { callCounts, resetCallCounts } = app.testHelpers;
   state.providers.push(mkProvider('f8-n1', 'N1'), mkProvider('f8-n2', 'N2', { scheduleCustom: true }), mkProvider('f8-n3', 'N3'));
-  state.providerSchedules.push({ providerId: 'f8-n2', weekday: 1, slotTime: '08:30' });
+  state.providerSchedules.push({ providerId: 'f8-n2', weekday: 1, slotTime: '07:00' });
   const vet1 = mkVet(12);
   const vet3 = mkVet(13);
   state.users.push(vet1, vet3);
@@ -268,7 +268,7 @@ test('F-8 overview: số lời gọi model KHÔNG đổi giữa 1 và 3 cơ sở
   link(state, vet3, 'f8-n1', '2026-05-01T00:00:00.000Z');
   link(state, vet3, 'f8-n2', '2026-05-02T00:00:00.000Z', { scheduleCustom: true });
   link(state, vet3, 'f8-n3', '2026-05-03T00:00:00.000Z');
-  state.vetSchedules.push({ vetId: vet3.id, providerId: 'f8-n2', weekday: 1, slotTime: '08:30' });
+  state.vetSchedules.push({ vetId: vet3.id, providerId: 'f8-n2', weekday: 1, slotTime: '07:00' });
 
   const snapshot = () => ({ ...callCounts });
   resetCallCounts();
@@ -337,8 +337,8 @@ test('F-8 model vetSchedule.getForVetFacilities: 2 truy vấn, IN dựng @p0..@p
   const db = stubDb((text) => (/FROM dbo\.Vet_Facilities/.test(text)
     ? [{ ProviderId: 'p1', ScheduleCustom: true }, { ProviderId: 'p2', ScheduleCustom: false }, { ProviderId: 'p3', ScheduleCustom: true }]
     : [
-      { ProviderId: 'p1', Weekday: 1, SlotTime: '08:30' },
-      { ProviderId: 'p2', Weekday: 1, SlotTime: '09:30' }, // p2 không custom → bỏ
+      { ProviderId: 'p1', Weekday: 1, SlotTime: '07:00' },
+      { ProviderId: 'p2', Weekday: 1, SlotTime: '08:30' }, // p2 không custom → bỏ
       { ProviderId: 'p3', Weekday: 2, SlotTime: '14:00' }
     ]));
   const model = createVetScheduleModel(db);
@@ -353,7 +353,7 @@ test('F-8 model vetSchedule.getForVetFacilities: 2 truy vấn, IN dựng @p0..@p
     assert.deepEqual([c.params.p0[1], c.params.p1[1], c.params.p2[1]], ['p1', 'p2', 'p3']);
     assert.ok(!c.text.includes("'p1'") && !c.text.includes(uid(1)), 'không nối giá trị vào câu SQL');
   }
-  assert.deepEqual(map.get('p1'), { custom: true, weeklyRows: [{ Weekday: 1, SlotTime: '08:30' }] });
+  assert.deepEqual(map.get('p1'), { custom: true, weeklyRows: [{ Weekday: 1, SlotTime: '07:00' }] });
   assert.deepEqual(map.get('p2'), { custom: false, weeklyRows: [] });
   assert.deepEqual(map.get('p3'), { custom: true, weeklyRows: [{ Weekday: 2, SlotTime: '14:00' }] });
   assert.equal(map.has('p9'), false);
@@ -373,7 +373,7 @@ test('F-8 model vetSchedule.getForVetFacilities: không cơ sở custom → ch�
 test('F-8 model schedule.getForProviders: 2 truy vấn, IN dựng @p0..@pN, ProviderId bind VarChar(50)', async () => {
   const db = stubDb((text) => (/FROM dbo\.Providers/.test(text)
     ? [{ ProviderId: 'p1', ScheduleCustom: true }, { ProviderId: 'p2', ScheduleCustom: false }]
-    : [{ ProviderId: 'p1', Weekday: 3, SlotTime: '10:30' }, { ProviderId: 'p2', Weekday: 3, SlotTime: '08:30' }]));
+    : [{ ProviderId: 'p1', Weekday: 3, SlotTime: '10:00' }, { ProviderId: 'p2', Weekday: 3, SlotTime: '07:00' }]));
   const model = createScheduleModel(db);
   const map = await model.getForProviders(['p1', 'p2', 'p1'], '2026-06-10');
   assert.equal(db.calls.length, 2);
@@ -382,7 +382,7 @@ test('F-8 model schedule.getForProviders: 2 truy vấn, IN dựng @p0..@pN, Prov
     assert.deepEqual(Object.keys(c.params).sort(), ['p0', 'p1']);
     assert.deepEqual(c.params.p0[0], T.vstr(50));
   }
-  assert.deepEqual(map.get('p1'), { custom: true, weeklyRows: [{ Weekday: 3, SlotTime: '10:30' }] });
+  assert.deepEqual(map.get('p1'), { custom: true, weeklyRows: [{ Weekday: 3, SlotTime: '10:00' }] });
   assert.deepEqual(map.get('p2'), { custom: false, weeklyRows: [] });
   assert.equal((await model.getForProviders([])).size, 0);
 });

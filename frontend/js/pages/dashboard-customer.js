@@ -203,6 +203,20 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>`;
   }
 
+  const ETA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  /**
+   * SLOT-C: giờ dự kiến có mặt (ƯỚC TÍNH, máy chủ tính khi đọc). Giờ hẹn chính thức vẫn là mốc khung.
+   * Chỉ hiện khi máy chủ trả `etaTime` hợp lệ và lịch còn hiệu lực (không hiện cho lịch đã hủy/vắng/hoàn tất; lưu trú không có ETA).
+   */
+  function etaNote(b) {
+    if (!(b.status === 'pending' || b.status === 'confirmed')) return '';
+    if (typeof b.etaTime !== 'string' || !ETA_RE.test(b.etaTime)) return '';
+    return b.etaTime === b.time
+      ? '<p class="booking-meta">Đến đúng giờ khung</p>'
+      : `<p class="booking-meta">Khung ${esc(b.time)} · dự kiến có mặt ~${esc(b.etaTime)} (ước tính)</p>`;
+  }
+
   function bookingItem(b, noReveal) {
     const skipReveal = noReveal === undefined ? bookingsRevealed : noReveal;
     const d = Fmt.parseDate(b.date);
@@ -213,9 +227,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let cancelNote = '';
     if (cancelled) {
-      const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : 'Bạn đã hủy';
-      cancelNote = `<p class="booking-meta">${esc(byLabel)}${b.cancelReason ? `: ${esc(b.cancelReason)}` : ''}</p>`;
+      if (b.cancelledBy === 'system') {
+        // R3: hệ thống tự hủy vì cơ sở chưa xác nhận kịp (lý do cố định, không in thêm).
+        cancelNote = '<p class="booking-meta">Tự hủy: quá hạn xác nhận</p>';
+      } else {
+        const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : 'Bạn đã hủy';
+        cancelNote = `<p class="booking-meta">${esc(byLabel)}${b.cancelReason ? `: ${esc(b.cancelReason)}` : ''}</p>`;
+      }
     }
+
+    // R3: hạn cơ sở phải xác nhận (máy chủ tính, chỉ có khi lịch còn `pending`).
+    const expiresText = b.status === 'pending' && b.expiresAt ? Fmt.dateTime(b.expiresAt).replace(/\/\d{4}/, '') : '';
+    const expiryNote = expiresText
+      ? `<p class="booking-meta">Cơ sở cần xác nhận trước ${esc(expiresText)}</p>`
+      : '';
 
     const sampleNote = b.providerIsSample
       ? '<p class="booking-meta">Cơ sở minh họa — lịch chỉ để trải nghiệm, không được xác nhận</p>'
@@ -229,11 +254,20 @@ document.addEventListener('DOMContentLoaded', () => {
       ? `<p class="booking-meta">Bác sĩ đề nghị: ${esc(b.preferredVet.fullName || 'Không rõ tên')}</p>`
       : '';
 
+    // R1: chỉ hiện khi máy chủ báo thật sự đang chờ bác sĩ (đã xác nhận + dịch vụ y tế + chưa gắn bác sĩ).
+    const awaitingVetNote = b.awaitingVet
+      ? '<p class="booking-meta">Cơ sở đang sắp xếp bác sĩ cho lịch này.</p>'
+      : '';
+    const suspendedNote = b.facilitySuspended && (b.status === 'pending' || b.status === 'confirmed')
+      ? '<p class="booking-meta">Cơ sở tạm ngừng hoạt động — bạn có thể hủy lịch này.</p>'
+      : '';
+
     let actionHtml = '';
-    if (b.status === 'pending' || (b.status === 'confirmed' && canCancelConfirmed(b))) {
+    if (b.status === 'pending' || (b.status === 'confirmed' && (b.facilitySuspended || (canCancelConfirmed(b) && !b.cancelWindowClosed)))) {
       actionHtml = `<button type="button" class="btn btn-ghost btn-sm" data-cancel-booking="${esc(b.id)}">Hủy lịch</button>`;
     } else if (b.status === 'confirmed') {
-      actionHtml = '<span class="booking-meta">Lịch sát giờ hẹn, vui lòng liên hệ cơ sở</span>';
+      actionHtml = '<span class="booking-meta">Lịch sát giờ hẹn, vui lòng liên hệ cơ sở</span>'
+        + window.BookingTransferPanel.callHtml(b.provider && b.provider.phone); // R4: số công khai của cơ sở
     }
     if (b.status === 'pending' || b.status === 'confirmed') {
       actionHtml += transferPanel.button(b); // khả năng chuyển do máy chủ quyết khi khách bấm
@@ -248,9 +282,13 @@ document.addEventListener('DOMContentLoaded', () => {
         <div>
           <p class="booking-title">${esc(b.serviceName)}</p>
           <p class="booking-meta">${esc(b.petName)} · ${esc(Fmt.dateLong(b.date))} lúc ${esc(b.time)}</p>
+          ${etaNote(b)}
           <p class="booking-meta">${esc(b.providerName)}</p>
           ${transferredNote}
           ${prefVetNote}
+          ${awaitingVetNote}
+          ${suspendedNote}
+          ${expiryNote}
           ${sampleNote}
           ${cancelNote}
           <div class="booking-foot">
@@ -589,6 +627,17 @@ document.addEventListener('DOMContentLoaded', () => {
       refreshToday();
     } catch (err) {
       Toast.show({ title: 'Chưa hủy được lịch', message: err.message, type: 'danger' });
+      if (err && err.status === 409 && err.code === 'cancel_window') {
+        // R4: máy chủ quyết lịch đã sát giờ: hiện dòng "sát giờ" kèm nút gọi cơ sở trên chính thẻ (số từ envelope lỗi).
+        const item = bookingState.items.find((x) => x.id === cancelId);
+        if (item) {
+          item.cancelWindowClosed = true;
+          const phone = err.data && typeof err.data.providerPhone === 'string' ? err.data.providerPhone : null;
+          if (phone) item.provider = { ...(item.provider || {}), phone };
+          patchBookingItem(cancelId);
+        }
+        return;
+      }
       refreshBookings(); // trạng thái có thể đã đổi ở nơi khác: làm mới êm, không xóa danh sách
     }
   });

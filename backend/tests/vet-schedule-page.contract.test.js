@@ -77,8 +77,8 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
   const apv = await app.call('POST', `/provider/vet-links/${vetMulti.id}/approve`, { token: tok(prov2), body: {} });
   assert.equal(apv.status, 200);
 
-  // Lịch cơ sở 3: chỉ mở 08:30 vào thứ d1 (để có "Cơ sở đóng" và conflicts).
-  const facPut = await app.call('PUT', '/provider/schedule', { token: tok(prov3), body: { custom: true, weekly: [{ weekday: wd1, slots: ['08:30'] }] } });
+  // Lịch cơ sở 3: chỉ mở 07:00 vào thứ d1 (để có "Cơ sở đóng" và conflicts).
+  const facPut = await app.call('PUT', '/provider/schedule', { token: tok(prov3), body: { custom: true, weekly: [{ weekday: wd1, slots: ['07:00'] }] } });
   assert.equal(facPut.status, 200);
 
   const open = (u, extra = {}) => openPage(app, { html: 'vet-schedule.html', session: sess(u), now: NOW, ...extra });
@@ -113,7 +113,7 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
     const page = await open(vetFac3);
     const R = 'vetScheduleRoot';
     let html = page.el(R).innerHTML;
-    assert.ok(html.includes('Cơ sở mở 1/8 khung'));
+    assert.ok(html.includes('Cơ sở mở 1/6 khung'));
     assert.ok(html.includes('Cơ sở đóng'));
     assert.ok(page.el(R).innerHTML.includes('disabled'), 'Lưu lịch vô hiệu khi chưa đổi');
     page.fire(R, 'change', { name: 'vetScheduleMode', value: 'custom' });
@@ -123,17 +123,17 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
 
     // Bỏ hết / Chọn hết một ngày
     page.click(R, 'clear-row', { weekday: String(wd1) });
-    assert.ok(page.el(R).innerHTML.includes('Làm 0/8 khung'));
+    assert.ok(page.el(R).innerHTML.includes('Làm 0/6 khung'));
     page.click(R, 'select-row', { weekday: String(wd1) });
-    assert.ok(page.el(R).innerHTML.includes('Làm 8/8 khung'));
+    assert.ok(page.el(R).innerHTML.includes('Làm 6/6 khung'));
 
-    // Áp dụng cho tất cả: nguồn = ngày wd1 chỉ còn 08:30
+    // Áp dụng cho tất cả: nguồn = ngày wd1 chỉ còn 07:00
     page.click(R, 'clear-row', { weekday: String(wd1) });
-    page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: String(wd1), slot: '08:30' }, checked: true });
-    assert.ok(page.el(R).innerHTML.includes('Làm 1/8 khung'));
+    page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: String(wd1), slot: '07:00' }, checked: true });
+    assert.ok(page.el(R).innerHTML.includes('Làm 1/6 khung'));
     page.fire(R, 'change', { id: 'vsCopySource', value: String(wd1) });
     page.click(R, 'apply-all');
-    assert.equal((page.el(R).innerHTML.match(/Làm 1\/8 khung/g) || []).length, 7);
+    assert.equal((page.el(R).innerHTML.match(/Làm 1\/6 khung/g) || []).length, 7);
 
     // Thêm khung 14:00 vào ngày wd1 → cơ sở đóng khung đó → conflict
     page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: String(wd1), slot: '14:00' }, checked: true });
@@ -145,7 +145,7 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
     assert.equal(puts[0].body.providerId, 'p-vp-3');
     assert.equal(puts[0].body.custom, true);
     assert.equal(puts[0].body.weekly.length, 7);
-    assert.deepEqual(puts[0].body.weekly.find((w) => w.weekday === wd1).slots, ['08:30', '14:00']);
+    assert.deepEqual(puts[0].body.weekly.find((w) => w.weekday === wd1).slots, ['07:00', '14:00']);
     html = page.el(R).innerHTML;
     assert.ok(html.includes('Các khung này cơ sở đang đóng nên khách chưa đặt được'));
     assert.ok(html.includes('14:00'));
@@ -252,7 +252,7 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
     const dAff = addDays(today, 5);
     const book = await app.call('POST', '/bookings', {
       token: cust.token,
-      body: { petId: pet.id, serviceId: 's-vp-1', date: dAff, time: '08:30', preferredVetId: vetAbs.id }
+      body: { petId: pet.id, serviceId: 's-vp-1', date: dAff, time: '07:00', preferredVetId: vetAbs.id }
     });
     assert.equal(book.status, 201, JSON.stringify(book.body));
     const page = await open(vetAbs);

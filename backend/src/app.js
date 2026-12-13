@@ -24,11 +24,12 @@ const { createStorageService } = require('./services/storage.service');
 const { createVetDocumentService } = require('./services/vet-document.service');
 const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
 const { createNotificationService } = require('./services/notification.service');
+const { createMailer } = require('./services/mailer');
 
 /**
- * @param {{models:object, config:object, ai:{embed:Function, generate:Function}, storageService?:object, clock?:()=>Date, logger?:object}} deps
+ * @param {{models:object, config:object, ai:{embed:Function, generate:Function}, storageService?:object, mailer?:{send:Function}, clock?:()=>Date, logger?:object}} deps
  */
-function createApp({ models, config, ai, storageService, clock = () => new Date(), logger = console }) {
+function createApp({ models, config, ai, storageService, mailer, clock = () => new Date(), logger = console }) {
   const app = express();
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy);
@@ -38,7 +39,9 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        // R5: KHÔNG 'unsafe-inline'. Frontend không còn style=""/<style>/setAttribute('style') (check-frontend-csp.js khóa lại);
+        // gán qua CSSOM (el.style.x = ..., style.setProperty) vẫn được phép. Không có thư viện bên thứ ba nhúng style động.
+        styleSrc: ["'self'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://images.unsplash.com', 'https://res.cloudinary.com'],
         connectSrc: ["'self'"],
@@ -53,7 +56,9 @@ function createApp({ models, config, ai, storageService, clock = () => new Date(
   app.use(express.json({ limit: '100kb' }));
 
   const resolvedStorage = storageService || createStorageService({ config });
-  const deps = { models, config, clock, storageService: resolvedStorage, logger };
+  // R2A: cổng gửi email (mặc định tắt → chỉ ghi "mail_skipped"); test truyền bản giả qua tham số `mailer`.
+  const resolvedMailer = mailer || createMailer({ config, logger });
+  const deps = { models, config, clock, storageService: resolvedStorage, logger, mailer: resolvedMailer };
   // Thông báo trong ứng dụng: dựng TRƯỚC mọi service nghiệp vụ để chúng nhận qua DI (thiếu thì no-op).
   const notificationService = createNotificationService(deps);
   deps.notificationService = notificationService;

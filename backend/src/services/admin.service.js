@@ -1,12 +1,17 @@
 'use strict';
 const { notFound, conflict, validation, forbidden, AppError, DuplicateError } = require('../utils/errors');
-const { parsePagination } = require('../utils/pagination');
+const { parsePagination, buildMeta } = require('../utils/pagination');
+const { VALID_BOOKING_STATUSES } = require('../utils/booking-state');
 const { nowInTz, isValidYmd } = require('../utils/time');
 const { parseLegalField } = require('../utils/validators');
 const { licenseStatus, isExpiredAt } = require('../utils/vet-license');
 const { createVetDocumentService } = require('./vet-document.service');
+const bcrypt = require('bcryptjs');
 const { createSafeNotifier } = require('../utils/safe-notifier');
-const { NOTIFICATION_TYPES: NT, formatDate } = require('../utils/notification-types');
+const { createSafeMail } = require('../utils/safe-mail');
+const emailTemplates = require('../utils/email-templates');
+const { generateTempPassword } = require('../utils/temp-password');
+const { NOTIFICATION_TYPES: NT, formatDate, formatWhen, MAX_WHEN_LIST } = require('../utils/notification-types');
 
 /**
  * Tạo slug từ orgName:
@@ -51,9 +56,53 @@ const MIME_TO_EXT = {
   'image/jpeg': 'jpg'
 };
 
-function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null }) {
+function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null, mailer = null }) {
   const notifier = createSafeNotifier({ models, notificationService });
+  const safeMail = createSafeMail({ mailer, logger });
+  /**
+   * R2A (sau commit, best-effort): email quyết định duyệt/từ chối hồ sơ — kênh DUY NHẤT tới được người chưa đăng nhập được
+   * (chuông thông báo không tới). Không gửi cho tài khoản đã bị khóa; KHÔNG đưa lý do từ chối (do admin gõ tay) vào email.
+   */
+  async function emailAccountDecision(userId, role, kind) {
+    if (!safeMail.enabled) return;
+    try {
+      const u = await models.users.findById(userId);
+      if (!u || !u.email || u.status === 'disabled') return;
+      safeMail.dispatch(kind, () => ({ to: u.email, ...emailTemplates[kind]({ appBaseUrl: config.mail?.appBaseUrl, role }) }));
+    } catch (_) {
+      // best-effort: không ghi địa chỉ/nội dung vào log (quy tắc 14b)
+    }
+  }
   const adminModel = models.admin;
+  /**
+   * R1 (sau commit, best-effort theo F6): báo khách có lịch pending/confirmed từ hôm nay trở đi tại cơ sở vừa bị khóa.
+   * MỘT truy vấn gom (không N+1), một thông báo/khách (tối đa 3 mốc + "và N lịch khác"), không nêu lý do khóa.
+   * dedupeKey = facility_suspended:<providerId>:<mốc giây của lần khóa>. Cơ sở không có lịch -> không thông báo.
+   */
+  async function notifyFacilitySuspended(providerId, stampSec) {
+    const today = nowInTz(clock(), config.timezone).date;
+    const rows = await models.bookings.listUpcomingCustomersByProvider(providerId, today);
+    if (!rows.length) return;
+    const byOwner = new Map();
+    for (const r of rows) {
+      if (!byOwner.has(r.ownerId)) byOwner.set(r.ownerId, []);
+      byOwner.get(r.ownerId).push(r);
+    }
+    for (const [ownerId, list] of byOwner) {
+      await notifier.send([ownerId], {
+        type: NT.BOOKING_FACILITY_SUSPENDED,
+        params: {
+          audience: 'customer',
+          providerId,
+          providerName: list[0].providerName || 'Cơ sở',
+          whenList: list.slice(0, MAX_WHEN_LIST).map((r) => formatWhen(r.date, r.time)),
+          moreCount: Math.max(0, list.length - MAX_WHEN_LIST)
+        },
+        dedupeKey: `facility_suspended:${providerId}:${stampSec}`
+      });
+    }
+  }
+
   const vetDocs = vetDocumentService || createVetDocumentService({ models, storageService, clock, logger });
 
   return {
@@ -113,7 +162,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
     },
 
     async approve(adminId, userId, { area } = {}) {
-      return adminModel.transaction(async (tx) => {
+      const approved = await adminModel.transaction(async (tx) => {
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần duyệt.');
 
@@ -229,6 +278,8 @@ function createAdminService({ models, config, storageService, clock = () => new 
           approvedAt
         };
       });
+      await emailAccountDecision(userId, approved.role, 'accountApproved');
+      return approved;
     },
 
     async reject(adminId, userId, { reason } = {}) {
@@ -282,6 +333,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
           logger?.warn?.('vet_docs_purge_failed');
         }
       }
+      await emailAccountDecision(userId, rejectedVet ? 'vet' : 'provider', 'accountRejected');
       return result;
     },
 
@@ -290,7 +342,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
         throw forbidden('Quản trị viên không thể tự khóa tài khoản của chính mình.');
       }
 
-      return adminModel.transaction(async (tx) => {
+      let suspendedProviderId = null;
+      const result = await adminModel.transaction(async (tx) => {
+        suspendedProviderId = null;
         const user = await adminModel.getUserForUpdate(tx, userId);
         if (!user) throw notFound('Không tìm thấy người dùng cần khóa.');
 
@@ -308,7 +362,10 @@ function createAdminService({ models, config, storageService, clock = () => new 
         await adminModel.updateUserStatus(tx, userId, 'disabled', true);
 
         if (user.role === 'provider' && user.providerId) {
+          // Chỉ thông báo khi cơ sở THỰC SỰ chuyển từ hoạt động sang bị khóa (tài khoản thứ hai của cùng cơ sở không báo lại).
+          const wasActive = await adminModel.isProviderActive(tx, user.providerId);
           await adminModel.disableProviderAndVets(tx, user.providerId);
+          suspendedProviderId = wasActive ? user.providerId : null;
         }
 
         await adminModel.logAudit(tx, {
@@ -324,6 +381,11 @@ function createAdminService({ models, config, storageService, clock = () => new 
           status: 'disabled'
         };
       });
+      if (suspendedProviderId) {
+        const stampSec = Math.floor(clock().getTime() / 1000);
+        await notifier.guard(() => notifyFacilitySuspended(suspendedProviderId, stampSec));
+      }
+      return result;
     },
 
     async enable(adminId, userId) {
@@ -376,6 +438,41 @@ function createAdminService({ models, config, storageService, clock = () => new 
         ...counts,
         rag: { requireApproved: Boolean(config.rag.requireApproved) }
       };
+    },
+
+    /**
+     * R2A — dự phòng khi chưa có SMTP: admin đặt MẬT KHẨU TẠM cho người dùng đang hoạt động.
+     * Sinh 12 ký tự ngẫu nhiên (CSPRNG), băm bcrypt, bật mustChangePassword, thu hồi mọi phiên cũ (TokenVersion + 1),
+     * vô hiệu hóa các liên kết đặt lại mật khẩu còn hiệu lực, ghi AuditLog (KHÔNG ghi mật khẩu).
+     * Mật khẩu tạm được trả ĐÚNG MỘT LẦN trong phản hồi này. Không áp dụng cho chính admin gọi hay bất kỳ admin nào.
+     */
+    async setTempPassword(adminId, userId) {
+      if (String(adminId).toLowerCase() === String(userId).toLowerCase()) {
+        throw forbidden('Quản trị viên không thể tự đặt mật khẩu tạm cho chính mình. Hãy dùng chức năng đổi mật khẩu.');
+      }
+      const temporaryPassword = generateTempPassword(12);
+      const passwordHash = await bcrypt.hash(temporaryPassword, config.bcryptCost);
+      const now = clock().toISOString();
+      await adminModel.transaction(async (tx) => {
+        const user = await adminModel.getUserForUpdate(tx, userId);
+        if (!user) throw notFound('Không tìm thấy người dùng.');
+        if (user.role === 'admin') {
+          throw forbidden('Không thể đặt mật khẩu tạm cho tài khoản quản trị viên.');
+        }
+        if (user.status !== 'active') {
+          throw conflict('Chỉ có thể đặt mật khẩu tạm cho tài khoản đang hoạt động (active).', undefined, 'not_active');
+        }
+        await models.users.updatePassword(userId, passwordHash, true, tx);
+        if (models.passwordResets) await models.passwordResets.invalidateOpenForUser(tx, userId, now);
+        await adminModel.logAudit(tx, {
+          actorUserId: adminId,
+          action: 'temp_password_set',
+          targetType: 'user',
+          targetId: userId,
+          detail: JSON.stringify({ role: user.role })
+        });
+      });
+      return { id: userId, temporaryPassword, mustChangePassword: true };
     },
 
     async setProviderParent(actorUser, id, input = {}) {
@@ -450,6 +547,54 @@ function createAdminService({ models, config, storageService, clock = () => new 
       }
       if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại bộ lọc.', errors);
       return adminModel.listProviders({ q, chain, page, limit });
+    },
+
+    /**
+     * R5 Việc 3 — GET /admin/bookings (chỉ đọc). `limit` bị chặn ở 50 (parsePagination). Không trả email/SĐT khách,
+     * ghi chú của khách hay lý do hủy do người dùng gõ (xem mapAdminBooking). Không ghi AuditLog cho danh sách.
+     */
+    async listBookings(query = {}) {
+      const { page, limit, offset } = parsePagination(query, { defaultLimit: 20, maxLimit: 50 });
+      const errors = {};
+      const text = (v) => (typeof v === 'string' ? v.trim() : v);
+      const filters = {};
+      const status = text(query.status);
+      if (status !== undefined && status !== '') {
+        if (typeof status !== 'string' || !VALID_BOOKING_STATUSES.has(status)) errors.status = 'Trạng thái lịch hẹn không hợp lệ.';
+        else filters.status = status;
+      }
+      const providerId = text(query.providerId);
+      if (providerId !== undefined && providerId !== '') {
+        if (typeof providerId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,49}$/.test(providerId)) errors.providerId = 'Mã cơ sở không hợp lệ.';
+        else filters.providerId = providerId;
+      }
+      for (const key of ['from', 'to']) {
+        const v = text(query[key]);
+        if (v === undefined || v === '') continue;
+        if (typeof v !== 'string' || !isValidYmd(v)) errors[key] = 'Ngày không hợp lệ (YYYY-MM-DD).';
+        else filters[key] = v;
+      }
+      if (filters.from && filters.to && filters.from > filters.to) errors.to = 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.';
+      const q = text(query.q);
+      if (q !== undefined && q !== '') {
+        if (typeof q !== 'string') errors.q = 'Từ khóa tìm kiếm không hợp lệ.';
+        else if (q.length > 100) errors.q = 'Từ khóa tìm kiếm tối đa 100 ký tự.';
+        else filters.q = q;
+      }
+      if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại bộ lọc.', errors);
+      const { rows, total } = await models.bookings.listForAdmin(filters, { offset, limit });
+      return { items: rows, meta: buildMeta({ page, limit, total }) };
+    },
+
+    /**
+     * R5 Việc 3 — GET /admin/bookings/:id. Mỗi lần xem ghi AuditLog (id admin + id lịch, `detail` = null, không nội dung).
+     * Ghi nhật ký TRƯỚC khi trả dữ liệu: ghi lỗi thì không trả chi tiết (không có lượt xem nào thiếu dấu vết).
+     */
+    async getBooking(adminId, bookingId) {
+      const booking = await models.bookings.getForAdmin(bookingId);
+      if (!booking) throw notFound('Không tìm thấy lịch hẹn.');
+      await models.audit.log({ actorUserId: adminId, action: 'admin_booking_view', targetType: 'booking', targetId: booking.id, detail: null });
+      return { booking };
     },
 
     async listProviderBranches(id) {
