@@ -213,7 +213,9 @@ async function run() {
       assert.equal(s1.status, 200, JSON.stringify(s1.body));
       assert.equal(s1.data.custom, false);
       assert.equal(s1.data.weekly.length, 7);
-      assert.ok(s1.data.weekly.every((d) => d.slots.length === 8));
+      // SLOT-0 (migration 026): lưới giờ hiện tại là 6 khung x 90 phút (backend/src/utils/time-slots.js
+      // TIME_SLOTS). 8 là lưới CŨ trước migration 026, chỉ còn dùng để đọc dữ liệu cũ.
+      assert.ok(s1.data.weekly.every((d) => d.slots.length === 6));
       assert.ok(!JSON.stringify(s1.body).includes('reason'));
       // custom=true ở cơ sở 2 → chỉ khung đã chọn; cơ sở 1 (chính) không bị ảnh hưởng
       const put = await api('PUT', '/vet/schedule', { token: tok.vet, body: { providerId: pChild, custom: true, weekly: [{ weekday: 2, slots: ['08:30'] }] } });

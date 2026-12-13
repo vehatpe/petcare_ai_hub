@@ -106,7 +106,10 @@ async function run() {
     custB: mk('cb', 'customer', null, 6)
   };
   const userIds = Object.values(users).map((u) => u.id);
-  const T = ['07:00', '07:00', '10:00', '14:00', '15:30', '17:00']; // SLOT-0: lưới 6 khung
+  // SLOT-0: lưới 6 khung. T[0] và T[1] PHẢI khác nhau — nhiều bước dùng chúng như hai khung giờ
+  // khác nhau của CÙNG một lịch/thú cưng (ví dụ chuyển từ T[0] sang T[1]); trùng giờ sẽ tự đụng
+  // UX_Bookings_Pet_Slot (pet_clash) của chính nó.
+  const T = ['07:00', '08:30', '10:00', '14:00', '15:30', '17:00'];
   const todayYmd = nowInTz(new Date(), config.timezone).date;
   const day = (n) => addDaysYmd(todayYmd, n);
 
