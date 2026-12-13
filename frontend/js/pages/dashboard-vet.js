@@ -27,6 +27,34 @@ document.addEventListener('DOMContentLoaded', () => {
     return `<div><dt>${esc(label)}</dt><dd>${inner}</dd></div>`;
   }
 
+  const ETA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  /** SLOT-C: "Khung 08:30 · thứ tự #2 · dự kiến ~08:45 (ước tính)"; chỉ hiện phần máy chủ có trả, chỉ cho lịch còn hiệu lực. */
+  function slotLine(b) {
+    if (!(b.status === 'pending' || b.status === 'confirmed')) return '';
+    const parts = [`Khung ${esc(b.time)}`];
+    if (Number.isInteger(b.queueOrder) && b.queueOrder > 0) parts.push(`thứ tự #${esc(String(b.queueOrder))}`);
+    if (typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) parts.push(`dự kiến ~${esc(b.etaTime)} (ước tính)`);
+    return parts.length > 1 ? parts.join(' · ') : '';
+  }
+
+  const orderKey = (b) => (Number.isInteger(b.queueOrder) && b.queueOrder > 0 ? b.queueOrder : Number.MAX_SAFE_INTEGER);
+
+  /** Cùng khung (cùng ngày + giờ, liền nhau) xếp theo `queueOrder`; giữa các khung giữ thứ tự máy chủ. */
+  function sortWithinSlot(list) {
+    const out = [];
+    let i = 0;
+    while (i < list.length) {
+      let j = i + 1;
+      while (j < list.length && list[j].date === list[i].date && list[j].time === list[i].time) j += 1;
+      list.slice(i, j).map((b, k) => ({ b, k }))
+        .sort((x, y) => orderKey(x.b) - orderKey(y.b) || x.k - y.k)
+        .forEach((x) => out.push(x.b));
+      i = j;
+    }
+    return out;
+  }
+
   function renderUpcomingItem(b) {
     const species = b.petSpecies ? ` (${PetService.speciesLabel(b.petSpecies)})` : '';
     const statusText = STATUS_LABEL[b.status] || b.status;
@@ -37,6 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <span class="vet-booking-date">${esc(b.date)} · ${esc(b.time)}</span>
             <span class="badge">${esc(statusText)}</span>
           </div>
+          ${slotLine(b) ? `<div class="vet-booking-pet">${slotLine(b)}</div>` : ''}
           <div class="vet-booking-service">${esc(b.serviceName)}</div>
           <div class="vet-booking-pet">${esc(b.petName)}${esc(species)}</div>
         </div>
@@ -98,7 +127,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const t = b.today || {};
     const rec = data.records || {};
     const needsRecord = Number(b.needsRecord || 0);
-    const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
+    const upcoming = sortWithinSlot(Array.isArray(data.upcoming) ? data.upcoming : []);
     const todayLink = `vet-bookings.html?date=${today}`;
 
     // Nhắc liên kết CHỈ khi thật sự chưa có liên kết active nào.

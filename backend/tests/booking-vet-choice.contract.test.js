@@ -244,40 +244,54 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     assert.ok(html.includes('Khách chọn bác sĩ:') && html.includes('BS Ba'));
     assert.ok(html.includes('Cần gán bác sĩ'));
     page.click('providerBookingList', 'assign-vet', { id: idOf(x1) });
+    await page.settle(300);
     const modal = page.modals()[0];
     assert.ok(modal, 'hộp Gán phải mở');
     assert.ok(modal._html.includes(`value="${vetC.id}" selected`));
     modal.querySelector('[data-modal-cancel]').fire('click');
   });
 
-  await t.test('(g) 409 vet_slot_taken / vet_unavailable hiện thông điệp trong hộp, hộp không đóng', async () => {
-    const page = await openProv();
-    // vetC đang giữ 08:30 ngày dP (lịch x1) → gán x3 cho vetC: vet_slot_taken
+  await t.test('(g) 409 vet_slot_taken / vet_unavailable: thông điệp trong hộp, nạp lại danh sách, hộp không đóng (SLOT-C 3b)', async () => {
+    // Danh sách "cũ" (canAssign=true) ở lần nạp đầu để mô phỏng bác sĩ vừa kín/vắng giữa lúc mở hộp và bấm Lưu.
+    const staleFirst = (vet) => {
+      let served = false;
+      return async (method, url) => {
+        if (method === 'GET' && /\/assignable-vets/.test(url) && !served) {
+          served = true;
+          return new Response(JSON.stringify({ success: true, data: [{ vetId: vet.id, fullName: vet.fullName, remainingMinutes: 90, canAssign: true }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return null;
+      };
+    };
+    const openProvStale = (vet) => openPage(app, { html: 'provider-bookings.html', session: provSession, now: NOW, search: `?from=${today}&to=${addDays(today, 10)}`, fetchOverride: staleFirst(vet) });
+
+    // vetC đang giữ 08:30 ngày dP (lịch x1, 90 phút) → gán x3 cho vetC: vet_slot_taken
+    let page = await openProvStale(vetC);
     page.click('providerBookingList', 'assign-vet', { id: idOf(x3) });
+    await page.settle(300);
     let modal = page.modals()[0];
     modal.querySelector('#assignVetSelect').value = vetC.id;
+    const loadsBefore = page.getCalls('GET', '/assignable-vets').length;
     modal.querySelector('[data-modal-confirm]').fire('click');
-    await page.settle(300);
-    const err1 = modal.querySelector('[data-modal-error]');
-    assert.equal(err1.hidden, false);
-    const replay1 = await app.call('PATCH', `/bookings/${idOf(x3)}/vet`, { token: provSession.token, body: { vetId: vetC.id } });
-    assert.equal(replay1.status, 409);
-    assert.equal(err1.textContent, replay1.message, 'thông điệp phải là của server');
+    await page.settle(500);
+    assert.ok(modal._html.includes('Bác sĩ vừa kín khung giờ, vui lòng chọn lại'), modal._html);
+    assert.ok(page.getCalls('GET', '/assignable-vets').length > loadsBefore, 'phải nạp lại danh sách');
     assert.equal(modal.removed, false, 'hộp không được đóng');
+    assert.ok(/<option value="[^"]+" disabled>[^<]*Không đủ thời gian/.test(modal._html), 'danh sách mới: bác sĩ kín bị disabled kèm chữ');
     modal.querySelector('[data-modal-cancel]').fire('click');
 
-    // vetC vắng cả ngày dP → x4 gán vetC: vet_unavailable
+    // vetC vắng cả ngày dP → x4 gán vetC: vet_unavailable (thông điệp của máy chủ + nạp lại)
     assert.equal((await app.call('POST', '/vet/absences', { token: tok(vetC), body: { mode: 'closed', from: dP, to: dP } })).status, 201);
+    page = await openProvStale(vetC);
     page.click('providerBookingList', 'assign-vet', { id: idOf(x4) });
+    await page.settle(300);
     modal = page.modals()[0];
     modal.querySelector('#assignVetSelect').value = vetC.id;
     modal.querySelector('[data-modal-confirm]').fire('click');
-    await page.settle(300);
-    const err2 = modal.querySelector('[data-modal-error]');
-    assert.equal(err2.hidden, false);
+    await page.settle(500);
     const replay2 = await app.call('PATCH', `/bookings/${idOf(x4)}/vet`, { token: provSession.token, body: { vetId: vetC.id } });
     assert.equal(replay2.status, 409);
-    assert.equal(err2.textContent, replay2.message, 'thông điệp phải là của server');
+    assert.ok(modal._html.includes(replay2.message.replace(/&/g, '&amp;')), 'thông điệp phải là của máy chủ');
     assert.equal(modal.removed, false);
     modal.querySelector('[data-modal-cancel]').fire('click');
   });

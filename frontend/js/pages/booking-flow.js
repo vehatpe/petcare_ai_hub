@@ -160,7 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const SLOT_REASON_LABELS = {
     past: 'đã qua giờ',
-    full: 'kín chỗ',
+    full: 'Hết chỗ',
     closed: 'cơ sở không nhận lịch',
     day_off: 'cơ sở nghỉ'
   };
@@ -183,10 +183,34 @@ document.addEventListener('DOMContentLoaded', () => {
     return v ? (v.slots || []) : slots;
   }
 
+  // SLOT-C: thời lượng dịch vụ đang chọn (phút) và số phút còn lại của khung (chỉ khi máy chủ trả; lưu trú không có).
+  const isMinutes = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  function serviceDuration() {
+    const s = serviceById(state.serviceId);
+    const n = s ? Number(s.durationMinutes) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  /**
+   * Khung còn nhận được dịch vụ đang chọn? Máy chủ quyết (`available`); phía khách chỉ chặn thêm khi số phút còn lại
+   * RÕ RÀNG nhỏ hơn thời lượng dịch vụ (không tự suy diễn khi máy chủ không trả `remainingMinutes`).
+   */
+  function slotOpen(t) {
+    if (!t.available) return false;
+    const need = serviceDuration();
+    return !(isMinutes(t.remainingMinutes) && need !== null && t.remainingMinutes < need);
+  }
+
   function slotNoteText(t) {
-    if (t.available) return '';
+    if (slotOpen(t)) return '';
+    if (t.available) return SLOT_REASON_LABELS.full; // còn khung nhưng không đủ phút cho dịch vụ này
     if (selectedVet()) return VET_SLOT_REASON_LABELS[t.reason] || 'kín';
     return SLOT_REASON_LABELS[t.reason] || 'kín';
+  }
+
+  /** "Còn ~N phút" chỉ khi khung còn nhận được dịch vụ và máy chủ có trả số phút; không bao giờ hiện số quầy. */
+  function slotRemainingText(t) {
+    return slotOpen(t) && isMinutes(t.remainingMinutes) ? `Còn ~${t.remainingMinutes} phút` : '';
   }
 
   function getSlotsNote() {
@@ -220,18 +244,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const list = currentSlots();
     if (!list.length) { slotsEl.innerHTML = '<p class="form-hint">Dịch vụ này chưa mở khung giờ cho ngày đã chọn.</p>'; return; }
-    if (state.time && !list.some((t) => t.time === state.time && t.available)) {
+    if (state.time && !list.some((t) => t.time === state.time && slotOpen(t))) {
       state.time = null;
       showMessage('Khung giờ đã chọn không còn khả dụng. Vui lòng chọn khung giờ khác.');
     }
-    const anyFree = list.some((t) => t.available);
+    const anyFree = list.some((t) => slotOpen(t));
     const note = getSlotsNote();
     const noteBanner = note ? `<p class="form-alert" role="status">Ghi chú của cơ sở: ${esc(note)}</p>` : '';
-    slotsEl.innerHTML = noteBanner + groupedSlotsHtml(list, (t) => `
-      <label class="time-slot-chip${t.time === state.time ? ' selected' : ''}${t.available ? '' : ' is-disabled'}">
-        <input type="radio" name="time" value="${esc(t.time)}" class="visually-hidden"${t.time === state.time ? ' checked' : ''}${t.available ? '' : ' disabled'}>
-        ${esc(slotLabel(t.time))}${t.available ? '' : ` <span class="slot-note">· ${esc(slotNoteText(t))}</span>`}
-      </label>`) + (anyFree ? '' : `<p class="form-hint">${esc(noFreeSlotsMessage())}</p>`);
+    slotsEl.innerHTML = noteBanner + groupedSlotsHtml(list, (t) => {
+      const open = slotOpen(t);
+      const sub = open ? slotRemainingText(t) : slotNoteText(t);
+      return `
+      <label class="time-slot-chip${t.time === state.time ? ' selected' : ''}${open ? '' : ' is-disabled'}">
+        <input type="radio" name="time" value="${esc(t.time)}" class="visually-hidden"${t.time === state.time ? ' checked' : ''}${open ? '' : ' disabled'}>
+        ${esc(slotLabel(t.time))}${sub ? ` <span class="slot-note">· ${esc(sub)}</span>` : ''}
+      </label>`;
+    }) + (anyFree ? '' : `<p class="form-hint">${esc(noFreeSlotsMessage())}</p>`);
   }
 
   async function loadSlots() {
@@ -406,6 +434,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const vetHint = document.getElementById('summaryVetHint');
     if (vetHint) vetHint.hidden = !(chosen && vetChoiceVisible());
     document.getElementById('summaryDateTime').textContent = `${Fmt.dateLong(state.date)} lúc ${state.time}`;
+    // SLOT-C: thời lượng dịch vụ (không áp dụng cho lưu trú). Giờ dự kiến có mặt chỉ có SAU khi đặt (máy chủ chưa tính được trước đó).
+    const durRow = document.getElementById('summaryDurationRow');
+    const durLine = document.getElementById('summaryDuration');
+    const dur = service && service.category !== 'hotel' ? serviceDuration() : null;
+    if (durRow) durRow.hidden = dur === null;
+    if (durLine) durLine.textContent = dur === null ? '' : `${dur} phút`;
     document.getElementById('summaryTotal').textContent = service ? `${Fmt.vnd(service.priceVnd)} / ${service.unit}` : '';
     const needHealth = requiresHealthScreening(service);
     if (hscrBox) hscrBox.hidden = !needHealth;
@@ -521,11 +555,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  const ETA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  /** Dòng thời lượng + giờ dự kiến có mặt sau khi đặt (chỉ khi máy chủ trả; luôn ghi rõ "dự kiến" và "(ước tính)"). */
+  function scheduleNoteHtml(b) {
+    const service = serviceById(state.serviceId);
+    const parts = [];
+    const dur = Number(b.durationMinutes);
+    if (service && service.category !== 'hotel' && Number.isFinite(dur) && dur > 0) parts.push(`<p>Thời lượng: <strong>${esc(String(dur))} phút</strong>.</p>`);
+    const live = b.status === 'pending' || b.status === 'confirmed';
+    if (live && typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) {
+      parts.push(b.etaTime === b.time
+        ? '<p>Đến đúng giờ khung.</p>'
+        : `<p>Dự kiến có mặt khoảng <strong>${esc(b.etaTime)}</strong> (ước tính). Giờ hẹn chính thức vẫn là khung <strong>${esc(b.time)}</strong>.</p>`);
+    }
+    return parts.join('');
+  }
+
   function showConfirmation(b) {
     card.innerHTML = `
       <div class="booking-done" role="status">
         <h2 tabindex="-1" id="doneTitle">Đã ghi nhận yêu cầu đặt lịch</h2>
         <p>Mã lịch hẹn <strong>${esc(b.code || b.id)}</strong> cho <strong>${esc(b.petName)}</strong> tại <strong>${esc(b.providerName)}</strong>, ${esc(Fmt.dateLong(b.date))} lúc <strong>${esc(b.time)}</strong>.</p>
+        ${scheduleNoteHtml(b)}
         <p>Trạng thái hiện tại: <strong>${esc(BookingService.STATUS[b.status].label)}</strong>. Cơ sở sẽ xác nhận lại với bạn qua số điện thoại đã đăng ký.</p>
         <div class="booking-done-actions">
           <a href="customer-dashboard.html" class="btn btn-primary">Xem lịch hẹn của tôi</a>

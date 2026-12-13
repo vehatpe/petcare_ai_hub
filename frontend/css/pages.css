@@ -340,6 +340,11 @@
   border-color: var(--color-dark-forest);
 }
 
+/* SLOT-C: chữ "Còn ~N phút" trên khung đang chọn kế thừa màu chữ của khung (không thêm màu mới). */
+.time-slot-chip.selected .slot-note {
+  color: inherit;
+}
+
 /* Booking: radio-backed selection cards (keyboard + screen reader friendly) */
 .booking-section {
   padding-bottom: 70px;

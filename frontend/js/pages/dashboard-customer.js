@@ -203,6 +203,20 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>`;
   }
 
+  const ETA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  /**
+   * SLOT-C: giờ dự kiến có mặt (ƯỚC TÍNH, máy chủ tính khi đọc). Giờ hẹn chính thức vẫn là mốc khung.
+   * Chỉ hiện khi máy chủ trả `etaTime` hợp lệ và lịch còn hiệu lực (không hiện cho lịch đã hủy/vắng/hoàn tất; lưu trú không có ETA).
+   */
+  function etaNote(b) {
+    if (!(b.status === 'pending' || b.status === 'confirmed')) return '';
+    if (typeof b.etaTime !== 'string' || !ETA_RE.test(b.etaTime)) return '';
+    return b.etaTime === b.time
+      ? '<p class="booking-meta">Đến đúng giờ khung</p>'
+      : `<p class="booking-meta">Khung ${esc(b.time)} · dự kiến có mặt ~${esc(b.etaTime)} (ước tính)</p>`;
+  }
+
   function bookingItem(b, noReveal) {
     const skipReveal = noReveal === undefined ? bookingsRevealed : noReveal;
     const d = Fmt.parseDate(b.date);
@@ -268,6 +282,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div>
           <p class="booking-title">${esc(b.serviceName)}</p>
           <p class="booking-meta">${esc(b.petName)} · ${esc(Fmt.dateLong(b.date))} lúc ${esc(b.time)}</p>
+          ${etaNote(b)}
           <p class="booking-meta">${esc(b.providerName)}</p>
           ${transferredNote}
           ${prefVetNote}
