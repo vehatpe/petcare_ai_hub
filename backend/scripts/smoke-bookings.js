@@ -146,8 +146,8 @@ async function run() {
       .input('id', sql.VarChar(50), svcId)
       .input('pid', sql.VarChar(50), provAId)
       .query(`
-        INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive)
-        VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke Gốc', 200000, N'lần', 3, 1);
+        INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive)
+        VALUES (@id, @pid, 'medical', N'Khám & điều trị', N'Khám Smoke Gốc', 200000, N'lần', 3, 90, 1);
       `);
     record('1. Provider A service seeded', true, `id=${svcId}`);
 

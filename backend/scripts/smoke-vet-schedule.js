@@ -97,10 +97,10 @@ async function run() {
       ('${p2Id}', N'Smoke B2 Clinic 2', 'clinic', N'Q2', 1, 0);
     `);
     await pool.request().query(`
-      INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, IsActive) VALUES
-      ('${s1Id}', '${p1Id}', 'medical', N'Khám', N'Khám tổng quát B2', 200000, N'lần', 3, 1),
-      ('${s1bId}', '${p1Id}', 'medical', N'Khám', N'Khám bổ sung B2', 150000, N'lần', 3, 1),
-      ('${s2Id}', '${p2Id}', 'medical', N'Khám', N'Khám P2 B2', 200000, N'lần', 3, 1);
+      INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive) VALUES
+      ('${s1Id}', '${p1Id}', 'medical', N'Khám', N'Khám tổng quát B2', 200000, N'lần', 3, 90, 1),
+      ('${s1bId}', '${p1Id}', 'medical', N'Khám', N'Khám bổ sung B2', 150000, N'lần', 3, 90, 1),
+      ('${s2Id}', '${p2Id}', 'medical', N'Khám', N'Khám P2 B2', 200000, N'lần', 3, 90, 1);
     `);
     await pool.request().query(`
       INSERT INTO dbo.Users (UserId, Email, Phone, PasswordHash, Role, Status, FullName, ProviderId) VALUES
