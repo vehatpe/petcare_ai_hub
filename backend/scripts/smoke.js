@@ -103,7 +103,9 @@ async function main() {
     const slotsRes = await api('GET', `/services/${targetService.id}/slots?date=${testDate}`);
     record(
       '2. GET /services/:id/slots',
-      slotsRes.status === 200 && Array.isArray(slotsRes.body.data) && slotsRes.body.data.length === 8,
+      // SLOT-0 (migration 026): lưới giờ hiện tại là 6 khung x 90 phút (xem backend/src/utils/time-slots.js
+      // TIME_SLOTS). 8 là lưới CŨ trước migration 026 và không còn dùng để nhận đặt lịch mới.
+      slotsRes.status === 200 && Array.isArray(slotsRes.body.data) && slotsRes.body.data.length === 6,
       `Date ${testDate}: ${slotsRes.body.data?.length || 0} slots returned`
     );
 
@@ -263,39 +265,48 @@ async function main() {
     );
 
     // 11. ERROR BRANCH: Slot capacity full -> 409 conflict
-    // Query actual slotCapacity from catalog
-    // In database, services have default SlotCapacity = 3.
-    // Create pets and book until capacity is reached, then next must fail with 409.
-    // SLOT-B: khung được lấp đầy theo PHÚT (SlotCapacity × 90 phút / thời lượng dịch vụ), không còn là 3 lịch cố định.
-    const capSlotInfo = (await api('GET', `/services/${targetService.id}/slots?date=${testDate}`)).body.data.find((s) => s.time === '17:00');
-    const capNeeded = Number.isFinite(Number(capSlotInfo?.remainingMinutes)) && Number(targetService.durationMinutes) > 0
-      ? Math.ceil(Number(capSlotInfo.remainingMinutes) / Number(targetService.durationMinutes))
-      : 3; // dịch vụ lưu trú (không tính phút) vẫn theo SlotCapacity mặc định 3
-    const capacityPets = [];
-    for (let i = 1; i <= capNeeded; i++) {
+    // SLOT-B: khung được lấp đầy theo PHÚT. Với dịch vụ "medical" không chọn bác sĩ, ngân sách thật sự bị chặn bởi
+    // CẢ hai: làn dịch vụ (SlotCapacity × 90 phút) LẪN quỹ chung các bác sĩ đủ điều kiện của cơ sở (decideBooking,
+    // xem backend/src/utils/slot-budget.js) — cái nào hẹp hơn quyết định trước. `remainingMinutes` của
+    // GET /services/:id/slots chỉ phản ánh làn dịch vụ, không phản ánh quỹ bác sĩ, nên KHÔNG dùng nó để đoán
+    // trước số lịch cần đặt. Thay vào đó: đặt liên tục (mỗi lần một thú cưng mới) tới khi server tự trả 409,
+    // rồi xác nhận lịch kế tiếp cũng bị từ chối — đúng với hành vi thật bất kể ngân sách nào chặn trước.
+    const capTime = '17:00';
+    // Tài khoản chỉ được giữ tối đa MAX_PETS=10 thú cưng (pet.service.js); pet1/pet2 đã dùng 2 suất. Xóa pet ngay
+    // sau khi đặt lịch xong (như vòng lặp 4b phía trên) để không đụng trần đó — xóa pet KHÔNG xóa lịch hẹn vừa
+    // tạo (Bookings.PetId chỉ SET NULL, không cascade), nên lịch vẫn tiếp tục chiếm đúng ngân sách khung giờ.
+    const MAX_CAP_ATTEMPTS = 20; // đủ lớn hơn mọi SlotCapacity/ngân sách hợp lý trong seed, tránh vòng lặp vô hạn
+    let capBooked = 0;
+    let filledByCode = null;
+    for (let i = 1; i <= MAX_CAP_ATTEMPTS; i++) {
       const p = await api('POST', '/pets', {
         token,
         body: { name: `CapPet${i}`, species: 'cat', sex: 'female', birthDate: '2024-01-01' }
       });
-      if (p.body.data?.id) {
-        createdPetIds.push(p.body.data.id);
-        capacityPets.push(p.body.data.id);
-      }
-    }
-
-    const capTime = '17:00';
-    let capBooked = 0;
-    for (const pid of capacityPets) {
+      if (!p.body.data?.id) { filledByCode = `pet_create_failed:${p.status}`; break; }
+      const capPetId = p.body.data.id;
       const bRes = await api('POST', '/bookings', {
         token,
         // healthDeclaration: dịch vụ grooming/hotel bắt buộc khai báo sức khỏe (nếu thiếu -> 422)
-        body: { petId: pid, serviceId: targetService.id, date: testDate, time: capTime, healthDeclaration: true }
+        body: { petId: capPetId, serviceId: targetService.id, date: testDate, time: capTime, healthDeclaration: true }
       });
-      if (bRes.body.data?.id) { createdBookingIds.push(bRes.body.data.id); capBooked += 1; }
+      if (bRes.body.data?.id) {
+        createdBookingIds.push(bRes.body.data.id);
+        capBooked += 1;
+        await api('DELETE', `/pets/${capPetId}`, { token }); // giải phóng suất pet, giữ nguyên lịch đã đặt
+        continue;
+      }
+      createdPetIds.push(capPetId); // chưa đặt được lịch -> để cleanup cuối cùng xóa theo userId
+      filledByCode = bRes.body.code;
+      break;
     }
-    record(`11-setup. filled slot capacity (${capNeeded} bookings)`, capBooked === capNeeded, `${capBooked}/${capNeeded} booked, ${capacityPets.length}/${capNeeded} pets created`);
+    record(
+      `11-setup. filled slot capacity (${capBooked} bookings until rejected)`,
+      filledByCode === 'conflict' && capBooked > 0,
+      `${capBooked} booked trước khi bị từ chối, lý do: ${filledByCode}`
+    );
 
-    // Now slot is full. Next booking with Pet 1 must return 409 conflict (full)
+    // Now slot is full. Next booking with Pet 1 must also return 409 conflict (full)
     const bookFullRes = await api('POST', '/bookings', {
       token,
       body: {

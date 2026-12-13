@@ -68,6 +68,11 @@ async function run() {
   const prov1Id = crypto.randomUUID();
   const prov2Id = crypto.randomUUID();
   const vetId = crypto.randomUUID();
+  // (e) cần MỘT bác sĩ thứ hai đủ điều kiện ở cùng cơ sở: từ khi có kiểm tra "quỹ chung" (pool) cho lịch
+  // "cơ sở tự sắp xếp" (không chọn bác sĩ), nếu cơ sở chỉ có một bác sĩ và bác sĩ đó đã kín chỗ thì NGAY LÚC
+  // TẠO lịch đã bị từ chối ('full'), không đợi tới lúc gán bác sĩ cụ thể. Có vetId2 (còn trống) thì quỹ chung
+  // vẫn còn chỗ lúc tạo bNoVet; xung đột chỉ lộ ra khi cơ sở cố gán đích danh vetId (đã kín) cho nó.
+  const vetId2 = crypto.randomUUID();
   const cust1Id = crypto.randomUUID();
   const cust2Id = crypto.randomUUID();
   const pet1Id = crypto.randomUUID();
@@ -76,7 +81,7 @@ async function run() {
   const vetOvId = crypto.randomUUID();
   const pOv1Id = `smk-f8-a-${tag}`;
   const pOv2Id = `smk-f8-b-${tag}`;
-  const createdUserIds = [prov1Id, prov2Id, vetId, cust1Id, cust2Id, vetOvId];
+  const createdUserIds = [prov1Id, prov2Id, vetId, vetId2, cust1Id, cust2Id, vetOvId];
   const createdBookingIds = [];
 
   try {
@@ -107,11 +112,14 @@ async function run() {
       ('${prov1Id}', 'smk-b2-p1-${tag}@test.local', '09${String(Date.now()).slice(-7)}0', '${pwHash}', 'provider', 'active', N'Provider 1', '${p1Id}'),
       ('${prov2Id}', 'smk-b2-p2-${tag}@test.local', '09${String(Date.now()).slice(-7)}1', '${pwHash}', 'provider', 'active', N'Provider 2', '${p2Id}'),
       ('${vetId}',   'smk-b2-v-${tag}@test.local', '09${String(Date.now()).slice(-7)}2',  '${pwHash}', 'vet',      'active', N'BS Smoke B2', '${p1Id}'),
+      ('${vetId2}',  'smk-b2-v2-${tag}@test.local', '09${String(Date.now()).slice(-7)}5', '${pwHash}', 'vet',      'active', N'BS Smoke B2 Phu', '${p1Id}'),
       ('${cust1Id}', 'smk-b2-c1-${tag}@test.local', '09${String(Date.now()).slice(-7)}3', '${pwHash}', 'customer', 'active', N'Khách 1', NULL),
       ('${cust2Id}', 'smk-b2-c2-${tag}@test.local', '09${String(Date.now()).slice(-7)}4', '${pwHash}', 'customer', 'active', N'Khách 2', NULL);
     `);
     await pool.request().query(`
-      INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status) VALUES ('${vetId}', '${p1Id}', 'active');
+      INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status) VALUES
+      ('${vetId}', '${p1Id}', 'active'),
+      ('${vetId2}', '${p1Id}', 'active');
     `);
     await pool.request().query(`
       INSERT INTO dbo.Pets (PetId, OwnerId, Name, Species, Sex, BirthDate) VALUES
@@ -310,8 +318,9 @@ async function run() {
     assert.deepEqual(wdSlots(ovA, 'openWeekly'), ['07:00', '08:30']);
     assert.deepEqual(wdSlots(ovA, 'weekly'), ['07:00'], 'ô 14:00 ngoài giờ mở cửa phải bị loại khỏi weekly');
     assert.equal(ovB.custom, false);
-    assert.equal(wdSlots(ovB, 'weekly').length, 8);
-    assert.equal(wdSlots(ovB, 'openWeekly').length, 8);
+    // SLOT-0 (migration 026): lưới giờ hiện tại là 6 khung x 90 phút, không phải 8 (lưới cũ).
+    assert.equal(wdSlots(ovB, 'weekly').length, 6);
+    assert.equal(wdSlots(ovB, 'openWeekly').length, 6);
     assert.equal(ovA.weekly.length, 7);
     assert.equal(ovA.isPrimary, false, 'bác sĩ độc lập không có cơ sở chính');
 
@@ -362,7 +371,7 @@ async function run() {
     await pool.request().query(`DELETE FROM dbo.Vet_Absences WHERE VetId = '${vetId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Schedules WHERE VetId = '${vetId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Documents WHERE VetId = '${vetId}';`);
-    await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId = '${vetId}';`);
+    await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId IN ('${vetId}', '${vetId2}');`);
     await pool.request().query(`DELETE FROM dbo.Vet_AbsenceSlots WHERE AbsenceId IN (SELECT AbsenceId FROM dbo.Vet_Absences WHERE VetId = '${vetOvId}');`);
     await pool.request().query(`DELETE FROM dbo.Vet_Absences WHERE VetId = '${vetOvId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Schedules WHERE VetId = '${vetOvId}';`);

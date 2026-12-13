@@ -388,7 +388,10 @@ async function run() {
       `);
     const tokenAdmin = (await api('POST', '/auth/login', { body: { identifier: adminEmail, password: 'SmokePass123!' } })).data.token;
 
-    const fl1 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '15:30' } })).data;
+    // 15:30 đang bị `bkPend` (tạo ở bước "(b) Pending booking" phía trên) giữ cho CÙNG petId và chưa từng được
+    // hủy/dời đi, nên petId không thể đặt lại đúng giờ đó (UX_Bookings_Pet_Slot sẽ từ chối hợp lệ với pet_clash).
+    // Dùng 07:00: đã được giải phóng từ bước 6 (bk1 bị dời về ngày hôm qua để test complete).
+    const fl1 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '07:00' } })).data;
     const fl2 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '17:00' } })).data;
     const fl3 = (await api('POST', '/bookings', { token: tokenCust, body: { petId, serviceId: svcId, date: tomorrowYmd, time: '14:00' } })).data;
     const cf1 = await api('PATCH', `/bookings/${fl1.id}/confirm`, { token: tokenPA });
