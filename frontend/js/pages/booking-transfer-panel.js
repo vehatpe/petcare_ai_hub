@@ -45,7 +45,7 @@
   /** Nhãn lý do khung giờ không khả dụng (theo `reason` của máy chủ). */
   const SLOT_REASON_LABELS = {
     past: 'đã qua giờ',
-    full: 'kín chỗ',
+    full: 'Hết chỗ',
     closed: 'cơ sở không nhận lịch',
     day_off: 'cơ sở nghỉ'
   };

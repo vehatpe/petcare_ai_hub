@@ -291,6 +291,7 @@ async function openPage(app, { html, session, search = '', hash = '', now, fetch
 
   return {
     el, fire, click, settle, calls, openedTabs, navigations, historyCalls, clipboardWrites, scrollCalls, win: windowObj, document, store, dialogs, toastTitles, toastMessages, modals,
+    bodyKids: () => kids.filter((k) => !k.removed),
     getCalls: (method, part) => calls.filter((c) => (!method || c.method === method) && (!part || c.url.includes(part)))
   };
 }

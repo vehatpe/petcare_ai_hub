@@ -424,7 +424,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
     assert.ok(/name="xfer-branch" value="x-b2"[^>]*checked/.test(h), 'giữ chi nhánh');
     assert.ok(/name="xfer-service" value="x-sv-b2"[^>]*checked/.test(h), 'giữ dịch vụ');
     assert.ok(h.includes(`value="${dateF}"`), 'giữ ngày');
-    assert.ok(/name="xfer-time" value="17:00"[^>]*disabled/.test(h) && h.includes('kín chỗ'), 'khung 17:00 kín chỗ');
+    assert.ok(/name="xfer-time" value="17:00"[^>]*disabled/.test(h) && h.includes('Hết chỗ'), 'khung 17:00 hiện trạng thái Hết chỗ (SLOT-C)');
     assert.ok(submitDisabled(page));
     // lịch không bị đổi
     assert.equal((await bookingList(c)).find((x) => x.id === b.id).providerId, 'x-root');

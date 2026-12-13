@@ -142,6 +142,35 @@
       return query;
     }
 
+
+    const ETA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+    /** SLOT-C: "Khung 08:30 · thứ tự #2 · dự kiến ~08:45 (ước tính)"; chỉ hiện phần máy chủ có trả, chỉ cho lịch còn hiệu lực. */
+    function slotLine(b) {
+      if (!(b.status === 'pending' || b.status === 'confirmed')) return '';
+      const parts = [`Khung ${esc(b.time)}`];
+      if (Number.isInteger(b.queueOrder) && b.queueOrder > 0) parts.push(`thứ tự #${esc(String(b.queueOrder))}`);
+      if (typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) parts.push(`dự kiến ~${esc(b.etaTime)} (ước tính)`);
+      return parts.length > 1 ? parts.join(' · ') : '';
+    }
+
+    const orderKey = (b) => (Number.isInteger(b.queueOrder) && b.queueOrder > 0 ? b.queueOrder : Number.MAX_SAFE_INTEGER);
+
+    /** Cùng khung (cùng ngày + giờ, liền nhau) xếp theo `queueOrder`; giữa các khung giữ thứ tự máy chủ. */
+    function sortWithinSlot(list) {
+      const out = [];
+      let i = 0;
+      while (i < list.length) {
+        let j = i + 1;
+        while (j < list.length && list[j].date === list[i].date && list[j].time === list[i].time) j += 1;
+        list.slice(i, j).map((b, k) => ({ b, k }))
+          .sort((x, y) => orderKey(x.b) - orderKey(y.b) || x.k - y.k)
+          .forEach((x) => out.push(x.b));
+        i = j;
+      }
+      return out;
+    }
+
     function renderItem(b) {
       const st = (window.BookingService && BookingService.STATUS[b.status]) || {
         label: b.status || 'Chờ xử lý',
@@ -167,6 +196,7 @@
               <a href="vet-booking.html?id=${encodeURIComponent(b.id)}">${esc(b.serviceName || 'Dịch vụ khám')}</a>
             </p>
             ${timeDateLine ? `<p class="booking-when">${timeDateLine}</p>` : ''}
+            ${slotLine(b) ? `<p class="booking-meta">${slotLine(b)}</p>` : ''}
             <p class="booking-meta">${petInfo}${ownerInfo ? ` · ${ownerInfo}` : ''}</p>
             <div class="booking-foot">
               <span class="badge ${st.badge}">${esc(st.label)}</span>
@@ -184,7 +214,7 @@
 
     function renderList(payload) {
       const { data, meta } = payload && !Array.isArray(payload) ? payload : { data: payload, meta: null };
-      const items = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+      const items = sortWithinSlot(Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []));
       currentMeta = meta || { page: currentPage, limit: 20, total: items.length, totalPages: 1 };
       updateInfo(currentMeta.total);
       if (!items.length) {

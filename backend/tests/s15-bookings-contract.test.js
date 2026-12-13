@@ -254,6 +254,7 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
       Api: {
         get: async (url, _query, opts) => {
           if (url === '/provider/profile') return { isActive: true };
+          if (url.includes('/assignable-vets')) return [{ vetId, fullName: 'BS. Minh S15', remainingMinutes: 90, canAssign: true }];
           if (url.startsWith('/provider/vets')) return { vets: [{ id: vetId, fullName: 'BS. Minh S15', status: 'active' }] };
           if (url.startsWith('/provider/bookings')) {
             if (opts && opts.withMeta) {
@@ -295,8 +296,9 @@ test('S15 Contract: Customer bookings, Provider bookings, and Header nav', async
     });
     const modalEl = (document.body._children || []).pop();
     assert.ok(modalEl, 'assign-vet modal must be appended to body');
+    await new Promise((r) => setTimeout(r, 30)); // SLOT-C: danh sách bác sĩ nạp bất đồng bộ từ assignable-vets
     assert.ok(
-      modalEl.innerHTML.includes(`<option value="${vetId}" selected>BS. Minh S15</option>`),
+      modalEl.innerHTML.includes(`<option value="${vetId}" selected>BS. Minh S15 — còn 90 phút</option>`),
       'assign-vet modal must preselect current vet.id'
     );
 
