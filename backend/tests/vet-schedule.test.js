@@ -41,7 +41,7 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   const { app, state, config } = createTestApp({ clock: () => fixedNow });
   const api = (method, path, body, token) => request(app, method, `/api/v1${path}`, body, token);
   const mkProvider = (id, name, isSample = false) => ({ id, name, area: 'Quận 1', type: 'clinic', isActive: true, isSample });
-  const mkService = (id, providerId, name) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, isSample: false, active: true });
+  const mkService = (id, providerId, name) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, durationMinutes: 90, isSample: false, active: true });
   state.providers.push(mkProvider('p-b2-1', 'Clinic 1'), mkProvider('p-b2-2', 'Clinic 2'), mkProvider('p-b2-sample', 'Sample', true));
   state.services.push(
     mkService('s-b2-1', 'p-b2-1', 'Kham 1'), mkService('s-b2-1b', 'p-b2-1', 'Spa 1'),

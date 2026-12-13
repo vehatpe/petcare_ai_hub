@@ -25,7 +25,7 @@ async function setupEnv(clockFn) {
     const providerId = login.data.user.providerId;
     const svc = await app.call('POST', '/provider/services', {
       token,
-      body: { name: `Khám ${n}`, category: 'medical', priceVnd: 150000, unit: 'lượt khám', slotCapacity: 1 }
+      body: { name: `Khám ${n}`, category: 'medical', priceVnd: 150000, unit: 'lượt khám', slotCapacity: 1, durationMinutes: 90 }
     });
     assert.equal(svc.status, 201);
     return { token, userId: login.data.user.id, providerId, serviceId: svc.data.id };

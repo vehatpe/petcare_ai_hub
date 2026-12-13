@@ -101,7 +101,8 @@ test('bookings', async (t) => {
   });
 
   await t.test('capacity: full slot -> 409; other slot ok; slots endpoint shows unavailable', async () => {
-    // medical-general capacity = 2; one live booking at 06-12 14:00 (petA); add petA2
+    // medical-general capacity = 2; SLOT-B: một lịch chiếm trọn một làn 90 phút (đặt thời lượng 90 để khung đầy sau 2 lịch như trước)
+    app.testHelpers.state.services.find((s) => s.id === 'medical-general').durationMinutes = 90;
     assert.equal((await book(A.token, { petId: petA2.id })).status, 201);
     const full = await book(B.token, { petId: petB.id });
     assert.equal(full.status, 409); assert.ok(full.body.errors.time);

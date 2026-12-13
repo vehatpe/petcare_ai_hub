@@ -31,7 +31,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     { id: 'p-bv-2', name: 'Phòng khám Không BS', area: 'Quận 2', type: 'clinic', isActive: true, isSample: false },
     { id: 'p-bv-s', name: 'Cơ sở mẫu', area: 'Quận 3', type: 'clinic', isActive: true, isSample: true }
   );
-  const mkSvc = (id, providerId, extra = {}) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name: `Dịch vụ ${id}`, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, isSample: false, active: true, ...extra });
+  const mkSvc = (id, providerId, extra = {}) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name: `Dịch vụ ${id}`, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, durationMinutes: 90, isSample: false, active: true, ...extra });
   state.services.push(mkSvc('s-bv-1', 'p-bv-1'), mkSvc('s-bv-2', 'p-bv-2'), mkSvc('s-bv-s', 'p-bv-s', { isSample: true }));
   const mkUser = (n, role, extra = {}) => ({
     id: uid(n), role, status: 'active', fullName: `Người dùng ${n}`, email: `bv${n}@b2fe.test`, phone: `09300000${String(n).padStart(2, '0')}`, providerId: null, ...extra

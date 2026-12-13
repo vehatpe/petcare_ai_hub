@@ -180,10 +180,18 @@ function optPhone(params, key) {
   return s;
 }
 
+// SLOT-B: giờ dự kiến có mặt 'HH:mm' (ước tính). Sai định dạng -> bỏ qua, không làm mất thông báo.
+function optEta(params, key) {
+  const v = params[key];
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v !== 'string') throw new Error(`invalid_param:${key}`);
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '';
+}
+
 /** R4: nhắc lịch. Khách: dịch vụ · cơ sở · giờ hẹn (+ số cơ sở); bác sĩ được gắn: "Bạn có lịch khám lúc ...". */
 const BOOKING_REMINDER_DEF = Object.freeze({
   testOnly: false,
-  allowed: Object.freeze([...BOOKING_PARAMS, 'providerPhone']),
+  allowed: Object.freeze([...BOOKING_PARAMS, 'providerPhone', 'etaTime']),
   build(params) {
     const audience = reqAudience(params);
     if (audience === 'provider') throw new Error('invalid_param:audience');
@@ -198,7 +206,8 @@ const BOOKING_REMINDER_DEF = Object.freeze({
       body = `Bạn có lịch khám lúc ${when} · ${what} · ${providerName}`;
     } else {
       const phone = optPhone(params, 'providerPhone');
-      body = `${what} · ${providerName} · ${when}${phone ? ` · Gọi cơ sở: ${phone}` : ''}`;
+      const eta = optEta(params, 'etaTime');
+      body = `${what} · ${providerName} · ${when}${eta ? ` · Dự kiến có mặt khoảng ${eta} (ước tính)` : ''}${phone ? ` · Gọi cơ sở: ${phone}` : ''}`;
     }
     return {
       title: audience === 'vet' ? 'Bạn có lịch khám sắp tới' : 'Nhắc lịch hẹn sắp tới',

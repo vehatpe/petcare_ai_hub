@@ -107,6 +107,7 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/complete', provider, uuidParam('id'), c.booking.complete);
   r.patch('/bookings/:id/no-show', provider, uuidParam('id'), c.booking.noShow);
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
+  r.get('/bookings/:id/assignable-vets', provider, uuidParam('id'), c.booking.assignableVets);
 
   r.get('/provider/bookings', provider, c.booking.listForProvider);
   r.get('/provider/bookings/:id/health-screening', provider, uuidParam('id'), c.booking.healthScreening);
