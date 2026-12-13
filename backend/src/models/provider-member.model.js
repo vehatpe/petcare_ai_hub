@@ -351,7 +351,7 @@ module.exports = (db) => ({
   async createService(tx, service) {
     await tx.query(
       `INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, Description, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive, IsSample, CreatedAt)
-       VALUES (@id, @providerId, @category, @categoryLabel, @name, @description, @priceVnd, @unit, @slotCapacity, @isActive, @isSample, @createdAt)`,
+       VALUES (@id, @providerId, @category, @categoryLabel, @name, @description, @priceVnd, @unit, @slotCapacity, @durationMinutes, @isActive, @isSample, @createdAt)`,
       {
         id: [T.vstr(50), service.id],
         providerId: [T.vstr(50), service.providerId],
