@@ -1,69 +1,155 @@
-# PetCare AI Hub - Backend
+# PetCare AI Hub — Backend
 
-Express 4 + SQL Server (`mssql`) + Gemini REST (embeddings + generate) cho RAG. Hợp đồng API: `../docs/api/api-documentation.md` (gồm mục "Ghi chú triển khai").
+API REST của PetCare AI Hub: **Express 4 + SQL Server 2022 (`mssql`) + Gemini REST (embedding + generate) cho RAG**. Backend cũng phục vụ thư mục `../frontend` ở cùng origin khi `SERVE_FRONTEND=true`.
+
+> Tổng quan dự án: [`../README.md`](../README.md) · Hợp đồng API: [`../docs/api/api-documentation.md`](../docs/api/api-documentation.md)
+
+## Mục lục
+
+- [Yêu cầu](#yêu-cầu)
+- [Thiết lập](#thiết-lập)
+- [Scripts npm](#scripts-npm)
+- [Script vận hành](#script-vận-hành)
+- [Biến môi trường](#biến-môi-trường)
+- [Kiến trúc](#kiến-trúc)
+- [Kiểm thử](#kiểm-thử)
+- [Reverse proxy (`TRUST_PROXY`)](#reverse-proxy-trust_proxy)
+- [Ví dụ curl](#ví-dụ-curl)
+- [Giới hạn đã biết](#giới-hạn-đã-biết)
+
+## Yêu cầu
+
+Node.js **≥ 22**, SQL Server 2022 (Docker hoặc cài sẵn), khóa Gemini (tùy chọn, chỉ cho trợ lý AI).
 
 ## Thiết lập
-```
+
+```bash
 cd backend
-npm install
+npm ci
 cp .env.example .env        # điền DB_*, JWT_SECRET, GEMINI_API_KEY
 ```
-1. Chạy các script trong `../database` (xem `../database/README.md`).
-2. `npm run ingest` để nạp `docs/knowledge-base/*.md` (cần DB + `GEMINI_API_KEY`; `npm run ingest -- --dry-run` chỉ chia chunk, không gọi mạng/DB; `npm run ingest -- --force` bắt buộc nạp lại ngay cả khi nội dung không đổi). Chạy lại khi sửa tài liệu.
-3. `npm start` rồi mở `http://localhost:3000` (frontend cùng origin khi `SERVE_FRONTEND=true`).
 
-Production (`NODE_ENV=production`) từ chối khởi động nếu `JWT_SECRET` ngắn hơn 32 ký tự hoặc giống giá trị mẫu.
+1. Tạo schema: `npm run migrate -- --seed --pool-only` (xem [`../database/README.md`](../database/README.md)).
+2. Tạo Admin: `ADMIN_PASSWORD='…' node scripts/create-admin.js --email … --name "…" --phone …`
+3. Nạp tri thức RAG: `npm run ingest` (cần DB + `GEMINI_API_KEY`).
+   - `npm run ingest -- --dry-run`: chỉ chia chunk, không gọi mạng/DB.
+   - `npm run ingest -- --force`: bắt buộc nạp lại kể cả khi nội dung không đổi.
+   - Chạy lại mỗi khi sửa `docs/knowledge-base/*.md`.
+4. `npm start`, rồi mở <http://localhost:3000>.
 
-### Lưu ý quan trọng về Reverse Proxy (`TRUST_PROXY`)
-Khi chạy ứng dụng sau reverse proxy (như Nginx, Cloudflare, Traefik, AWS ALB hoặc Docker Swarm/Kubernetes Ingress), **bắt buộc phải cấu hình biến môi trường `TRUST_PROXY`** (ví dụ: `TRUST_PROXY=1` hoặc `TRUST_PROXY=true`).
-- **Lý do kỹ thuật:** Express dựa vào cấu hình `trust proxy` để đọc header `X-Forwarded-For`. Nếu không bật, `req.ip` sẽ luôn nhận địa chỉ IP của reverse proxy thay vì IP thật của client.
-- **Hậu quả:** Toàn bộ người dùng trên Internet sẽ bị coi là chung một địa chỉ IP, khiến các tầng rate limit (`/auth/register`, `/auth/login`, `/auth/me`) tính chung một hạn mức và đồng loạt chặn tất cả người dùng bằng mã lỗi `429 rate_limited`.
+**Production** (`NODE_ENV=production`) từ chối khởi động nếu `JWT_SECRET` ngắn hơn 32 ký tự hoặc giống giá trị mẫu.
+
+**Không có SQL Server?** `node tests/helpers/dev-server.js 3000` chạy app thật trên dữ liệu giả trong bộ nhớ (chỉ để xem giao diện; AI trả 503).
+
+## Scripts npm
+
+| Lệnh | Tác dụng |
+|---|---|
+| `npm start` | Chạy server (`server.js`) |
+| `npm test` | `node --test "tests/**/*.test.js"` — không cần mạng/SQL Server |
+| `npm run migrate` | Áp dụng migration có phiên bản (`--seed` kèm dữ liệu minh họa, `--pool-only` ép chạy qua TCP) |
+| `npm run smoke` | Smoke test cơ bản trên SQL Server thật |
+| `npm run ingest` | Nạp tài liệu tri thức vào `Knowledge_Chunks` |
+| `npm run check-sql` | Kiểm tra cú pháp T-SQL (một phần) |
+
+## Script vận hành
+
+Nằm trong `scripts/`:
+
+| Script | Mục đích |
+|---|---|
+| `migrate.js` | Runner migration; ghi `dbo.SchemaVersions` kèm SHA-256, báo `CHECKSUM MISMATCH` nếu sửa tệp đã áp dụng |
+| `create-admin.js` | Tạo Admin (idempotent; không nâng quyền ngầm; mật khẩu qua `ADMIN_PASSWORD` hoặc nhập ẩn) |
+| `ingest-knowledge.js` | Chunk + embed tài liệu tri thức |
+| `migrate-photos.js` | Chuyển ảnh Base64 cũ sang storage. **Sao lưu DB trước**, chạy `--dry-run` trước; khi lên production chạy với `STORAGE_DRIVER=cloudinary` |
+| `check-frontend-csp.js` | Quét mọi trang HTML/JS, cấm `style=""`, `<style>`, handler inline |
+| `smoke*.js` (28 tệp) | Smoke test theo tính năng trên SQL Server thật; tự dọn dữ liệu, thoát mã ≠ 0 khi lệch baseline |
+| `test-concurrent-bookings.js` | Kiểm tra đặt lịch đồng thời |
+| `cleanup-smoke-leftovers.js` | Dọn dữ liệu còn sót của smoke |
+| `handoff.js` | Tạo báo cáo bàn giao từ Git (`--out handoff.md [--test]`), không đọc `.env` |
 
 ## Biến môi trường
-Xem `.env.example`. Mặc định: `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_EMBED_MODEL=gemini-embedding-001` (768 chiều, `GEMINI_EMBED_DIM`), `RAG_TOP_K=4`, `RAG_MIN_SCORE=0.6` (ngưỡng cần hiệu chỉnh trên dữ liệu thật), `APP_TIMEZONE=Asia/Ho_Chi_Minh`. Tên model là mặc định chưa được kiểm chứng với tài khoản Gemini của bạn; đổi trong env nếu cần.
+
+Mẫu đầy đủ có chú thích: [`.env.example`](.env.example). Bảng nhóm chính ở [README gốc](../README.md#-cấu-hình). Phần dưới là chi tiết theo nhóm.
+
+**Mặc định AI/RAG:** `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_EMBED_MODEL=gemini-embedding-001` (768 chiều, `GEMINI_EMBED_DIM`), `RAG_TOP_K=4`, `RAG_MIN_SCORE=0.6` (cần hiệu chỉnh trên dữ liệu thật), `APP_TIMEZONE=Asia/Ho_Chi_Minh`. Tên model chưa được kiểm chứng với mọi tài khoản Gemini; đổi trong env nếu cần.
 
 ### Lưu trữ ảnh (`STORAGE_DRIVER`)
-- `STORAGE_DRIVER`: `local` (mặc định dev/CI) hoặc `cloudinary` (production).
-- `UPLOAD_DIR`: thư mục lưu ảnh khi dùng `local` (mặc định `backend/uploads`). **Nhớ sao lưu `UPLOAD_DIR`** định kỳ khi dùng `local`.
-- `PRIVATE_UPLOAD_DIR`: thư mục lưu tệp riêng tư (giấy phép cơ sở) khi dùng `local` (mặc định `backend/private-uploads`; **không được** nằm trong hoặc trùng `UPLOAD_DIR`). **Nhớ sao lưu `PRIVATE_UPLOAD_DIR` cùng với DB** khi dùng `local`; production dùng Cloudinary (`resource_type: 'raw'`, `type: 'authenticated'`).
-- `UPLOAD_MAX_BYTES`: giới hạn dung lượng tệp tải lên (mặc định `5242880` = 5 MB).
-- `PUBLIC_BASE_URL`: origin công khai để ghép URL ảnh `/uploads/...` khi dùng `local` (tùy chọn).
-- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: bắt buộc khi `STORAGE_DRIVER=cloudinary`.
-- `PROFILE_RATE_LIMIT_MAX` (mặc định `20`, số nguyên 1–1000) và `PROFILE_RATE_LIMIT_WINDOW_MS` (mặc định `900000`, 1.000–86.400.000): hạn mức riêng cho `PUT /auth/me`, khóa theo user đã đăng nhập. Giá trị sai làm server từ chối khởi động.
-- Kiểm thử đổi hồ sơ `PUT /auth/me` (gồm trường hợp đua SĐT) trên SQL Server thật: `node backend/scripts/smoke-profile.js`.
-- Kiểm thử upload trên SQL Server thật: `node backend/scripts/smoke-uploads.js` và `node backend/scripts/smoke-migrate-photos.js`.
-- Chuyển ảnh Base64 cũ sang storage: **SAO LƯU DB trước**, chạy `node backend/scripts/migrate-photos.js --dry-run` trước, rồi chạy `node backend/scripts/migrate-photos.js` (chạy với `STORAGE_DRIVER=cloudinary` khi đưa lên production). Định dạng bị bỏ qua (ví dụ GIF) được giữ nguyên trong `Pets.Photo`.
 
-## Kiểm thử
-`npm test` (node --test; không cần mạng hay SQL Server; dùng `tests/helpers/fake-models.js`, một test double trong bộ nhớ). `npm run check-sql` kiểm tra cú pháp T-SQL một phần.
+- `STORAGE_DRIVER`: `local` (mặc định dev/CI) hoặc `cloudinary` (production).
+- `UPLOAD_DIR`: thư mục ảnh khi dùng `local` (mặc định `backend/uploads`). **Nhớ sao lưu định kỳ.**
+- `PRIVATE_UPLOAD_DIR`: tệp riêng tư (giấy phép) khi dùng `local` (mặc định `backend/private-uploads`; **không** được nằm trong hoặc trùng `UPLOAD_DIR`). Sao lưu cùng DB. Production dùng Cloudinary (`resource_type: 'raw'`, `type: 'authenticated'`).
+- `UPLOAD_MAX_BYTES`: giới hạn dung lượng (mặc định `5242880` = 5 MB, từ 1024 đến 20971520).
+- `PUBLIC_BASE_URL`: origin công khai để ghép URL `/uploads/...` khi dùng `local` (tùy chọn).
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: bắt buộc khi `STORAGE_DRIVER=cloudinary`.
+- `PROFILE_RATE_LIMIT_MAX` (mặc định `20`, 1–1000) và `PROFILE_RATE_LIMIT_WINDOW_MS` (mặc định `900000`, 1.000–86.400.000): hạn mức riêng cho `PUT /auth/me`, khóa theo user. Giá trị sai làm server từ chối khởi động.
+
+### Lịch sử chat AI
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `CHAT_MAX_SESSIONS` | `50` (1–200) | Số phiên tối đa mỗi người dùng |
+| `CHAT_RETENTION_DAYS` | `180` (7–3650) | Số ngày lưu phiên trước khi tự dọn |
+| `CHAT_HISTORY_TURNS` | `6` (0–10) | Số cặp hỏi–đáp gần nhất đưa vào prompt; `0` tắt ngữ cảnh |
+| `CHAT_HISTORY_MAX_CHARS` | `4000` (500–20000) | Tổng ký tự tối đa của phần lịch sử |
+
+### Duyệt tri thức RAG
+
+- `RAG_REQUIRE_APPROVED` (`true`/`false`, mặc định `false`): khi `true`, AI chỉ dùng chunk `ReviewStatus='approved'`. **Khuyến nghị bật ở production** sau khi Admin duyệt ít nhất một tài liệu.
+- `RAG_CACHE_TTL_MS` (mặc định `0` = tắt): cache embedding trong bộ nhớ. Với nhiều instance, chunk mới được duyệt chỉ có hiệu lực sau khi TTL hết.
+
+### Lịch hẹn, job nền, email
+
+Các biến `BOOKING_*`, `JOBS_ENABLED`, `PENDING_EXPIRY_EVERY_MS`, `REMINDER_EVERY_MS`, `VET_*`, `MAIL_*`, `SMTP_*` có phạm vi giá trị và mặc định ghi ngay trong `.env.example`. Khi `MAIL_ENABLED=true` ở production, `SMTP_HOST`, `MAIL_FROM`, `APP_BASE_URL` là bắt buộc. Chưa có SMTP thì Admin dùng `POST /admin/users/:id/temp-password` để đặt mật khẩu tạm.
 
 ## Kiến trúc
-`server.js` nối mô hình mssql thật -> `createApp({ models, config, ai, clock? })` (`src/app.js`). Services là factory nhận phụ thuộc; controllers mỏng; mọi SQL tham số hóa; giao dịch cho (thú cưng + cân nặng đầu tiên) và (kiểm tra sức chứa + thêm lịch với `UPDLOCK, HOLDLOCK`). "Hôm nay/bây giờ" luôn theo `APP_TIMEZONE` (`src/utils/time.js`).
+
+`server.js` nối mô hình `mssql` thật → `createApp({ models, config, ai, clock? })` (`src/app.js`).
+
+```text
+route → controller (mỏng) → service (factory nhận phụ thuộc) → model (chỉ T-SQL tham số hóa)
+```
+
+- Mọi SQL tham số hóa có kiểu (`src/models/db.js`); giao dịch cho (thú cưng + cân nặng đầu tiên) và (kiểm tra sức chứa + thêm lịch với `UPDLOCK, HOLDLOCK`).
+- "Hôm nay/bây giờ" luôn theo `APP_TIMEZONE` (`src/utils/time.js`).
+- Job nền: `src/jobs/scheduler.js` — `setTimeout` đệ quy (không chồng lấp), jitter 0–10%, bắt mọi lỗi và chỉ log mã lỗi.
+- Lỗi dùng `AppError` (`src/utils/errors.js`); dịch vụ ngoài (Gemini/Cloudinary) không gọi bên trong transaction.
+
+## Kiểm thử
+
+```bash
+npm test                              # ~1294 test, DB giả (tests/helpers/fake-models.js)
+node scripts/check-frontend-csp.js
+node scripts/smoke.js                 # cần SQL Server thật đã migrate
+```
+
+Kiểm thử trên SQL Server thật tương ứng từng tính năng: `smoke-profile.js` (đổi hồ sơ, gồm đua SĐT), `smoke-uploads.js`, `smoke-migrate-photos.js`, `smoke-bookings.js`, … Danh sách đầy đủ ở `scripts/` và trong [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+
+## Reverse proxy (`TRUST_PROXY`)
+
+Khi chạy sau reverse proxy (Nginx, Cloudflare, Traefik, AWS ALB, Ingress…), **bắt buộc** đặt `TRUST_PROXY` (ví dụ `TRUST_PROXY=1` hoặc `true`).
+
+- **Lý do:** Express dựa vào `trust proxy` để đọc `X-Forwarded-For`. Nếu không bật, `req.ip` luôn là IP của proxy.
+- **Hậu quả:** toàn bộ người dùng bị coi là một IP, các rate limit (`/auth/register`, `/auth/login`, `/auth/me`) tính chung hạn mức và đồng loạt trả `429 rate_limited`.
 
 ## Ví dụ curl
-```
+
+```bash
 B=http://localhost:3000/api/v1
 curl -s $B/auth/register -H 'Content-Type: application/json' \
   -d '{"role":"customer","fullName":"Nguyễn Văn A","email":"a@gmail.com","phone":"0912345678","password":"matkhau123"}'
 TOKEN=$(curl -s $B/auth/login -H 'Content-Type: application/json' -d '{"identifier":"a@gmail.com","password":"matkhau123"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).data.token')
 curl -s $B/services
-curl -s "$B/services/medical-general/slots?date=2026-12-01"
+curl -s "$B/services/medical-general/slots?date=2026-12-20"
 curl -s $B/pets -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"Bơ","species":"dog","sex":"male","birthDate":"2024-01-15","weightKg":11.5}'
 curl -s $B/dashboard/customer -H "Authorization: Bearer $TOKEN"
 curl -s $B/ai/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"message":"Chó của tôi nôn 2 lần"}'
 ```
-`/ai/chat` trả 503 `ai_unavailable` nếu thiếu `GEMINI_API_KEY`, chưa nạp tài liệu hoặc Gemini lỗi; không bao giờ trả câu trả lời giả lập.
 
-## Chưa được kiểm chứng
-Chưa chạy với SQL Server thật và chưa gọi Gemini thật (không có trong môi trường phát triển). Lớp mssql (`src/models/*.model.js`), script SQL, định dạng request/response Gemini và chất lượng truy hồi RAG cần được thử trên môi trường thật. Tài liệu tri thức ở trạng thái `pending-veterinary-review`: cần bác sĩ thú y duyệt trước khi dùng cho người dùng thật.
+`/ai/chat` trả `503 ai_unavailable` nếu thiếu `GEMINI_API_KEY`, chưa nạp tài liệu hoặc Gemini lỗi; **không bao giờ** trả câu trả lời giả lập.
 
-### Biến môi trường lịch sử chat AI
-- `CHAT_MAX_SESSIONS` (1–200, mặc định `50`): số phiên tối đa mỗi người dùng.
-- `CHAT_RETENTION_DAYS` (7–3650, mặc định `180`): số ngày lưu phiên trước khi tự động dọn.
-- `CHAT_HISTORY_TURNS` (0–10, mặc định `6`; `0` để tắt ngữ cảnh): số cặp hỏi–đáp gần nhất đưa vào prompt.
-- `CHAT_HISTORY_MAX_CHARS` (500–20000, mặc định `4000`): tổng số ký tự tối đa cho phần lịch sử trong prompt.
+## Giới hạn đã biết
 
-### Biến môi trường duyệt tri thức RAG (Giai đoạn F-2)
-- `RAG_REQUIRE_APPROVED` (`true`/`false`, mặc định `false`): khi `true`, AI chat chỉ dùng chunk có `ReviewStatus='approved'`. Khuyến nghị bật cho production sau khi Admin đã duyệt ít nhất một tài liệu.
-- `RAG_CACHE_TTL_MS` (ms, mặc định `0` = tắt): thời gian cache embedding trong bộ nhớ. Với multi-instance, chunk mới approved chỉ hiệu lực sau khi TTL hết hạn.
+- CI chạy SQL Server 2022 thật (migrate + smoke), nhưng **chưa gọi Gemini thật** và **chưa thử Cloudinary thật** (đường `authenticated`/`raw`). Định dạng request/response Gemini và chất lượng truy hồi RAG cần thử trên môi trường thật.
+- Tài liệu tri thức mẫu ở trạng thái `pending-veterinary-review`: cần bác sĩ thú y duyệt trước khi dùng cho người dùng thật.
