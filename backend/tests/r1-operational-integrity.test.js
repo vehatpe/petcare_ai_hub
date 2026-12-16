@@ -309,7 +309,7 @@ test('R1-V3 chạy đua lưu lịch đóng khung giờ X và đặt lịch đún
   const w = await setup();
   t.after(w.app.close);
   const vetId = w.vet1.user.id;
-  w.state.vetFacilities.push({ vetId, providerId: 'fac-a', status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+  w.state.vetFacilities.push({ vetId, providerId: 'fac-a', status: 'active', workMode: 'shift', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   for (let i = 0; i < 4; i += 1) {
     const date = dayPlus(1 + i);
     const wd = weekdayOf(date);

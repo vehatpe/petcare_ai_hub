@@ -5,6 +5,8 @@ const { isExpiredAt, licenseStatus } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
 const { formatWeeklyDto } = require('./provider-schedule.service');
 const { PUBLIC_TO_FACILITY, missingForLinkRequest, missingErrors } = require('../utils/vet-documents');
+const { parseWorkMode, overlapSlots, conflictData } = require('../utils/work-mode');
+const { toWeeklySlotMap } = require('./vet-schedule.service');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 
@@ -24,6 +26,68 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
       throw conflict('Cơ sở đang tạm khóa, không thể thao tác liên kết.', undefined, 'facility_inactive');
     }
     return fac;
+  }
+
+
+  /** Khóa theo bác sĩ (cùng khóa với lịch bác sĩ/đặt lịch/gán bác sĩ) ở ĐẦU transaction đổi hình thức làm việc. */
+  async function _lockVet(tx, vetId) {
+    if (!(await models.vetSchedule.acquireVetLock(tx, vetId))) {
+      throw conflict('Hệ thống đang bận, vui lòng thử lại.', undefined, 'busy_retry');
+    }
+  }
+
+  /** Bác sĩ chỉ được có MỘT liên kết full_time (active hoặc đang xin) — kiểm tra ở cơ sở KHÁC `providerId`. */
+  async function _assertNoOtherFullTime(vetId, providerId, tx) {
+    const others = await models.vetFacilities.listFullTimeOther(vetId, providerId, tx);
+    if (others.length) {
+      throw conflict(
+        'Bác sĩ đã có liên kết toàn thời gian ở cơ sở khác (đang hoạt động hoặc đang chờ duyệt). Mỗi bác sĩ chỉ được làm toàn thời gian tại một cơ sở.',
+        undefined,
+        'full_time_conflict'
+      );
+    }
+  }
+
+  /**
+   * Giờ mở cửa của `providerId` (toàn thời gian) KHÔNG được giao với lịch hiệu lực của các liên kết `shift` đang hoạt động
+   * ở cơ sở khác. Lịch hiệu lực shift = khung bác sĩ tự bật GIAO giờ mở cửa cơ sở đó (đúng `isVetSlotOpen`).
+   * Dùng lại toWeeklySlotMap/formatWeeklyDto của lịch bác sĩ; chỉ đọc, gọi TRƯỚC khi ghi và SAU khi đã khóa bác sĩ.
+   */
+  async function _assertNoShiftOverlap(vetId, providerId, tx) {
+    const shifts = (await models.vetFacilities.listActiveByVet(vetId, tx))
+      .filter((l) => l.providerId !== providerId && l.workMode === 'shift' && l.isActive);
+    if (!shifts.length) return;
+    const today = todayInTz(clock(), config.timezone);
+    const shiftIds = shifts.map((l) => l.providerId);
+    const [vetMap, facMap] = await Promise.all([
+      models.vetSchedule.getForVetFacilities(vetId, shiftIds),
+      models.schedule.getForProviders([providerId, ...shiftIds], today)
+    ]);
+    const target = facMap.get(providerId) || { custom: false, weeklyRows: [] };
+    const targetOpen = toWeeklySlotMap(target.custom, target.weeklyRows);
+    const overlaps = [];
+    for (const l of shifts) {
+      const fac = facMap.get(l.providerId) || { custom: false, weeklyRows: [] };
+      const vet = vetMap.get(l.providerId) || { custom: false, weeklyRows: [] };
+      const open = toWeeklySlotMap(fac.custom, fac.weeklyRows);
+      const own = vet.custom ? toWeeklySlotMap(true, vet.weeklyRows) : null;
+      const effective = new Map();
+      for (let wd = 1; wd <= 7; wd += 1) {
+        const o = open.get(wd) || new Set();
+        effective.set(wd, own ? new Set([...o].filter((t) => (own.get(wd) || new Set()).has(t))) : o);
+      }
+      for (const o of overlapSlots(targetOpen, effective)) {
+        overlaps.push({ providerId: l.providerId, providerName: l.name, ...o });
+      }
+    }
+    if (overlaps.length) {
+      throw conflict(
+        'Giờ mở cửa của cơ sở này trùng với các khung giờ theo ca bạn đang làm ở cơ sở khác. Vui lòng bỏ các khung giờ trùng trước khi chuyển sang toàn thời gian.',
+        null,
+        'full_time_overlap_shift',
+        conflictData(overlaps)
+      );
+    }
   }
 
   return {
@@ -58,6 +122,10 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
       if (!providerId) {
         throw validation('Vui lòng chọn cơ sở.', { providerId: 'Mã cơ sở là bắt buộc.' });
       }
+      const workMode = parseWorkMode(input && input.workMode, 'shift');
+      if (!workMode) {
+        throw validation('Hình thức làm việc không hợp lệ.', { workMode: 'Hình thức làm việc phải là full_time hoặc shift.' });
+      }
       const fac = await models.vetFacilities.getFacilitySummary(providerId);
       if (!fac || !fac.isActive || fac.isSample) {
         throw notFound('Không tìm thấy cơ sở hợp lệ.');
@@ -79,13 +147,15 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
       }
 
       await models.transaction(async (tx) => {
-        await models.vetFacilities.upsertRequest(vetUser.id, providerId, tx);
+        await _lockVet(tx, vetUser.id);
+        if (workMode === 'full_time') await _assertNoOtherFullTime(vetUser.id, providerId, tx);
+        await models.vetFacilities.upsertRequest(vetUser.id, providerId, workMode, tx);
         await models.audit.log({
           actorUserId: vetUser.id,
           action: 'vet_link_request',
           targetType: 'vet_facility',
           targetId: vetUser.id,
-          detail: JSON.stringify({ providerId })
+          detail: JSON.stringify({ providerId, workMode })
         }, tx);
       });
 
@@ -206,12 +276,17 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
       };
     },
 
-    async approveLink(providerUser, vetId) {
+    async approveLink(providerUser, vetId, input = {}) {
       const fac = await _requireActiveFacility(providerUser.providerId);
       const link = await models.vetFacilities.getLink(vetId, providerUser.providerId);
       if (!link) throw notFound('Không tìm thấy yêu cầu liên kết này.');
       if (link.status !== 'pending') {
         throw conflict('Chỉ có thể duyệt yêu cầu đang chờ.', undefined, 'invalid_transition');
+      }
+      // Hình thức: cơ sở có thể chọn khác nguyện vọng; mặc định lấy nguyện vọng lúc bác sĩ xin.
+      const workMode = parseWorkMode(input && input.workMode, link.requestedWorkMode || 'shift');
+      if (!workMode) {
+        throw validation('Hình thức làm việc không hợp lệ.', { workMode: 'Hình thức làm việc phải là full_time hoặc shift.' });
       }
       const vet = await models.users.findById(vetId);
       const todayYmd = nowInTz(clock(), config.timezone).date;
@@ -223,18 +298,34 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
         );
       }
       await models.transaction(async (tx) => {
+        await _lockVet(tx, vetId);
+        // Đọc lại SAU khóa: trạng thái/hình thức có thể đã đổi.
+        const fresh = await models.vetFacilities.getLink(vetId, providerUser.providerId, tx);
+        if (!fresh || fresh.status !== 'pending') {
+          throw conflict('Trạng thái liên kết đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+        }
+        if (workMode === 'full_time') {
+          await _assertNoOtherFullTime(vetId, providerUser.providerId, tx);
+          await _assertNoShiftOverlap(vetId, providerUser.providerId, tx);
+        }
         const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
           from: 'pending',
           to: 'active',
           decidedBy: providerUser.id
         }, tx);
         if (!ok) throw conflict('Trạng thái liên kết đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+        await models.vetFacilities.setWorkMode(vetId, providerUser.providerId, workMode, tx);
+        // full_time theo giờ cơ sở (custom=false); shift tự chọn giờ (custom=true, chưa có khung nào cho tới khi bác sĩ chọn).
+        await models.vetSchedule.saveVetSchedule(vetId, providerUser.providerId, workMode === 'shift', [], tx);
+        if (workMode === 'full_time') {
+          await models.vetFacilities.setHomeProvider(vetId, providerUser.providerId, tx);
+        }
         await models.audit.log({
           actorUserId: providerUser.id,
           action: 'vet_link_approve',
           targetType: 'vet_facility',
           targetId: vetId,
-          detail: JSON.stringify({ providerId: providerUser.providerId })
+          detail: JSON.stringify({ providerId: providerUser.providerId, workMode, requestedWorkMode: link.requestedWorkMode || 'shift' })
         }, tx);
       });
       await notifier.send([vetId], {
@@ -243,6 +334,67 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
         dedupeKey: `vetlink:${String(vetId).toLowerCase()}:${providerUser.providerId}:approved:${stamp()}`
       }, { actorUserId: providerUser.id });
       return models.vetFacilities.getLink(vetId, providerUser.providerId);
+    },
+
+    /**
+     * Cơ sở đổi hình thức làm việc của bác sĩ đang liên kết `active`.
+     * - shift -> full_time: không có full_time khác; giờ mở cửa cơ sở không giao lịch shift ở nơi khác (409 kèm danh sách ô vướng);
+     *   ScheduleCustom=0 (xóa khung riêng), Users.ProviderId = cơ sở này.
+     * - full_time -> shift: ScheduleCustom=1; nếu bác sĩ chưa có khung riêng tại đây thì chép giờ mở cửa hiện tại của cơ sở
+     *   (lịch hiệu lực không đổi, lịch hẹn không bị ảnh hưởng); Users.ProviderId = NULL khi đang trỏ tới cơ sở này.
+     */
+    async changeWorkMode(providerUser, vetId, input = {}) {
+      const fac = await _requireActiveFacility(providerUser.providerId);
+      const providerId = providerUser.providerId;
+      const workMode = parseWorkMode(input && input.workMode, null);
+      if (!workMode) {
+        throw validation('Hình thức làm việc không hợp lệ.', { workMode: 'Hình thức làm việc phải là full_time hoặc shift.' });
+      }
+      const todayYmd = todayInTz(clock(), config.timezone);
+      let previous = null;
+      await models.transaction(async (tx) => {
+        await _lockVet(tx, vetId);
+        const link = await models.vetFacilities.getLink(vetId, providerId, tx);
+        if (!link) throw notFound('Không tìm thấy liên kết này.');
+        if (link.status !== 'active') {
+          throw conflict('Chỉ có thể đổi hình thức làm việc của liên kết đang hoạt động.', undefined, 'invalid_transition');
+        }
+        if (link.workMode === workMode) {
+          throw conflict('Bác sĩ đang làm việc theo hình thức này.', undefined, 'work_mode_unchanged');
+        }
+        previous = link.workMode;
+
+        if (workMode === 'full_time') {
+          await _assertNoOtherFullTime(vetId, providerId, tx);
+          await _assertNoShiftOverlap(vetId, providerId, tx);
+          await models.vetSchedule.saveVetSchedule(vetId, providerId, false, [], tx);
+          await models.vetFacilities.setWorkMode(vetId, providerId, 'full_time', tx);
+          await models.vetFacilities.setHomeProvider(vetId, providerId, tx);
+        } else {
+          if (!link.scheduleCustom) {
+            const facData = await models.schedule.getForProvider(providerId, todayYmd);
+            const weekly = formatWeeklyDto(facData.custom, facData.weeklyRows);
+            await models.vetSchedule.saveVetSchedule(vetId, providerId, true, weekly, tx);
+          }
+          await models.vetFacilities.setWorkMode(vetId, providerId, 'shift', tx);
+          if (link.isPrimary) await models.vetFacilities.setHomeProvider(vetId, null, tx);
+        }
+        await models.audit.log({
+          actorUserId: providerUser.id,
+          action: 'vet_link_work_mode',
+          targetType: 'vet_facility',
+          targetId: vetId,
+          detail: JSON.stringify({ providerId, from: previous, to: workMode })
+        }, tx);
+      });
+      await notifier.guard(async () => {
+        await notifier.send([vetId], {
+          type: NT.VETLINK_WORKMODE_CHANGED,
+          params: { providerName: fac.name, workMode },
+          dedupeKey: `vetlink:${String(vetId).toLowerCase()}:${providerId}:workmode:${workMode}:${stamp()}`
+        }, { actorUserId: providerUser.id });
+      });
+      return models.vetFacilities.getLink(vetId, providerId);
     },
 
     async rejectLink(providerUser, vetId) {

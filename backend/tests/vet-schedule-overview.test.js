@@ -80,7 +80,7 @@ test('F-8 overview: 1 cơ sở (chính), theo lịch cơ sở → weekly = openW
   assert.equal(res.status, 200);
   assert.equal(res.data.facilities.length, 1);
   const f = res.data.facilities[0];
-  assert.deepEqual(Object.keys(f).sort(), ['custom', 'isPrimary', 'name', 'openWeekly', 'providerId', 'weekly']);
+  assert.deepEqual(Object.keys(f).sort(), ['custom', 'isPrimary', 'name', 'openWeekly', 'providerId', 'weekly', 'workMode']);
   assert.equal(f.providerId, 'f8-one');
   assert.equal(f.name, 'Phòng khám Một');
   assert.equal(f.isPrimary, true);

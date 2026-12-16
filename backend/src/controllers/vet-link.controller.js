@@ -10,7 +10,8 @@ module.exports = (vetLinkService) => ({
     return ok(res, items, 'Thành công.', 200, meta);
   }),
   getProviderVetSchedule: wrap(async (req, res) => ok(res, await vetLinkService.getProviderVetSchedule(req.user, req.params.vetId))),
-  approveLink: wrap(async (req, res) => ok(res, await vetLinkService.approveLink(req.user, req.params.vetId), 'Đã duyệt liên kết bác sĩ.')),
+  approveLink: wrap(async (req, res) => ok(res, await vetLinkService.approveLink(req.user, req.params.vetId, req.body), 'Đã duyệt liên kết bác sĩ.')),
+  changeWorkMode: wrap(async (req, res) => ok(res, await vetLinkService.changeWorkMode(req.user, req.params.vetId, req.body), 'Đã đổi hình thức làm việc.')),
   rejectLink: wrap(async (req, res) => ok(res, await vetLinkService.rejectLink(req.user, req.params.vetId), 'Đã từ chối yêu cầu liên kết.')),
   removeLink: wrap(async (req, res) => ok(res, await vetLinkService.removeLink(req.user, req.params.vetId), 'Đã gỡ liên kết bác sĩ.'))
 });

@@ -104,6 +104,36 @@
     return parts.join(' · ');
   }
 
+  const WORK_MODE_LABEL = { full_time: 'Toàn thời gian', shift: 'Theo ca' };
+  let chosenMode = 'shift';
+  const workModeEl = document.getElementById('vfacWorkMode');
+
+  /** Server là nguồn quyết định; client chỉ đọc liên kết đã tải để vô hiệu hóa lựa chọn không thể thành công. */
+  function hasFullTimeLink() {
+    return links.some((l) => (l.status === 'active' && l.workMode === 'full_time')
+      || (l.status === 'pending' && l.requestedWorkMode === 'full_time'));
+  }
+
+  function renderWorkModePicker() {
+    if (!workModeEl) return;
+    const blocked = hasFullTimeLink();
+    if (blocked && chosenMode === 'full_time') chosenMode = 'shift';
+    workModeEl.innerHTML = `
+      <fieldset class="vfac-workmode">
+        <legend class="form-label">Hình thức làm việc muốn đăng ký</legend>
+        <label class="vfac-workmode-opt"><input type="radio" name="vfacWorkMode" value="shift"${chosenMode === 'shift' ? ' checked' : ''}> Theo ca <span class="form-hint">Tự chọn khung giờ; có thể làm ở nhiều cơ sở.</span></label>
+        <label class="vfac-workmode-opt"><input type="radio" name="vfacWorkMode" value="full_time"${chosenMode === 'full_time' ? ' checked' : ''}${blocked ? ' disabled' : ''}> Toàn thời gian <span class="form-hint">Theo giờ mở cửa của cơ sở; mỗi bác sĩ chỉ làm toàn thời gian tại một cơ sở.</span></label>
+        ${blocked ? '<p class="form-hint" id="vfacFullTimeNote">Bạn đã có liên kết toàn thời gian (đang hoạt động hoặc chờ duyệt) nên chỉ có thể đăng ký theo ca ở cơ sở khác.</p>' : ''}
+      </fieldset>`;
+  }
+
+  function modeBadge(link) {
+    const mode = link.status === 'active' ? link.workMode : (link.status === 'pending' ? link.requestedWorkMode : null);
+    if (!mode || !WORK_MODE_LABEL[mode]) return '';
+    const prefix = link.status === 'pending' ? 'Đề nghị: ' : '';
+    return `<span class="badge badge-mint vfac-mode">${esc(prefix + WORK_MODE_LABEL[mode])}</span>`;
+  }
+
   function actionsOf(link) {
     const id = esc(link.providerId);
     if (link.status === 'active') {
@@ -124,6 +154,7 @@
           <div class="vfac-tags">
             <span class="badge ${view.badge}">${esc(view.label)}</span>
             ${link.isPrimary ? '<span class="badge badge-lime">Cơ sở chính</span>' : ''}
+            ${modeBadge(link)}
           </div>
           <p class="pet-summary">${esc(dateLine(link))}</p>
         </div>
@@ -143,6 +174,7 @@
 
   function renderList() {
     renderProfileNotice();
+    renderWorkModePicker();
     if (!links.length) {
       listEl.innerHTML = `
         <div class="empty-state">
@@ -174,6 +206,7 @@
   // ---------- Khối "Gửi yêu cầu liên kết" ----------
 
   function paintResults() {
+    renderWorkModePicker();
     if (!providers) return;
     const taken = new Set(links.filter((l) => l.status === 'active' || l.status === 'pending').map((l) => l.providerId));
     const needle = fold(query.trim());
@@ -234,7 +267,7 @@
     paintResults();
     let reloadProviders = false;
     try {
-      await VetLinkService.request(providerId);
+      await VetLinkService.request(providerId, chosenMode);
       Toast.show({ title: 'Đã gửi yêu cầu', message: `Đã gửi yêu cầu liên kết tới ${name || 'cơ sở'}.`, type: 'success' });
     } catch (err) {
       if (err && err.code === 'profile_incomplete') {
@@ -286,6 +319,13 @@
       const providerId = btn.dataset.providerId;
       if (action === 'request-link' || action === 'resend-request') { sendRequest(providerId); return; }
       if (action === 'leave-facility') leaveFacility(providerId);
+    });
+  }
+
+  if (workModeEl) {
+    workModeEl.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t && t.name === 'vfacWorkMode') chosenMode = t.value === 'full_time' ? 'full_time' : 'shift';
     });
   }
 

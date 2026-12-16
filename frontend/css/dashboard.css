@@ -2748,3 +2748,16 @@
   font-weight: 500;
   color: var(--text-muted);
 }
+
+/* Lịch tổng hợp tuần của bác sĩ (vet-schedule): gộp mọi cơ sở; trạng thái Trống / Đang trực / Trùng. */
+.vsum-table .vsum-cell { text-align: center; vertical-align: middle; }
+.vsum-empty { font-size: 0.75rem; color: var(--text-muted); }
+.vsum-busy { background: var(--fac-bg, transparent); }
+.vsum-clash { outline: 2px dashed var(--fac-border, currentColor); outline-offset: -3px; }
+.vsum-clash-label { display: block; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
+.vsched-mode-line { margin: 0 0 8px; }
+.vfac-workmode { border: 0; padding: 0; margin: 0 0 12px; }
+.vfac-workmode-opt { display: block; margin: 4px 0; }
+.vlink-mode-pick { display: block; margin-bottom: 6px; }
+.vlink-mode, .vfac-mode { white-space: nowrap; }
+.vsum-free { background: transparent; }

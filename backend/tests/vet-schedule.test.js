@@ -59,7 +59,7 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   const cust2 = mkUser(6, 'customer', { fullName: 'Khach 2' });
   state.users.push(prov1, prov2, vet1, vet2, cust1, cust2);
   const tok = (u) => makeToken(u, config);
-  const link = (vetId, providerId) => state.vetFacilities.push({ vetId, providerId, status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+  const link = (vetId, providerId) => state.vetFacilities.push({ vetId, providerId, status: 'active', workMode: 'shift', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   link(vet1.id, 'p-b2-1'); link(vet1.id, 'p-b2-2'); link(vet2.id, 'p-b2-2');
 
   const petRes1 = await api('POST', '/pets', { name: 'Milo', species: 'dog', sex: 'male', birthDate: '2024-01-15' }, tok(cust1));
@@ -97,8 +97,10 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   assert.equal(slotsOf(pubVets.body.data.vets[0])['08:30'].reason, 'vet_off');
   assert.equal(slotsOf(pubVets.body.data.vets[0])['14:00'].reason, 'closed');
 
-  // custom:false
-  assert.equal((await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: false }, tok(vet1))).status, 200);
+  // Bác sĩ theo ca (shift) phải tự chọn giờ: không được tắt lịch riêng (đã chốt hình thức làm việc).
+  const lockedOff = await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: false }, tok(vet1));
+  assert.equal(lockedOff.status, 409);
+  assert.equal(lockedOff.body.code, 'work_mode_locked');
 
   // 4. Absences CRUD + isolation
   assert.equal((await api('POST', '/vet/absences', { from: '2026-05-30', to: '2026-05-30', mode: 'closed' }, tok(vet1))).status, 422);

@@ -95,22 +95,46 @@
     unknown: { label: 'Chưa khai báo', badge: 'badge-muted' }
   };
 
+  const modeChoice = new Map(); // vetId -> hình thức cơ sở chọn khi duyệt (mặc định theo nguyện vọng bác sĩ)
+  const WORK_MODE_LABEL = { full_time: 'Toàn thời gian', shift: 'Theo ca' };
+
+  function modeBadgeHtml(link) {
+    const mode = link.status === 'active' ? link.workMode : (link.status === 'pending' ? link.requestedWorkMode : null);
+    if (!mode || !WORK_MODE_LABEL[mode]) return '';
+    const prefix = link.status === 'pending' ? 'Bác sĩ đề nghị: ' : '';
+    return `<span class="badge badge-mint vlink-mode" data-work-mode="${esc(mode)}">${esc(prefix + WORK_MODE_LABEL[mode])}</span>`;
+  }
+
+  function modeSelectHtml(link, id) {
+    const want = link.requestedWorkMode === 'full_time' ? 'full_time' : 'shift';
+    return `<label class="vlink-mode-pick"><span class="form-hint">Hình thức làm việc</span>
+      <select class="form-control" data-role="work-mode-select" data-vet-id="${id}" aria-label="Hình thức làm việc khi duyệt">
+        <option value="shift"${want === 'shift' ? ' selected' : ''}>Theo ca</option>
+        <option value="full_time"${want === 'full_time' ? ' selected' : ''}>Toàn thời gian</option>
+      </select></label>`;
+  }
+
   function actionsOf(link) {
     const id = esc(link.vetId);
     const isExpired = link.licenseStatus === 'expired';
     const disabled = busy.has(link.vetId) ? ' disabled' : '';
     if (link.status === 'pending') {
       return `
+        ${modeSelectHtml(link, id)}
         <button type="button" class="btn btn-primary btn-sm" data-action="approve-link" data-vet-id="${id}"${(busy.has(link.vetId) || isExpired) ? ' disabled' : ''}>Duyệt</button>
         <button type="button" class="btn btn-outline btn-sm" data-action="reject-link" data-vet-id="${id}"${disabled}>Từ chối</button>
         ${isExpired ? '<p class="form-hint vprof-expired-hint">CCHN đã hết hạn — không thể duyệt.</p>' : ''}`;
     }
     if (link.status === 'active') {
       const schedule = `<button type="button" class="btn btn-outline btn-sm" data-action="view-schedule" data-vet-id="${id}">Xem giờ làm</button>`;
+      const switchTo = link.workMode === 'full_time' ? 'shift' : 'full_time';
+      const switchBtn = link.workMode
+        ? `<button type="button" class="btn btn-outline btn-sm" data-action="change-work-mode" data-vet-id="${id}" data-work-mode="${switchTo}"${disabled}>Đổi sang ${esc(WORK_MODE_LABEL[switchTo].toLowerCase())}</button>`
+        : '';
       if (link.isPrimary) {
-        return `${schedule}<p class="form-hint vfac-note">Bác sĩ của cơ sở (cơ sở chính của bác sĩ) — không gỡ liên kết ở đây.</p>`;
+        return `${schedule}${switchBtn}<p class="form-hint vfac-note">Bác sĩ của cơ sở (cơ sở chính của bác sĩ) — không gỡ liên kết ở đây.</p>`;
       }
-      return `${schedule}<button type="button" class="btn btn-outline btn-sm" data-action="remove-link" data-vet-id="${id}"${disabled}>Gỡ liên kết</button>`;
+      return `${schedule}${switchBtn}<button type="button" class="btn btn-outline btn-sm" data-action="remove-link" data-vet-id="${id}"${disabled}>Gỡ liên kết</button>`;
     }
     return '';
   }
@@ -193,6 +217,7 @@
           <div class="vfac-tags">
             <span class="badge ${view.badge}">${esc(view.label)}</span>
             ${link.isPrimary ? '<span class="badge badge-lime">Cơ sở chính của bác sĩ</span>' : ''}
+            ${modeBadgeHtml(link)}
             ${link.status === 'pending' && link.licenseStatus === 'expired' ? '<span class="badge badge-danger">CCHN hết hạn</span>' : ''}
           </div>
           <p class="vlink-line"><strong>Số CCHN:</strong> ${textOrNotProvided(link.licenseNo)}</p>
@@ -274,7 +299,22 @@
       await run(vetId);
       Toast.show({ title: successTitle, message: successText, type: 'success' });
     } catch (err) {
-      setNotice((err && err.message) || 'Không thực hiện được thao tác.');
+      const found = err && err.data && Array.isArray(err.data.conflicts) ? err.data.conflicts : null;
+      if (found && found.length) {
+        // 409 trùng lịch: liệt kê các ô vướng (thứ · giờ · cơ sở), dữ liệu đi qua Dialog nên được escape.
+        const total = Number(err.data.conflictTotal) || found.length;
+        await Dialog.confirm({
+          title: 'Chưa thể chuyển sang toàn thời gian',
+          text: err.message || 'Giờ mở cửa của cơ sở trùng với lịch theo ca của bác sĩ ở cơ sở khác.',
+          items: found.map((c) => `${c.label || `Ngày ${c.weekday}`} ${c.time} · ${c.providerName || 'cơ sở khác'}`),
+          moreText: total > found.length ? `và còn ${total - found.length} ô khác` : undefined,
+          note: 'Bác sĩ cần bỏ các khung giờ trùng trong trang Lịch làm việc của mình trước.',
+          confirmLabel: 'Đã hiểu',
+          hideCancel: true
+        });
+      } else {
+        setNotice((err && err.message) || 'Không thực hiện được thao tác.');
+      }
     } finally {
       busy.delete(vetId);
     }
@@ -283,10 +323,27 @@
     if (affectsPending && status !== 'pending') await refreshPendingCount();
   }
 
-  async function handle(action, vetId) {
+  async function handle(action, vetId, extra) {
     const name = nameOf(vetId);
     if (action === 'approve-link') {
-      await act(vetId, (id) => ProviderVetLinkService.approve(id), 'Đã duyệt', `Đã duyệt liên kết bác sĩ ${name}.`, true);
+      const chosen = modeChoice.get(vetId) || (items.find((l) => l.vetId === vetId) || {}).requestedWorkMode;
+      const mode = chosen === 'full_time' ? 'full_time' : 'shift';
+      await act(vetId, (id) => ProviderVetLinkService.approve(id, mode), 'Đã duyệt', `Đã duyệt liên kết bác sĩ ${name}.`, true);
+      return;
+    }
+    if (action === 'change-work-mode') {
+      const target = extra === 'full_time' ? 'full_time' : 'shift';
+      const toFull = target === 'full_time';
+      const ok = await Dialog.confirm({
+        title: `Đổi sang ${WORK_MODE_LABEL[target].toLowerCase()}`,
+        text: toFull
+          ? `Chuyển bác sĩ "${name}" sang toàn thời gian? Bác sĩ sẽ theo giờ mở cửa của cơ sở và cơ sở này trở thành cơ sở chính của bác sĩ.`
+          : `Chuyển bác sĩ "${name}" sang theo ca? Lịch hiện tại được giữ nguyên để bác sĩ tự điều chỉnh; cơ sở không còn là cơ sở chính của bác sĩ.`,
+        confirmLabel: 'Đổi hình thức',
+        cancelLabel: 'Giữ nguyên'
+      });
+      if (!ok) return;
+      await act(vetId, (id) => ProviderVetLinkService.changeWorkMode(id, target), 'Đã đổi', `Đã đổi hình thức làm việc của bác sĩ ${name}.`);
       return;
     }
     if (action === 'reject-link') {
@@ -434,6 +491,10 @@
   }
 
   if (rootEl) {
+    rootEl.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t && t.dataset && t.dataset.role === 'work-mode-select') modeChoice.set(t.dataset.vetId, t.value);
+    });
     rootEl.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn || btn.disabled) return;
@@ -467,8 +528,8 @@
         viewVetDoc(btn);
         return;
       }
-      if (action === 'approve-link' || action === 'reject-link' || action === 'remove-link') {
-        handle(action, btn.dataset.vetId);
+      if (action === 'approve-link' || action === 'reject-link' || action === 'remove-link' || action === 'change-work-mode') {
+        handle(action, btn.dataset.vetId, btn.dataset.workMode);
       }
     });
   }

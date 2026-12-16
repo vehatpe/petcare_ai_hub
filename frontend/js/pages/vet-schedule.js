@@ -441,9 +441,77 @@
       </div>`;
   }
 
+  // ---------- Hình thức làm việc & lịch tổng hợp tuần ----------
+
+  const WORK_MODE_LABEL = { full_time: 'Toàn thời gian', shift: 'Theo ca' };
+
+  /**
+   * Khóa chế độ lịch theo hình thức đã chốt (server vẫn là nơi quyết định, 409 work_mode_locked):
+   * full_time theo giờ cơ sở nên không bật "Lịch riêng"; shift phải tự chọn giờ nên không bật "Theo lịch cơ sở".
+   * Dữ liệu cũ đã lệch (full_time đang có lịch riêng / shift đang theo cơ sở) vẫn được giữ nguyên trạng thái hiện có.
+   */
+  function modeLocks() {
+    const mode = savedData && savedData.workMode;
+    return {
+      facility: mode === 'shift' && Boolean(savedData.custom),
+      custom: mode === 'full_time' && !savedData.custom
+    };
+  }
+
+  function workModeLine() {
+    const mode = savedData && savedData.workMode;
+    if (!mode || !WORK_MODE_LABEL[mode]) return '';
+    const hint = mode === 'full_time'
+      ? 'Bạn theo giờ mở cửa của cơ sở này (cơ sở chính). Cơ sở có thể đổi hình thức làm việc của bạn.'
+      : 'Bạn tự chọn khung giờ làm việc tại cơ sở này. Khung giờ không được trùng giờ toàn thời gian của bạn ở cơ sở khác.';
+    return `<p class="form-hint vsched-mode-line" id="vsWorkModeLine"><span class="badge badge-mint">${esc(WORK_MODE_LABEL[mode])}</span> ${esc(hint)}</p>`;
+  }
+
+  /** Lưới 7 ngày gộp mọi cơ sở, dựng từ overview đã tải (không gọi thêm API). */
+  function renderSummaryGrid() {
+    if (!overview || facilities.length < 2) return '';
+    const fac = overview.facilities;
+    const days = (fac[0] && Array.isArray(fac[0].weekly) && fac[0].weekly.length) ? fac[0].weekly : [];
+    if (!days.length) return '';
+    let clashes = 0;
+    const rows = days.map((d) => {
+      const cells = SLOT_TIMES.map((slot) => {
+        const on = fac.filter((f) => overviewOn.has(f.providerId) && overviewOn.get(f.providerId).has(cellKey(d.weekday, slot)));
+        if (!on.length) return '<td class="vsum-cell vsum-free"><span class="vsum-empty">Trống</span></td>';
+        const tags = on.map((f) => `<span class="fac-cell-tag ${themeOf(f.providerId)}" title="${esc(f.name)}">${dotHtml(f.providerId, f.name)}<span>${esc(shortName(f.name))}</span></span>`).join('');
+        if (on.length > 1) {
+          clashes += 1;
+          return `<td class="vsum-cell vsum-clash"><span class="vsum-clash-label">Trùng</span>${tags}</td>`;
+        }
+        return `<td class="vsum-cell vsum-busy">${tags}</td>`;
+      }).join('');
+      return `<tr><th scope="row" class="sched-day-cell"><span class="sched-day-name">${esc(d.label || `Ngày ${d.weekday}`)}</span></th>${cells}</tr>`;
+    }).join('');
+    const status = clashes
+      ? `<p class="form-alert form-alert-warning" role="status" id="vsSummaryClash">Có ${clashes} khung giờ đang trùng giữa các cơ sở; lịch đặt đến trước sẽ được giữ.</p>`
+      : '<p class="form-hint" role="status" id="vsSummaryOk">Không có khung giờ nào trùng giữa các cơ sở của bạn.</p>';
+    return `
+      <section class="dash-section" aria-labelledby="vsSummaryHeading" id="vsSummary">
+        <div class="dash-section-head">
+          <div>
+            <h2 id="vsSummaryHeading" class="dash-section-title">Lịch tổng hợp tuần của tôi</h2>
+            <p class="dash-section-desc">Toàn cảnh khung giờ bạn đang trực ở mọi cơ sở (đã tính giờ mở cửa của từng cơ sở).</p>
+          </div>
+        </div>
+        ${status}
+        <div class="sched-table-wrap">
+          <table class="sched-table vsum-table">
+            <thead><tr><th scope="col" class="sched-day-col">Thứ</th>${SLOT_TIMES.map((t) => `<th scope="col">${esc(t)}<span class="sched-slot-sub">${esc(TimeSlots.periodLabel(t))}</span></th>`).join('')}</tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </section>`;
+  }
+
   function renderWeeklySection() {
     const dirty = isWeeklyDirty();
     const allZero = draftCustom && draftWeekly.every((w) => !w.slots || w.slots.length === 0);
+    const locks = modeLocks();
 
     return `
       <section class="dash-section" aria-labelledby="vsWeeklyHeading">
@@ -456,13 +524,14 @@
 
         <p class="form-alert sched-policy-note" role="status">Thay đổi chỉ áp dụng cho lịch đặt mới; lịch đã đặt không bị hủy tự động.</p>
 
+        ${workModeLine()}
         <div class="sched-segmented" role="radiogroup" aria-label="Chế độ lịch làm việc">
           <label class="sched-seg-btn${!draftCustom ? ' is-active' : ''}">
-            <input type="radio" name="vetScheduleMode" value="facility" class="visually-hidden"${!draftCustom ? ' checked' : ''}>
+            <input type="radio" name="vetScheduleMode" value="facility" class="visually-hidden"${!draftCustom ? ' checked' : ''}${locks.facility ? ' disabled' : ''}>
             <span>Theo lịch của cơ sở</span>
           </label>
           <label class="sched-seg-btn${draftCustom ? ' is-active' : ''}">
-            <input type="radio" name="vetScheduleMode" value="custom" class="visually-hidden"${draftCustom ? ' checked' : ''}>
+            <input type="radio" name="vetScheduleMode" value="custom" class="visually-hidden"${draftCustom ? ' checked' : ''}${locks.custom ? ' disabled' : ''}>
             <span>Lịch riêng của tôi</span>
           </label>
         </div>
@@ -745,6 +814,7 @@
     if (!savedData) { renderEmpty(); return; }
     rootEl.innerHTML = `
       ${linkNotice ? `<div class="form-alert form-alert-info" role="status">${esc(linkNotice)}</div>` : ''}
+      ${renderSummaryGrid()}
       ${renderFacilityPicker()}
       ${renderWeeklySection()}
       ${renderAbsencesSection()}`;
@@ -928,6 +998,24 @@
           confirmLabel: 'Đã hiểu',
           hideCancel: true
         });
+      } else if (err && err.status === 409 && err.code === 'overlap_full_time') {
+        // Không lưu: khung theo ca trùng giờ toàn thời gian của chính bác sĩ ở cơ sở khác.
+        usedDialog = true;
+        const found = err.data && Array.isArray(err.data.conflicts) ? err.data.conflicts : [];
+        const total = Number(err.data && err.data.conflictTotal) || found.length;
+        weeklyErrors = { _global: err.message };
+        render();
+        await Dialog.confirm({
+          title: 'Trùng giờ làm toàn thời gian',
+          text: err.message || 'Khung giờ bạn chọn trùng với giờ làm toàn thời gian ở cơ sở khác.',
+          items: found.map((c) => `${c.label || `Ngày ${c.weekday}`} ${c.time} · ${c.providerName || 'cơ sở khác'}`),
+          moreText: total > found.length ? `và còn ${total - found.length} ô khác` : undefined,
+          note: 'Hãy bỏ các khung giờ trùng rồi lưu lại.',
+          confirmLabel: 'Đã hiểu',
+          hideCancel: true
+        });
+      } else if (err && err.status === 409 && err.code === 'work_mode_locked') {
+        weeklyErrors = { _global: err.message };
       } else if (err && err.status === 422 && err.errors) {
         weeklyErrors = { ...err.errors, _global: err.message };
       } else {

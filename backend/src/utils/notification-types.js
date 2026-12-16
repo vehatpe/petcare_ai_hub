@@ -41,6 +41,7 @@ const NOTIFICATION_TYPES = Object.freeze({
   VETLINK_APPROVED: 'vetlink.approved',
   VETLINK_REJECTED: 'vetlink.rejected',
   VETLINK_REMOVED: 'vetlink.removed',
+  VETLINK_WORKMODE_CHANGED: 'vetlink.work_mode_changed',
   VET_REGISTERED: 'vet.registered',
   VETDOC_RENEWAL_SUBMITTED: 'vetdoc.renewal_submitted',
   VETDOC_RENEWAL_APPROVED: 'vetdoc.renewal_approved',
@@ -295,6 +296,15 @@ const F6C_DEFINITIONS = {
       : `Bác sĩ ${reqName(p, 'vetName')} đã rút khỏi liên kết với ${reqName(p, 'providerName')}.`),
     link: (p) => (reqAudience2(p) === 'vet' ? 'vet-facilities.html' : 'provider-vet-links.html'),
     entityType: 'vet', entityIdKey: 'vetId'
+  }),
+  [NOTIFICATION_TYPES.VETLINK_WORKMODE_CHANGED]: simpleDef({
+    title: 'Hình thức làm việc đã thay đổi',
+    allowed: ['providerName', 'workMode'],
+    body: (p) => {
+      if (p.workMode !== 'full_time' && p.workMode !== 'shift') throw new Error('invalid_param:workMode');
+      return `${reqName(p, 'providerName')} đã chuyển hình thức làm việc của bạn sang ${p.workMode === 'full_time' ? 'toàn thời gian' : 'theo ca'}.`;
+    },
+    link: 'vet-schedule.html'
   }),
   [NOTIFICATION_TYPES.VET_REGISTERED]: simpleDef({
     title: 'Có hồ sơ đăng ký mới chờ duyệt',

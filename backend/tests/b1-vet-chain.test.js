@@ -133,7 +133,12 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
       for (const row of rows) {
         assert.equal(row.targetId, vet.id);
         assert.equal(row.targetId.length, 36);
-        assert.equal(row.detail, JSON.stringify({ providerId: longPid }));
+        // Yêu cầu/duyệt ghi thêm hình thức làm việc (migration 030); các hành động còn lại chỉ có providerId.
+        const expected = {
+          vet_link_request: { providerId: longPid, workMode: 'shift' },
+          vet_link_approve: { providerId: longPid, workMode: 'shift', requestedWorkMode: 'shift' }
+        }[action] || { providerId: longPid };
+        assert.equal(row.detail, JSON.stringify(expected));
       }
     }
   });

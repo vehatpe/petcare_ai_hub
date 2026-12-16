@@ -30,7 +30,7 @@ async function setup(t, { vetCount = 1 } = {}) {
   for (let i = 1; i <= vetCount; i += 1) {
     const vet = { id: uid(i), role: 'vet', status: 'active', fullName: `BS N7 ${i}`, email: `n7-${i}@fe.test`, phone: `09300000${String(i).padStart(2, '0')}`, providerId: 'p-n7-1' };
     state.users.push(vet);
-    state.vetFacilities.push({ vetId: vet.id, providerId: 'p-n7-1', status: 'active', scheduleCustom: false, requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+    state.vetFacilities.push({ vetId: vet.id, providerId: 'p-n7-1', status: 'active', workMode: 'shift', scheduleCustom: false, requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
     vets.push(vet);
   }
   const sess = (u) => ({ token: makeToken(u, app.config), user: { id: u.id, role: u.role, fullName: u.fullName, email: u.email } });
@@ -222,7 +222,7 @@ test('N7-FE (f) khóa nút khi đang gửi; đổi cơ sở giữa chừng khôn
   const env = await setup(t);
   const { state } = env.app.testHelpers;
   // Bác sĩ thứ hai liên kết cả 2 cơ sở để có bộ chọn cơ sở.
-  state.vetFacilities.push({ vetId: env.vets[0].id, providerId: 'p-n7-2', status: 'active', scheduleCustom: false, requestedAt: '2026-05-02T00:00:00.000Z', decidedAt: '2026-05-02T00:00:00.000Z' });
+  state.vetFacilities.push({ vetId: env.vets[0].id, providerId: 'p-n7-2', status: 'active', workMode: 'shift', scheduleCustom: false, requestedAt: '2026-05-02T00:00:00.000Z', decidedAt: '2026-05-02T00:00:00.000Z' });
   let release;
   const gate = new Promise((r) => { release = r; });
   const page = await env.open(env.vets[0], {

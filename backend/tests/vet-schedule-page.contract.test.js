@@ -67,7 +67,7 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
   state.users.push(prov1, prov2, prov3, vetSolo, vetMulti, vetFac3, vetNone, vetAbs);
   const tok = (u) => makeToken(u, app.config);
   const sess = (u) => !u ? null : ({ token: tok(u), user: { id: u.id, role: u.role, fullName: u.fullName, email: u.email } });
-  const link = (vetId, providerId) => state.vetFacilities.push({ vetId, providerId, status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+  const link = (vetId, providerId) => state.vetFacilities.push({ vetId, providerId, status: 'active', workMode: 'shift', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   link(vetSolo.id, 'p-vp-1'); link(vetMulti.id, 'p-vp-1'); link(vetFac3.id, 'p-vp-3'); link(vetAbs.id, 'p-vp-1');
 
   // Liên kết cơ sở thứ hai bằng luồng B1: bác sĩ gửi yêu cầu, cơ sở duyệt.

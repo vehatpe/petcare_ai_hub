@@ -44,7 +44,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
   state.users.push(prov1, vetA, vetB, vetC, vetX);
   const tok = (u) => makeToken(u, app.config);
   for (const v of [vetA, vetB, vetC, vetX]) {
-    state.vetFacilities.push({ vetId: v.id, providerId: 'p-bv-1', status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+    state.vetFacilities.push({ vetId: v.id, providerId: 'p-bv-1', status: 'active', workMode: 'shift', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   }
 
   // vetA: lịch riêng chỉ làm 07:00 vào thứ của ngày d  → các khung khác là vet_off

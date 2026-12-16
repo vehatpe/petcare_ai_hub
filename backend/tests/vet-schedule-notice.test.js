@@ -23,7 +23,7 @@ function setupVetEnv({ clockDate = new Date('2026-06-01T02:00:00Z'), timezone = 
   const vet = { id: VET_ID, role: 'vet', providerId: PROVIDER_ID, status: 'active', fullName: 'BS Notice' };
   state.users.push(vet);
   state.vetFacilities.push({
-    vetId: VET_ID, providerId: PROVIDER_ID, status: 'active', scheduleCustom: false,
+    vetId: VET_ID, providerId: PROVIDER_ID, status: 'active', workMode: 'shift', scheduleCustom: false,
     requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z'
   });
   const token = makeToken(vet, config);

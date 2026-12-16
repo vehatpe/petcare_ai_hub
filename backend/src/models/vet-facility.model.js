@@ -21,6 +21,7 @@ module.exports = (db) => ({
   async listByVet(vetId, runner = db) {
     const rows = await runner.query(
       `SELECT vf.ProviderId, p.Name AS ProviderName, p.IsActive, vf.Status, vf.RequestedAt, vf.DecidedAt,
+              vf.WorkMode, vf.RequestedWorkMode,
               CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
        FROM dbo.Vet_Facilities vf
        INNER JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
@@ -34,6 +35,8 @@ module.exports = (db) => ({
       providerName: r.ProviderName,
       status: r.Status,
       isPrimary: Boolean(r.IsPrimary),
+      workMode: r.WorkMode || null,
+      requestedWorkMode: r.RequestedWorkMode || 'shift',
       isActive: Boolean(r.IsActive),
       requestedAt: iso(r.RequestedAt),
       decidedAt: iso(r.DecidedAt)
@@ -43,7 +46,7 @@ module.exports = (db) => ({
   /** Cơ sở mà bác sĩ đang làm việc (liên kết `active`), thứ tự ổn định: DecidedAt tăng dần rồi ProviderId. */
   async listActiveByVet(vetId, runner = db) {
     const rows = await runner.query(
-      `SELECT vf.ProviderId, p.Name, p.IsActive
+      `SELECT vf.ProviderId, p.Name, p.IsActive, vf.WorkMode
        FROM dbo.Vet_Facilities vf
        INNER JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
        WHERE vf.VetId = @vetId AND vf.Status = 'active'
@@ -53,7 +56,8 @@ module.exports = (db) => ({
     return rows.map((r) => ({
       providerId: r.ProviderId,
       name: r.Name,
-      isActive: Boolean(r.IsActive)
+      isActive: Boolean(r.IsActive),
+      workMode: r.WorkMode || null
     }));
   },
 
@@ -73,6 +77,7 @@ module.exports = (db) => ({
   async getLink(vetId, providerId, runner = db) {
     const [r] = await runner.query(
       `SELECT vf.VetId, vf.ProviderId, vf.Status, vf.RequestedAt, vf.DecidedAt,
+              vf.WorkMode, vf.RequestedWorkMode, vf.ScheduleCustom,
               CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
        FROM dbo.Vet_Facilities vf
        INNER JOIN dbo.Users u ON u.UserId = vf.VetId
@@ -85,6 +90,9 @@ module.exports = (db) => ({
       providerId: r.ProviderId,
       status: r.Status,
       isPrimary: Boolean(r.IsPrimary),
+      workMode: r.WorkMode || null,
+      requestedWorkMode: r.RequestedWorkMode || 'shift',
+      scheduleCustom: Boolean(r.ScheduleCustom),
       requestedAt: iso(r.RequestedAt),
       decidedAt: iso(r.DecidedAt)
     };
@@ -113,33 +121,75 @@ module.exports = (db) => ({
     return Boolean(r?.Found);
   },
 
-  async upsertRequest(vetId, providerId, runner = db) {
+  async upsertRequest(vetId, providerId, requestedWorkMode = 'shift', runner = db) {
     const [existing] = await runner.query(
       `SELECT Status FROM dbo.Vet_Facilities WHERE VetId = @vetId AND ProviderId = @providerId`,
       { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
     );
+    const params = {
+      vetId: [T.guid, vetId],
+      providerId: [T.vstr(50), providerId],
+      mode: [T.vstr(20), requestedWorkMode]
+    };
     if (existing) {
       await runner.query(
         `UPDATE dbo.Vet_Facilities
-         SET Status = 'pending', RequestedAt = SYSUTCDATETIME(), DecidedBy = NULL, DecidedAt = NULL
+         SET Status = 'pending', RequestedAt = SYSUTCDATETIME(), DecidedBy = NULL, DecidedAt = NULL,
+             RequestedWorkMode = @mode, WorkMode = NULL
          WHERE VetId = @vetId AND ProviderId = @providerId`,
-        { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+        params
       );
     } else {
       await runner.query(
-        `INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status)
-         VALUES (@vetId, @providerId, 'pending')`,
-        { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
+        `INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, RequestedWorkMode)
+         VALUES (@vetId, @providerId, 'pending', @mode)`,
+        params
       );
     }
+  },
+
+  /**
+   * Liên kết full_time của bác sĩ ở cơ sở KHÁC `exceptProviderId`: `active` có WorkMode='full_time'
+   * hoặc `pending` xin full_time (RequestedWorkMode). Trả về mảng { providerId, status }.
+   */
+  async listFullTimeOther(vetId, exceptProviderId, runner = db) {
+    const rows = await runner.query(
+      `SELECT ProviderId, Status
+       FROM dbo.Vet_Facilities
+       WHERE VetId = @vetId AND ProviderId <> @providerId
+         AND ((Status = 'active' AND WorkMode = 'full_time')
+           OR (Status = 'pending' AND RequestedWorkMode = 'full_time'))`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), exceptProviderId] }
+    );
+    return rows.map((r) => ({ providerId: r.ProviderId, status: r.Status }));
+  },
+
+  /** Chỉ đổi cột WorkMode (đã chốt) của liên kết `active`; trả về true nếu có dòng được cập nhật. */
+  async setWorkMode(vetId, providerId, workMode, runner = db) {
+    const rows = await runner.query(
+      `UPDATE dbo.Vet_Facilities
+       SET WorkMode = @mode
+       OUTPUT INSERTED.WorkMode
+       WHERE VetId = @vetId AND ProviderId = @providerId AND Status = 'active'`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId], mode: [T.vstr(20), workMode] }
+    );
+    return rows.length > 0;
+  },
+
+  /** Đồng bộ "cơ sở nhà" trên tài khoản bác sĩ (Users.ProviderId); null = không có cơ sở nhà. */
+  async setHomeProvider(vetId, providerId, runner = db) {
+    await runner.query(
+      `UPDATE dbo.Users SET ProviderId = @providerId WHERE UserId = @vetId AND Role = 'vet'`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId || null] }
+    );
   },
 
   async insertActive(vetId, providerId, decidedBy, runner = db) {
     await runner.query(
       `IF NOT EXISTS (SELECT 1 FROM dbo.Vet_Facilities WHERE VetId = @vetId AND ProviderId = @providerId)
        BEGIN
-         INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedBy, DecidedAt)
-         VALUES (@vetId, @providerId, 'active', @decidedBy, SYSUTCDATETIME());
+         INSERT INTO dbo.Vet_Facilities (VetId, ProviderId, Status, DecidedBy, DecidedAt, WorkMode, RequestedWorkMode, ScheduleCustom)
+         VALUES (@vetId, @providerId, 'active', @decidedBy, SYSUTCDATETIME(), 'full_time', 'full_time', 0);
        END`,
       { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId], decidedBy: [T.guid, decidedBy || null] }
     );
@@ -148,7 +198,8 @@ module.exports = (db) => ({
   async updateStatus(vetId, providerId, { from, to, decidedBy }, runner = db) {
     const rows = await runner.query(
       `UPDATE dbo.Vet_Facilities
-       SET Status = @to, DecidedBy = @decidedBy, DecidedAt = SYSUTCDATETIME()
+       SET Status = @to, DecidedBy = @decidedBy, DecidedAt = SYSUTCDATETIME(),
+           WorkMode = CASE WHEN @to = 'active' THEN WorkMode ELSE NULL END
        OUTPUT INSERTED.Status
        WHERE VetId = @vetId AND ProviderId = @providerId AND Status = @from`,
       {
@@ -179,6 +230,7 @@ module.exports = (db) => ({
       `SELECT vf.VetId, u.FullName AS VetName, vf.Status, vf.RequestedAt, vf.DecidedAt,
               u.OrgLicenseNo, u.OrgLicenseExpiresOn, u.OrgArea, u.Email, u.Phone,
               u.Specialty, u.Qualifications, u.ExperienceYears, u.Bio,
+              vf.WorkMode, vf.RequestedWorkMode,
               CASE WHEN u.ProviderId = vf.ProviderId THEN 1 ELSE 0 END AS IsPrimary
        FROM dbo.Vet_Facilities vf
        INNER JOIN dbo.Users u ON u.UserId = vf.VetId
@@ -195,6 +247,8 @@ module.exports = (db) => ({
         requestedAt: iso(r.RequestedAt),
         decidedAt: iso(r.DecidedAt),
         isPrimary: Boolean(r.IsPrimary),
+        workMode: r.WorkMode || null,
+        requestedWorkMode: r.RequestedWorkMode || 'shift',
         // Cơ sở cần số CCHN/khu vực để thẩm định yêu cầu (mọi trạng thái).
         licenseNo: r.OrgLicenseNo || null,
         licenseExpiresOn: toYmdOrNull(r.OrgLicenseExpiresOn),
