@@ -122,7 +122,8 @@ test('DOC-FE bác sĩ: thẻ hồ sơ hai trạng thái, nhãn thiếu, không n
   for (const label of ['Chuyên khoa', 'Bằng cấp &amp; chứng chỉ đào tạo', 'Số năm kinh nghiệm', 'Tệp chứng chỉ hành nghề (CCHN)', 'Tệp bằng chuyên môn']) {
     assert.ok(status.includes(label), `thiếu nhãn ${label}`);
   }
-  assert.ok(page.el('vetDocsStatus').innerHTML.includes('href="#vetProfileCard"'), 'trường chuyên môn trỏ về biểu mẫu phía trên');
+  // UI v3: thẻ "Hồ sơ giấy tờ" nay nằm TRƯỚC thẻ "Hồ sơ chuyên môn" trên trang; anchor vẫn trỏ đúng id, chỉ đổi hướng cuộn (xuống dưới thay vì lên trên).
+  assert.ok(page.el('vetDocsStatus').innerHTML.includes('href="#vetProfileCard"'), 'trường chuyên môn trỏ về biểu mẫu (nay nằm phía dưới)');
   const rows = page.el('vetDocsBody').innerHTML;
   assert.equal(rows.split('class="vdoc-row"').length - 1, 3);
   assert.ok(rows.includes('Chưa tải tệp'));

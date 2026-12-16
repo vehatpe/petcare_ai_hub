@@ -55,6 +55,69 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>`;
   }
 
+  /* ---------- Weight trend: % change vs the previous measurement, and how many days apart ---------- */
+  function weightTrend(weights) {
+    if (!Array.isArray(weights) || weights.length < 2) return null;
+    const latest = weights[weights.length - 1];
+    const prev = weights[weights.length - 2];
+    if (!(prev.weightKg > 0)) return null;
+    const pct = ((latest.weightKg - prev.weightKg) / prev.weightKg) * 100;
+    const dLatest = Fmt.parseDate(latest.measuredOn);
+    const dPrev = Fmt.parseDate(prev.measuredOn);
+    const days = dLatest && dPrev ? Math.round((dLatest.getTime() - dPrev.getTime()) / 86400000) : null;
+    return { pct, days, latest, prev, alert: Math.abs(pct) > 10 && days !== null && days < 30 };
+  }
+
+  function trendBadge(trend) {
+    if (!trend) return '';
+    const sign = trend.pct > 0 ? '+' : '';
+    const dir = trend.pct > 0 ? 'tăng' : (trend.pct < 0 ? 'giảm' : 'không đổi');
+    const cls = trend.alert ? 'trend-badge trend-badge-warn' : 'trend-badge';
+    return `<span class="${cls}">${sign}${trend.pct.toFixed(1)}% (${esc(dir)} so với lần đo trước)</span>`;
+  }
+
+  /* ---------- Header tổng quan: 3 chỉ số nhanh (cân nặng, tiêm chủng, lần khám gần nhất) ---------- */
+  function overviewSection(d) {
+    const trend = weightTrend(d.weights);
+    const latestW = d.weights[d.weights.length - 1];
+    const weightTile = `
+      <div class="overview-tile">
+        <p class="overview-label">Cân nặng</p>
+        ${latestW
+          ? `<p class="overview-value">${esc(Fmt.kg(latestW.weightKg))}</p><p class="overview-sub">${trend ? trendBadge(trend) : `đo ngày ${esc(Fmt.dateShort(latestW.measuredOn))}`}</p>`
+          : '<p class="overview-value overview-value-empty">Chưa có số đo</p>'}
+      </div>`;
+
+    const sum = d.vaccineSummary;
+    const vaxTile = `
+      <div class="overview-tile overview-tile-ring">
+        ${sum.total ? ring(sum) : '<div class="ring ring-empty" aria-hidden="true"></div>'}
+        <div>
+          <p class="overview-label">Tiêm chủng</p>
+          <p class="overview-sub">${sum.total ? `${sum.upToDate}/${sum.total} loại còn hạn` : 'Chưa có dữ liệu'}</p>
+        </div>
+      </div>`;
+
+    const lastVisit = d.medicalRecords[0];
+    const visitTile = `
+      <div class="overview-tile">
+        <p class="overview-label">Lần khám gần nhất</p>
+        ${lastVisit
+          ? `<p class="overview-value overview-value-sm">${esc(Fmt.dateShort(lastVisit.visitDate))}</p><p class="overview-sub">${lastVisit.vetName ? esc(lastVisit.vetName) : 'Cơ sở thú y'}</p>`
+          : '<p class="overview-value overview-value-empty">Chưa có lần khám</p>'}
+      </div>`;
+
+    const warn = trend && trend.alert
+      ? `<p class="overview-warn" role="status">⚠ Cân nặng ${trend.pct > 0 ? 'tăng' : 'giảm'} ${Math.abs(trend.pct).toFixed(1)}% chỉ trong ${trend.days} ngày — có thể hỏi AI hoặc đặt lịch khám để kiểm tra.</p>`
+      : '';
+
+    return `
+      <section class="health-overview" aria-label="Tổng quan sức khỏe">
+        <div class="overview-grid">${weightTile}${vaxTile}${visitTile}</div>
+        ${warn}
+      </section>`;
+  }
+
   /* ---------- Sections ---------- */
   function weightSection(d) {
     const latest = d.weights[d.weights.length - 1];
@@ -89,10 +152,22 @@ document.addEventListener('DOMContentLoaded', () => {
     return `
       <section class="health-card" aria-labelledby="hWeight">
         <h2 id="hWeight">Cân nặng</h2>
+        ${d.weights.length >= 2 ? `<p class="weight-trend-line">${trendBadge(weightTrend(d.weights))}</p>` : ''}
         ${chart}
         ${form}
         ${rows ? `<ul class="record-list weight-list">${rows}</ul>` : ''}
       </section>`;
+  }
+
+  /* ---------- Gợi ý tên vắc-xin theo loài (chỉ là gợi ý, vẫn cho nhập tự do) ---------- */
+  const VAX_SUGGESTIONS = {
+    dog: ['Dại (Rabies)', '5 bệnh (DHPPi)', '7 bệnh (DHLPPi + Corona)', 'Care (Canine Distemper)', 'Parvo (Parvovirus)', 'Ho cũi chó (Bordetella)', 'Lepto (Leptospirosis)'],
+    cat: ['Dại (Rabies)', 'FVRCP (Viêm mũi khí quản - Calici - Giảm bạch cầu)', 'FeLV (Bệnh bạch cầu mèo)', 'FIV (Suy giảm miễn dịch mèo)']
+  };
+
+  function vaxSuggestionsFor(pId) {
+    const pet = pets.find((p) => p.id === pId);
+    return (pet && VAX_SUGGESTIONS[pet.species]) || [];
   }
 
   function vaccineSection(d) {
@@ -130,7 +205,9 @@ document.addEventListener('DOMContentLoaded', () => {
         <details class="add-details">
           <summary class="btn btn-outline btn-sm">Thêm mũi tiêm</summary>
           <form class="inline-form" id="vaxForm" novalidate>
-            <div class="form-group"><label class="form-label" for="vName">Tên vắc-xin</label><input class="form-control" id="vName" name="vaccineName" maxlength="100" required></div>
+            <div class="form-group"><label class="form-label" for="vName">Tên vắc-xin</label><input class="form-control" id="vName" name="vaccineName" maxlength="100" list="vaxNameList" required>
+              <datalist id="vaxNameList">${vaxSuggestionsFor(petId).map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+            </div>
             <div class="form-group"><label class="form-label" for="vDate">Ngày tiêm</label><input class="form-control" id="vDate" name="administeredOn" type="date" max="${Fmt.todayIso()}" required></div>
             <div class="form-group"><label class="form-label" for="vNext">Hạn mũi tiếp theo <span class="optional">(nếu có)</span></label><input class="form-control" id="vNext" name="nextDueOn" type="date"></div>
             <div class="form-group"><label class="form-label" for="vProv">Nơi tiêm <span class="optional">(nếu có)</span></label><input class="form-control" id="vProv" name="providerName" maxlength="120"></div>
@@ -164,6 +241,36 @@ document.addEventListener('DOMContentLoaded', () => {
       </section>`;
   }
 
+  /* ---------- Dòng thời gian hợp nhất: gộp cân nặng + tiêm chủng + bệnh án từ cùng payload đã tải ---------- */
+  const TIMELINE_META = {
+    weight: { icon: '⚖', cls: 'tl-weight' },
+    vax: { icon: '💉', cls: 'tl-vax' },
+    visit: { icon: '🩺', cls: 'tl-visit' }
+  };
+
+  function timelineSection(d) {
+    const events = [
+      ...d.weights.map((w) => ({ date: w.measuredOn, type: 'weight', label: `Cân nặng: ${Fmt.kg(w.weightKg)}` })),
+      ...d.vaccinations.map((v) => ({ date: v.administeredOn, type: 'vax', label: `Tiêm: ${v.vaccineName}` })),
+      ...d.medicalRecords.map((r) => ({ date: r.visitDate, type: 'visit', label: `Khám bệnh${r.vetName ? ` · ${r.vetName}` : ''}` }))
+    ].filter((e) => e.date).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+
+    if (!events.length) return '';
+    const MAX = 8;
+    const items = events.slice(0, MAX).map((e) => {
+      const meta = TIMELINE_META[e.type];
+      return `<li class="tl-item ${meta.cls}"><span class="tl-icon" aria-hidden="true">${meta.icon}</span><span class="tl-date">${esc(Fmt.dateShort(e.date))}</span><span class="tl-label">${esc(e.label)}</span></li>`;
+    }).join('');
+    const more = events.length > MAX ? `<p class="tl-more">Và ${events.length - MAX} sự kiện cũ hơn — xem chi tiết ở các mục bên dưới.</p>` : '';
+
+    return `
+      <section class="health-card health-timeline" aria-labelledby="hTimeline">
+        <h2 id="hTimeline">Dòng thời gian sức khỏe</h2>
+        <ul class="tl-list">${items}</ul>
+        ${more}
+      </section>`;
+  }
+
   /* ---------- Load ---------- */
   function showError(el, id, msg) {
     const e = document.getElementById(id);
@@ -172,7 +279,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function render(d) {
-    body.innerHTML = weightSection(d) + vaccineSection(d) + recordsSection(d);
+    body.innerHTML = overviewSection(d) + timelineSection(d) + weightSection(d) + vaccineSection(d) + recordsSection(d);
 
     body.querySelectorAll('[data-offset]').forEach((el) => el.style.setProperty('--ring-offset', el.dataset.offset));
     body.querySelector('[data-focus-weight]')?.addEventListener('click', () => document.getElementById('wKg').focus());
@@ -249,6 +356,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ${pets.length > 1 ? `<label class="visually-hidden" for="petPick">Chọn thú cưng</label>
         <select class="form-control health-pet-select" id="petPick">${pets.map((p) => `<option value="${esc(p.id)}"${p.id === petId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<p class="health-pet-name">${esc(PetService.summary(pet))}</p>`}
       <a class="btn btn-secondary btn-sm" href="ai-assistant.html?pet=${encodeURIComponent(petId)}">Hỏi AI về bé</a>
+      <a class="btn btn-secondary btn-sm" href="ai-assistant.html?pet=${encodeURIComponent(petId)}&prefill=${encodeURIComponent(`Hãy tóm tắt tình trạng sức khỏe hiện tại của ${pet.name} dựa trên cân nặng, tiêm chủng và bệnh án gần đây.`)}">AI tóm tắt sức khỏe bé</a>
       <a class="btn btn-outline btn-sm" href="booking.html?pet=${encodeURIComponent(petId)}">Đặt lịch</a>`;
     document.getElementById('petPick')?.addEventListener('change', (e) => {
       petId = e.target.value;

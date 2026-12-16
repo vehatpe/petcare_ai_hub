@@ -146,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let petsReady = false;
   let pendingApplySessionId = null; // sessionId cần applySessionPet khi pets về sau
 
-  PetService.list()
+  const petsLoaded = PetService.list()
     .then((list) => {
       pets = list;
       petSelect.disabled = false;
@@ -511,6 +511,16 @@ document.addEventListener('DOMContentLoaded', () => {
     setBusy(false);
   }
 
+  /* ---- ?prefill= : tự điền + tự gửi 1 câu hỏi mồi (vd. nút "AI tóm tắt sức khỏe bé") ----
+     Xóa param khỏi URL ngay sau khi lấy ra để F5/chia sẻ link không gửi lặp lại. */
+  const prefillText = (urlParams.get('prefill') || '').trim();
+  if (prefillText) {
+    const p = new URLSearchParams(window.location.search);
+    p.delete('prefill');
+    const qs = p.toString();
+    history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
+  }
+
   /* ============================================================
      Khởi động
      ============================================================ */
@@ -522,6 +532,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (initialSessionId) {
       // Dùng hàm chung openSession — xử lý nạp, thú cưng, lỗi (L2)
       await openSession(initialSessionId);
+    }
+
+    if (prefillText) {
+      // Đợi danh sách thú cưng tải xong để currentPet đã đúng trước khi gửi
+      await petsLoaded.catch(() => {});
+      sendMessage(prefillText);
     }
   }
 

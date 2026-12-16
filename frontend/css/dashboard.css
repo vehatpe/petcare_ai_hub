@@ -2707,6 +2707,35 @@
 .vdoc-renewal {
   margin-bottom: var(--space-3);
 }
+/* UI v3: khối "xin gia hạn CCHN" thu gọn mặc định, chỉ mở khi người dùng chủ động bấm vào. */
+.vprof-renewal-details {
+  margin: var(--space-4) 0;
+  border: var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--color-surface-muted);
+}
+.vprof-renewal-details[open] {
+  padding-bottom: var(--space-4);
+}
+.vprof-renewal-summary {
+  list-style: none;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.vprof-renewal-summary::-webkit-details-marker {
+  display: none;
+}
+.vprof-renewal-summary::before {
+  content: '▸ ';
+}
+.vprof-renewal-details[open] > .vprof-renewal-summary::before {
+  content: '▾ ';
+}
+.vprof-renewal-details .form-group:first-of-type {
+  margin-top: var(--space-4);
+}
 
 /* ---------- R5: admin-bookings (không dùng style="") ---------- */
 .dialog-backdrop[hidden] { display: none; }
