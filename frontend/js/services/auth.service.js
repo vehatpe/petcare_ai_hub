@@ -134,6 +134,7 @@
         orgType: String(input.orgType || ''),
         orgArea: String(input.orgArea || '').trim(),
         licenseNo: input.licenseNo !== undefined && input.licenseNo !== null ? String(input.licenseNo).trim() : null,
+        licenseExpiresOn: input.licenseExpiresOn !== undefined && input.licenseExpiresOn !== null ? String(input.licenseExpiresOn).trim() : null,
         taxCode: input.taxCode !== undefined && input.taxCode !== null ? String(input.taxCode).trim() : null
       };
 
