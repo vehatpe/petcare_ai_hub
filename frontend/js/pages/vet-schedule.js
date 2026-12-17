@@ -32,6 +32,8 @@
   // N7: ô (thứ|giờ) có lịch hẹn bị khóa bởi quy tắc báo trước; token chống kết quả muộn khi đổi cơ sở/tải lại.
   let lockedCells = new Set();
   let viewToken = 0;
+  let pendingProviderId = ''; // pill vừa bấm, đang tải lịch cơ sở đó (giữ nguyên bảng cũ, không xóa trắng)
+  let switchSeq = 0;
 
   // F-8: tổng quan lịch ở mọi cơ sở (màu theo cơ sở, giờ trực chéo). Chỉ tải khi có >= 2 cơ sở đang hoạt động.
   const FAC_THEME_COUNT = 6;
@@ -206,6 +208,35 @@
     return Boolean(row && (row.slots || []).includes(time));
   }
 
+  /** Các khung trong `slots` của `weekday` đang mở ở cơ sở này mà cơ sở KHÁC đã trực: [{ slot, names: [...] }]. */
+  function heldByOthers(weekday, slots) {
+    if (!overviewReady()) return [];
+    const out = [];
+    slots.forEach((slot) => {
+      if (!facilityOpenSlots(weekday).has(slot)) return; // ô cơ sở đóng không hiệu lực → không xung đột
+      const others = otherFacilitiesOn(weekday, slot);
+      if (others.length) out.push({ slot, names: others.map((f) => f.name) });
+    });
+    return out;
+  }
+
+  /** Báo rõ vì sao không chọn được; trả true nếu có khung bị giữ (hành động phải dừng, trạng thái giữ nguyên). */
+  function rejectIfHeld(held) {
+    if (!held.length) return false;
+    const names = [...new Set(held.flatMap((h) => h.names))].join(', ');
+    Toast.show({
+      title: 'Không chọn được khung giờ',
+      message: `Đã trực tại ${names} — hãy tắt bên đó trước khi chọn ở đây.`,
+      type: 'warning'
+    });
+    return true;
+  }
+
+  /** Lưu bị khóa khi lịch riêng đang nháp vẫn còn khung giao với cơ sở khác (máy chủ cũng chặn 409 schedule_overlap). */
+  function saveBlockedByOverlap() {
+    return Boolean(draftCustom && overviewReady() && countSelectedOverlap() > 0);
+  }
+
   /** Số ô lưới đang sửa bật ở cơ sở đang chọn (và cơ sở mở cửa) mà ≥ 1 cơ sở khác cũng trực. */
   function countSelectedOverlap() {
     let n = 0;
@@ -258,8 +289,9 @@
       return { chipClass: ` fac-cell-self ${selTheme}`, tag: tag + overlap, status: `đang trực, trùng với: ${names}` };
     }
     if (others.length) {
-      const text = others.length === 1 ? `Trực ở ${shortName(first.name)}` : `Trực ở ${others.length} cơ sở`;
-      const title = others.length === 1 ? first.name : names;
+      // Nhãn gọn: chấm màu + tên ngắn (cắt ellipsis bằng CSS); tên đầy đủ nằm ở title.
+      const text = others.length === 1 ? shortName(first.name) : `${others.length} cơ sở`;
+      const title = `Trực ở ${others.length === 1 ? first.name : names}`;
       const tag = `<span class="fac-cell-tag ${themeOf(first.providerId)}" title="${esc(title)}">${dotHtml(first.providerId, first.name)}<span>${esc(text)}</span></span>`;
       return { chipClass: ` fac-cell-other ${themeOf(first.providerId)}`, tag, status: `${closed ? 'cơ sở đóng' : 'nghỉ'}, đang trực ở ${names}` };
     }
@@ -291,23 +323,53 @@
 
   // ---------- Render ----------
 
-  /** Hàng pill chọn nhanh cơ sở (lớp PHỤ của <select id="vsFacility">), thứ tự = thứ tự gán màu trong overview. */
+  /** Số khung giờ hiệu lực (đã GIAO giờ mở cửa cơ sở) của một cơ sở theo overview. */
+  function facCount(providerId) {
+    return (overviewOn.get(providerId) || new Set()).size;
+  }
+
+  /** Các khung đang trùng giữa ≥ 2 cơ sở, gom theo thứ: [{ weekday, times: [...] }] và tổng số khung trùng. */
+  function overviewClashes() {
+    const groups = [];
+    let total = 0;
+    for (let wd = 1; wd <= 7; wd += 1) {
+      const times = SLOT_TIMES.filter((slot) => overview.facilities
+        .filter((f) => overviewOn.has(f.providerId) && overviewOn.get(f.providerId).has(cellKey(wd, slot))).length > 1);
+      if (times.length) { groups.push({ weekday: wd, times }); total += times.length; }
+    }
+    return { groups, total };
+  }
+
+  /**
+   * Dải pill vừa TÓM TẮT vừa CHỌN CƠ SỞ: chấm màu + tên + số khung (bấm để chuyển cơ sở đang xem), thêm pill "Trống".
+   * Tên dài bị cắt ellipsis, tên đầy đủ ở title. Thứ tự = thứ tự gán màu trong overview.
+   */
   function renderLegend() {
     if (!overviewReady()) return '';
     const pills = overview.facilities
       .map((o) => facilities.find((f) => f.providerId === o.providerId))
       .filter(Boolean)
       .map((f) => {
-        const on = f.providerId === selectedProviderId;
+        const on = f.providerId === (pendingProviderId || selectedProviderId);
         const theme = themeOf(f.providerId);
-        const label = `${f.providerName}${f.isPrimary ? ' (cơ sở chính)' : ''}`;
+        const n = facCount(f.providerId);
+        const label = `${f.providerName}${f.isPrimary ? ' (cơ sở chính)' : ''}: ${n} khung`;
         return `
-          <button type="button" class="fac-pill ${theme}" data-action="pick-facility" data-provider-id="${esc(f.providerId)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${esc(label)}">
+          <button type="button" class="fac-pill ${theme}" data-action="pick-facility" data-provider-id="${esc(f.providerId)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${esc(label)}" title="${esc(label)}">
             ${dotHtml(f.providerId, f.providerName)}
-            <span>${esc(f.providerName)}</span>${f.isPrimary ? '<span class="fac-pill-note">(cơ sở chính)</span>' : ''}${on ? '<span class="fac-pill-check" aria-hidden="true">✓</span>' : ''}
+            <span class="fac-pill-name">${esc(f.providerName)}</span><span class="fac-pill-count">: ${esc(n)} khung</span>${f.isPrimary ? '<span class="fac-pill-note">(cơ sở chính)</span>' : ''}${on ? '<span class="fac-pill-check" aria-hidden="true">✓</span>' : ''}
           </button>`;
       }).join('');
-    return `<div class="fac-legend" role="group" aria-label="Chọn nhanh cơ sở">${pills}</div>`;
+    return `<div class="fac-legend" role="group" aria-label="Chọn cơ sở đang xem">${pills}</div>`;
+  }
+
+  /** Banner vàng: có khung trùng giữa các cơ sở → ghi rõ thứ + giờ trùng. */
+  function renderClashBanner() {
+    if (!overviewReady()) return '';
+    const { groups, total } = overviewClashes();
+    if (!total) return '';
+    const detail = groups.map((g) => `${weekdayLabel(g.weekday)} ${g.times.join(', ')}`).join(' · ');
+    return `<p class="form-alert form-alert-warning vsum-clash-banner" role="status" id="vsSummaryClash">Có ${esc(total)} khung giờ đang trùng giữa các cơ sở (${esc(detail)}); lịch đặt đến trước sẽ được giữ.</p>`;
   }
 
   function renderOverviewWarn() {
@@ -319,7 +381,7 @@
     if (!overviewReady()) return '';
     const n = countSelectedOverlap();
     if (!n) return '';
-    return `<p class="fac-overlap-note" role="status">Có ${esc(n)} khung giờ trùng với cơ sở khác; lịch đặt đến trước sẽ được giữ.</p>`;
+    return `<p class="fac-overlap-note" role="alert">Còn ${esc(n)} khung giờ trùng với cơ sở khác. Hãy tắt các khung đó (hoặc tắt bên cơ sở kia) rồi mới lưu được.</p>`;
   }
 
   function renderHintBanner() {
@@ -333,6 +395,15 @@
 
   function renderFacilityPicker() {
     if (facilities.length >= 2) {
+      // Có tổng quan: dải pill (kiêm tóm tắt) thay cho combobox. Chưa có tổng quan (đang lỗi): giữ combobox để vẫn chuyển được cơ sở.
+      if (overviewReady()) {
+        return `
+          <div class="vsched-facility-pick vsched-facility-strip">
+            <span class="form-label">Cơ sở đang xem</span>
+            ${renderLegend()}
+          </div>
+          ${renderClashBanner()}`;
+      }
       return `
         <div class="vsched-facility-pick">
           <label for="vsFacility" class="form-label">Cơ sở đang xem</label>
@@ -340,7 +411,6 @@
             ${facilities.map((f) => `<option value="${esc(f.providerId)}"${f.providerId === selectedProviderId ? ' selected' : ''}>${esc(f.providerName)}${f.isPrimary ? ' (cơ sở chính)' : ''}</option>`).join('')}
           </select>
         </div>
-        ${renderLegend()}
         ${renderOverviewWarn()}`;
     }
     const only = facilities[0];
@@ -389,16 +459,13 @@
           ${tag}
         </td>`;
     }
-    // Cơ sở đã đóng khung này: không cho TICK MỚI (tránh đăng ký trực vào giờ cơ sở không mở),
-    // nhưng vẫn cho bác sĩ tự BỎ một khung đã bật từ trước (khi cơ sở mới đổi giờ) để dọn lịch.
-    const blockNew = closed && !on;
     const label = info
       ? `${w.label} ${slot}: ${info.status}${warnText}`
-      : `${w.label} ${slot}${closed ? ' (cơ sở đóng, không thể chọn)' : ''}${warnText}`;
+      : `${w.label} ${slot}${closed ? ' (cơ sở đóng)' : ''}${warnText}`;
     return `
       <td class="sched-slot-cell${warn ? ' vnote-cell-warn' : ''}">
-        <label class="sched-chip${on ? ' is-on' : ''}${chipExtra}${blockNew ? ' sched-chip-disabled' : ''}">
-          <input type="checkbox" class="visually-hidden" data-action="toggle-slot" data-weekday="${esc(w.weekday)}" data-slot="${esc(slot)}" aria-label="${esc(label)}"${on ? ' checked' : ''}${blockNew ? ' disabled' : ''}>
+        <label class="sched-chip${on ? ' is-on' : ''}${chipExtra}">
+          <input type="checkbox" class="visually-hidden" data-action="toggle-slot" data-weekday="${esc(w.weekday)}" data-slot="${esc(slot)}" aria-label="${esc(label)}"${on ? ' checked' : ''}>
           <span>${esc(slot)}</span>
         </label>
         ${info ? info.tag : closedTag}${warnTag}
@@ -409,12 +476,12 @@
     const rows = editable ? draftWeekly : (savedData.facilityWeekly || []);
     return `
       <div class="sched-table-wrap">
-        <table class="sched-table">
+        <table class="sched-table sched-table-weekly">
           <thead>
             <tr>
               <th scope="col" class="sched-day-col">Thứ</th>
               ${SLOT_TIMES.map((s) => `<th scope="col">${esc(s)}<span class="sched-slot-sub">${esc(TimeSlots.periodLabel(s))}</span></th>`).join('')}
-              ${editable ? '<th scope="col">Thao tác</th>' : ''}
+              ${editable ? '<th scope="col" class="sched-actions-col">Thao tác</th>' : ''}
             </tr>
           </thead>
           <tbody>
@@ -431,11 +498,13 @@
                   </th>
                   ${SLOT_TIMES.map((slot) => renderSlotCell(w, slot, editable, open)).join('')}
                   ${editable ? `
-                    <td class="sched-row-actions">
-                      <button type="button" class="btn btn-outline btn-xs" data-action="select-morning" data-weekday="${esc(w.weekday)}">Cả buổi sáng</button>
-                      <button type="button" class="btn btn-outline btn-xs" data-action="select-afternoon" data-weekday="${esc(w.weekday)}">Cả buổi chiều</button>
-                      <button type="button" class="btn btn-outline btn-xs" data-action="select-row" data-weekday="${esc(w.weekday)}">Cả ngày</button>
-                      <button type="button" class="btn btn-outline btn-xs" data-action="clear-row" data-weekday="${esc(w.weekday)}">Bỏ hết</button>
+                    <td class="sched-actions-cell">
+                      <div class="sched-row-actions">
+                        <button type="button" class="btn btn-outline btn-xs" data-action="select-morning" data-weekday="${esc(w.weekday)}" aria-label="${esc(`Chọn cả buổi sáng ${w.label}`)}">Sáng</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-action="select-afternoon" data-weekday="${esc(w.weekday)}" aria-label="${esc(`Chọn cả buổi chiều ${w.label}`)}">Chiều</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-action="select-row" data-weekday="${esc(w.weekday)}" aria-label="${esc(`Chọn cả ngày ${w.label}`)}">Cả ngày</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-action="clear-row" data-weekday="${esc(w.weekday)}" aria-label="${esc(`Bỏ hết khung giờ ${w.label}`)}">Bỏ hết</button>
+                      </div>
                     </td>` : ''}
                 </tr>`;
             }).join('')}
@@ -461,53 +530,84 @@
     };
   }
 
+  /** Trạng thái nhất quán: full_time + theo giờ cơ sở, hoặc shift + lịch riêng → không còn gì để chọn, ẩn cụm nút chế độ. */
+  function modeIsConsistent() {
+    const mode = savedData && savedData.workMode;
+    return (mode === 'full_time' && !savedData.custom) || (mode === 'shift' && Boolean(savedData.custom));
+  }
+
   function workModeLine() {
     const mode = savedData && savedData.workMode;
     if (!mode || !WORK_MODE_LABEL[mode]) return '';
-    const hint = mode === 'full_time'
-      ? 'Bạn theo giờ mở cửa của cơ sở này (cơ sở chính). Cơ sở có thể đổi hình thức làm việc của bạn.'
-      : 'Bạn tự chọn khung giờ làm việc tại cơ sở này. Khung giờ không được trùng giờ toàn thời gian của bạn ở cơ sở khác.';
+    let hint;
+    if (modeIsConsistent()) {
+      hint = mode === 'full_time'
+        ? 'Bạn làm toàn thời gian: lịch theo giờ mở cửa của cơ sở này (cơ sở chính). Liên hệ cơ sở nếu muốn đổi sang làm theo ca.'
+        : 'Bạn làm theo ca. Liên hệ cơ sở nếu muốn đổi sang toàn thời gian.';
+    } else {
+      hint = mode === 'full_time'
+        ? 'Bạn theo giờ mở cửa của cơ sở này (cơ sở chính). Cơ sở có thể đổi hình thức làm việc của bạn.'
+        : 'Bạn tự chọn khung giờ làm việc tại cơ sở này. Khung giờ không được trùng giờ toàn thời gian của bạn ở cơ sở khác.';
+    }
     return `<p class="form-hint vsched-mode-line" id="vsWorkModeLine"><span class="badge badge-mint">${esc(WORK_MODE_LABEL[mode])}</span> ${esc(hint)}</p>`;
   }
 
-  /** Lưới 7 ngày gộp mọi cơ sở, dựng từ overview đã tải (không gọi thêm API). */
-  function renderSummaryGrid() {
-    if (!overview || facilities.length < 2) return '';
+  // ---------- Tóm tắt tuần (7 ô ngang × Sáng/Chiều), dựng từ overview đã tải ----------
+
+  const DAY_SHORT = { 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7', 7: 'CN' };
+
+  function weekChip(providerId, name, text, title) {
+    return `<span class="vweek-chip ${themeOf(providerId)}" title="${esc(title)}">${dotHtml(providerId, name)}<span class="vweek-text">${esc(text)}</span></span>`;
+  }
+
+  /** Một buổi của một ngày theo 5 quy tắc: trọn 1 cơ sở / chia nhiều cơ sở / một phần / nghỉ / trùng chéo cơ sở. */
+  function renderWeekPeriod(weekday, per, dayName) {
     const fac = overview.facilities;
-    const days = (fac[0] && Array.isArray(fac[0].weekly) && fac[0].weekly.length) ? fac[0].weekly : [];
-    if (!days.length) return '';
-    let clashes = 0;
-    const rows = days.map((d) => {
-      const cells = SLOT_TIMES.map((slot) => {
-        const on = fac.filter((f) => overviewOn.has(f.providerId) && overviewOn.get(f.providerId).has(cellKey(d.weekday, slot)));
-        if (!on.length) return '<td class="vsum-cell vsum-free"><span class="vsum-empty">Trống</span></td>';
-        const tags = on.map((f) => `<span class="fac-cell-tag ${themeOf(f.providerId)}" title="${esc(f.name)}">${dotHtml(f.providerId, f.name)}<span>${esc(shortName(f.name))}</span></span>`).join('');
-        if (on.length > 1) {
-          clashes += 1;
-          return `<td class="vsum-cell vsum-clash"><span class="vsum-clash-label">Trùng</span>${tags}</td>`;
-        }
-        return `<td class="vsum-cell vsum-busy">${tags}</td>`;
-      }).join('');
-      return `<tr><th scope="row" class="sched-day-cell"><span class="sched-day-name">${esc(d.label || weekdayLabel(d.weekday))}</span></th>${cells}</tr>`;
+    const byFac = new Map();
+    const clash = [];
+    let covered = 0;
+    per.slots.forEach((slot) => {
+      const on = fac.filter((f) => overviewOn.has(f.providerId) && overviewOn.get(f.providerId).has(cellKey(weekday, slot)));
+      if (on.length) covered += 1;
+      if (on.length > 1) clash.push({ slot, names: on.map((f) => f.name) });
+      else if (on.length === 1) {
+        if (!byFac.has(on[0].providerId)) byFac.set(on[0].providerId, { f: on[0], times: [] });
+        byFac.get(on[0].providerId).times.push(slot);
+      }
+    });
+    const chips = [];
+    if (!covered) {
+      chips.push('<span class="vweek-chip vweek-chip-off" title="Cả buổi không trực"><span class="vweek-text">— Nghỉ</span></span>');
+    } else {
+      byFac.forEach(({ f, times }) => {
+        const full = times.length === per.slots.length;
+        const text = `${shortName(f.name)} · ${full ? `${times.length}/${per.slots.length}` : times.join(', ')}`;
+        chips.push(weekChip(f.providerId, f.name, text, `${f.name} · ${times.join(', ')}`));
+      });
+      if (clash.length) {
+        const detail = clash.map((c) => `${c.slot}: ${c.names.join(' + ')}`).join('; ');
+        chips.push(`<span class="vweek-chip vweek-chip-warn" title="${esc(`Trùng: ${detail}`)}"><span class="vweek-text">▲ Trùng: ${esc(clash.map((c) => c.slot).join(', '))}</span></span>`);
+      }
+      const free = per.slots.length - covered;
+      if (free > 0) chips.push(`<span class="vweek-free">còn ${esc(free)} trống</span>`);
+    }
+    return `<div class="vweek-period" role="group" aria-label="${esc(`${dayName} ${per.label.toLowerCase()}`)}"><span class="vweek-plabel">${esc(per.label)}</span><div class="vweek-chips">${chips.join('')}</div></div>`;
+  }
+
+  function renderWeekStrip() {
+    if (!overviewReady()) return '';
+    const periods = [
+      { label: 'Sáng', slots: TimeSlots.slotsOfPeriod('morning') },
+      { label: 'Chiều', slots: TimeSlots.slotsOfPeriod('afternoon') }
+    ];
+    const days = [1, 2, 3, 4, 5, 6, 7].map((wd) => {
+      const dayName = weekdayLabel(wd);
+      return `<li class="vweek-day"><span class="vweek-dayname" title="${esc(dayName)}">${esc(DAY_SHORT[wd])}</span>${periods.map((per) => renderWeekPeriod(wd, per, dayName)).join('')}</li>`;
     }).join('');
-    const status = clashes
-      ? `<p class="form-alert form-alert-warning" role="status" id="vsSummaryClash">Có ${clashes} khung giờ đang trùng giữa các cơ sở; lịch đặt đến trước sẽ được giữ.</p>`
-      : '<p class="form-hint" role="status" id="vsSummaryOk">Không có khung giờ nào trùng giữa các cơ sở của bạn.</p>';
     return `
-      <section class="dash-section" aria-labelledby="vsSummaryHeading" id="vsSummary">
-        <div class="dash-section-head">
-          <div>
-            <h2 id="vsSummaryHeading" class="dash-section-title">Lịch tổng hợp tuần của tôi</h2>
-            <p class="dash-section-desc">Toàn cảnh khung giờ bạn đang trực ở mọi cơ sở (đã tính giờ mở cửa của từng cơ sở).</p>
-          </div>
-        </div>
-        ${status}
-        <div class="sched-table-wrap">
-          <table class="sched-table vsum-table">
-            <thead><tr><th scope="col" class="sched-day-col">Thứ</th>${SLOT_TIMES.map((t) => `<th scope="col">${esc(t)}<span class="sched-slot-sub">${esc(TimeSlots.periodLabel(t))}</span></th>`).join('')}</tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>
+      <section class="vweek" aria-labelledby="vweekTitle" id="vsWeekStrip">
+        <h2 id="vweekTitle" class="vweek-title">Tóm tắt tuần</h2>
+        <ol class="vweek-grid">${days}</ol>
       </section>`;
   }
 
@@ -528,7 +628,7 @@
         <p class="form-alert sched-policy-note" role="status">Thay đổi chỉ áp dụng cho lịch đặt mới; lịch đã đặt không bị hủy tự động.</p>
 
         ${workModeLine()}
-        <div class="sched-segmented" role="radiogroup" aria-label="Chế độ lịch làm việc">
+        ${modeIsConsistent() ? '' : `<div class="sched-segmented" role="radiogroup" aria-label="Chế độ lịch làm việc">
           <label class="sched-seg-btn${!draftCustom ? ' is-active' : ''}">
             <input type="radio" name="vetScheduleMode" value="facility" class="visually-hidden"${!draftCustom ? ' checked' : ''}${locks.facility ? ' disabled' : ''}>
             <span>Theo lịch của cơ sở</span>
@@ -537,7 +637,7 @@
             <input type="radio" name="vetScheduleMode" value="custom" class="visually-hidden"${draftCustom ? ' checked' : ''}${locks.custom ? ' disabled' : ''}>
             <span>Lịch riêng của tôi</span>
           </label>
-        </div>
+        </div>`}
 
         ${weeklyErrors._global ? `<div class="form-alert form-alert-error" role="alert">${esc(weeklyErrors._global)}</div>` : ''}
         ${allZero ? '<div class="form-alert form-alert-error" role="alert">Cảnh báo: cả 7 ngày đều chưa có khung giờ nào. Khách sẽ không đặt được lịch với bạn.</div>' : ''}
@@ -559,7 +659,7 @@
           </div>
           ${renderWeeklyTable(true)}
         ` : `
-          <p class="form-hint">Bạn đang làm theo lịch của cơ sở (chỉ xem). Muốn tự chọn khung giờ, hãy chọn “Lịch riêng của tôi”.</p>
+          <p class="form-hint">${modeIsConsistent() ? 'Bạn đang làm theo lịch của cơ sở (chỉ xem).' : 'Bạn đang làm theo lịch của cơ sở (chỉ xem). Muốn tự chọn khung giờ, hãy chọn “Lịch riêng của tôi”.'}</p>
           ${renderWeeklyTable(false)}
         `}
 
@@ -569,7 +669,7 @@
           <span class="sched-save-status">${dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ với máy chủ'}</span>
           <div class="sched-save-actions">
             <button type="button" class="btn btn-outline btn-sm" data-action="reset-weekly"${!dirty || savingWeekly ? ' disabled' : ''}>Hoàn tác</button>
-            <button type="button" class="btn btn-primary" data-action="save-weekly"${!dirty || savingWeekly ? ' disabled' : ''}>${savingWeekly ? 'Đang lưu…' : 'Lưu lịch'}</button>
+            <button type="button" class="btn btn-primary" data-action="save-weekly"${!dirty || savingWeekly || saveBlockedByOverlap() ? ' disabled' : ''}>${savingWeekly ? 'Đang lưu…' : 'Lưu lịch'}</button>
           </div>
         </div>
       </section>`;
@@ -817,10 +917,12 @@
     if (!savedData) { renderEmpty(); return; }
     rootEl.innerHTML = `
       ${linkNotice ? `<div class="form-alert form-alert-info" role="status">${esc(linkNotice)}</div>` : ''}
-      ${renderSummaryGrid()}
       ${renderFacilityPicker()}
-      ${renderWeeklySection()}
-      ${renderAbsencesSection()}`;
+      <div class="vsched-body${pendingProviderId ? ' is-switching' : ''}" aria-busy="${pendingProviderId ? 'true' : 'false'}">
+        ${renderWeekStrip()}
+        ${renderWeeklySection()}
+        ${renderAbsencesSection()}
+      </div>`;
   }
 
   // ---------- Data ----------
@@ -899,7 +1001,36 @@
     render();
   }
 
+  /**
+   * Đổi cơ sở bằng pill: tổng quan đã có sẵn nên KHÔNG gọi lại overview và KHÔNG xóa trắng trang; bảng cũ hơi mờ tới khi
+   * lịch cơ sở mới về rồi đổi một lần. Lỗi (404, liên kết mất…) → quay về luồng tải đầy đủ để xử lý như cũ.
+   */
+  async function switchFacility(providerId) {
+    if (!overviewReady()) { onFacilityChange(providerId); return; }
+    pendingProviderId = providerId;
+    const seq = switchSeq += 1;
+    const view = viewToken;
+    render();
+    try {
+      const data = await VetScheduleService.get(providerId);
+      if (seq !== switchSeq || view !== viewToken) return;
+      viewToken += 1; // yêu cầu lưu đang bay của cơ sở cũ trở thành "cũ"
+      pendingProviderId = '';
+      selectedProviderId = providerId;
+      linkNotice = '';
+      resetTransientState();
+      savedData = data;
+      seedDraft(data);
+      render();
+    } catch {
+      if (seq !== switchSeq) return;
+      pendingProviderId = '';
+      onFacilityChange(providerId);
+    }
+  }
+
   function onFacilityChange(providerId) {
+    pendingProviderId = '';
     selectedProviderId = providerId;
     linkNotice = '';
     loadAll();
@@ -930,7 +1061,7 @@
   }
 
   async function handleSaveWeekly() {
-    if (savingWeekly || !isWeeklyDirty() || !selectedProviderId) return;
+    if (savingWeekly || !isWeeklyDirty() || !selectedProviderId || saveBlockedByOverlap()) return;
     const view = viewToken;
     weeklyErrors = {};
     conflicts = [];
@@ -1001,19 +1132,19 @@
           confirmLabel: 'Đã hiểu',
           hideCancel: true
         });
-      } else if (err && err.status === 409 && err.code === 'overlap_full_time') {
-        // Không lưu: khung theo ca trùng giờ toàn thời gian của chính bác sĩ ở cơ sở khác.
+      } else if (err && err.status === 409 && err.code === 'schedule_overlap') {
+        // Không lưu: khung giờ trùng lịch hiệu lực của chính bác sĩ ở cơ sở khác (full_time hoặc shift).
         usedDialog = true;
         const found = err.data && Array.isArray(err.data.conflicts) ? err.data.conflicts : [];
         const total = Number(err.data && err.data.conflictTotal) || found.length;
         weeklyErrors = { _global: err.message };
         render();
         await Dialog.confirm({
-          title: 'Trùng giờ làm toàn thời gian',
-          text: err.message || 'Khung giờ bạn chọn trùng với giờ làm toàn thời gian ở cơ sở khác.',
+          title: 'Trùng lịch với cơ sở khác',
+          text: err.message || 'Khung giờ bạn chọn trùng với lịch làm việc của bạn ở cơ sở khác.',
           items: found.map((c) => `${c.label || `Ngày ${c.weekday}`} ${c.time} · ${c.providerName || 'cơ sở khác'}`),
           moreText: total > found.length ? `và còn ${total - found.length} ô khác` : undefined,
-          note: 'Hãy bỏ các khung giờ trùng rồi lưu lại.',
+          note: 'Hãy tắt các khung đó ở cơ sở kia trước, hoặc bỏ chúng ở đây rồi lưu lại.',
           confirmLabel: 'Đã hiểu',
           hideCancel: true
         });
@@ -1168,8 +1299,8 @@
       const row = draftWeekly.find((w) => Number(w.weekday) === Number(t.dataset.weekday));
       if (!row) return;
       const slot = t.dataset.slot;
-      // Không cho bật khung mà cơ sở đang đóng (chỉ cho tắt khung đã bật từ trước).
-      if (t.checked && !facilityOpenSlots(row.weekday).has(slot)) { render(); return; }
+      // Bật thêm một ô mà cơ sở khác đang trực → giữ nguyên trạng thái cũ + báo rõ (tắt thì luôn được, kể cả dữ liệu cũ đã trùng).
+      if (t.checked && !(row.slots || []).includes(slot) && rejectIfHeld(heldByOthers(row.weekday, [slot]))) { render(); return; }
       row.slots = t.checked
         ? sortSlots([...row.slots, slot])
         : row.slots.filter((s) => s !== slot);
@@ -1221,25 +1352,27 @@
     if (action === 'apply-all') {
       const source = draftWeekly.find((w) => Number(w.weekday) === Number(copySourceWeekday));
       if (!source) return;
-      // Mỗi ngày có giờ mở cửa riêng (vd cơ sở nghỉ Chủ Nhật) -> chỉ copy phần giao với giờ mở của TỪNG ngày đích.
-      draftWeekly = draftWeekly.map((w) => {
-        const open = facilityOpenSlots(w.weekday);
-        return { ...w, slots: source.slots.filter((s) => open.has(s)) };
-      });
-      Toast.show({ title: 'Đã áp dụng vào bản nháp', message: 'Khung giờ cơ sở đóng ở từng ngày đã được bỏ qua. Nhớ bấm Lưu lịch để áp dụng.', type: 'info' });
+      const heldAll = draftWeekly.flatMap((w) => heldByOthers(w.weekday, source.slots.filter((x) => !(w.slots || []).includes(x))));
+      if (rejectIfHeld(heldAll)) return;
+      draftWeekly = draftWeekly.map((w) => ({ ...w, slots: [...source.slots] }));
+      Toast.show({ title: 'Đã áp dụng vào bản nháp', message: 'Nhớ bấm Lưu lịch để áp dụng.', type: 'info' });
       render();
       return;
     }
     if (action === 'select-row') {
       const row = draftWeekly.find((w) => Number(w.weekday) === Number(btn.dataset.weekday));
-      if (row) { row.slots = SLOT_TIMES.filter((s) => facilityOpenSlots(row.weekday).has(s)); render(); }
+      if (row) {
+        if (rejectIfHeld(heldByOthers(row.weekday, SLOT_TIMES.filter((x) => !(row.slots || []).includes(x))))) return;
+        row.slots = [...SLOT_TIMES];
+        render();
+      }
       return;
     }
     if (action === 'select-morning' || action === 'select-afternoon') {
       const row = draftWeekly.find((w) => Number(w.weekday) === Number(btn.dataset.weekday));
       if (row) {
-        const open = facilityOpenSlots(row.weekday);
-        const add = TimeSlots.slotsOfPeriod(action === 'select-morning' ? 'morning' : 'afternoon').filter((s) => open.has(s));
+        const add = TimeSlots.slotsOfPeriod(action === 'select-morning' ? 'morning' : 'afternoon');
+        if (rejectIfHeld(heldByOthers(row.weekday, add.filter((x) => !(row.slots || []).includes(x))))) return;
         row.slots = sortSlots([...(row.slots || []), ...add]);
         render();
       }
@@ -1251,12 +1384,10 @@
       return;
     }
     if (action === 'pick-facility') {
-      // Pill chỉ là lớp phụ: đặt giá trị cho <select> rồi gọi CÙNG handler của sự kiện change (một nguồn trạng thái).
+      // Pill thay combobox khi đã có tổng quan; chưa có tổng quan thì combobox vẫn là đường đổi cơ sở (onFacilityChange).
       const id = btn.dataset.providerId;
-      if (!id || id === selectedProviderId) return;
-      const sel = rootEl.querySelector('#vsFacility');
-      if (sel) sel.value = id;
-      onFacilityChange(id);
+      if (!id || (id === selectedProviderId && !pendingProviderId) || id === pendingProviderId) return;
+      switchFacility(id);
       return;
     }
     if (action === 'dismiss-hint') { hintDismissed = true; render(); return; }

@@ -283,27 +283,34 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
         }
       }
 
-      // Chống trùng: khung giờ theo ca KHÔNG được giao với giờ mở cửa của cơ sở toàn thời gian của chính bác sĩ.
+      // Chặn cứng trùng lịch 2 chiều: khung giờ hiệu lực ở cơ sở này KHÔNG được giao với lịch hiệu lực của BẤT KỲ cơ sở active khác
+      // (full_time lẫn shift). Lịch hiệu lực cơ sở khác = (lịch riêng ? khung đã bật : giờ mở cửa) GIAO giờ mở cửa cơ sở đó.
       if (value.custom) {
-        const fullTimeLinks = (await models.vetFacilities.listActiveByVet(actor.id, tx))
-          .filter((l) => l.workMode === 'full_time' && l.providerId !== providerId && l.isActive);
-        if (fullTimeLinks.length) {
-          const fpIds = fullTimeLinks.map((l) => l.providerId);
-          const ftMap = await models.schedule.getForProviders(fpIds, today);
+        const otherLinks = (await models.vetFacilities.listActiveByVet(actor.id, tx))
+          .filter((l) => l.providerId !== providerId && l.isActive);
+        if (otherLinks.length) {
+          const otherIds = otherLinks.map((l) => l.providerId);
+          const [otherFac, otherVet] = await Promise.all([
+            models.schedule.getForProviders(otherIds, today),
+            models.vetSchedule.getForVetFacilities(actor.id, otherIds)
+          ]);
           // Chỉ xét ô thực sự hiệu lực tại cơ sở này (khung mới ∩ giờ mở cửa cơ sở này).
           const effectiveHere = intersectMaps(newMap, facMap);
           const overlaps = [];
-          for (const l of fullTimeLinks) {
-            const f = ftMap.get(l.providerId) || { custom: false, weeklyRows: [] };
-            for (const o of overlapSlots(effectiveHere, toWeeklySlotMap(f.custom, f.weeklyRows))) {
+          for (const l of otherLinks) {
+            const f = otherFac.get(l.providerId) || { custom: false, weeklyRows: [] };
+            const v = otherVet.get(l.providerId) || { custom: false, weeklyRows: [] };
+            const open = toWeeklySlotMap(f.custom, f.weeklyRows);
+            const effectiveThere = v.custom ? intersectMaps(open, toWeeklySlotMap(true, v.weeklyRows)) : open;
+            for (const o of overlapSlots(effectiveHere, effectiveThere)) {
               overlaps.push({ providerId: l.providerId, providerName: l.name, ...o });
             }
           }
           if (overlaps.length) {
             throw conflict(
-              'Khung giờ bạn chọn trùng với giờ làm toàn thời gian của bạn ở cơ sở khác. Vui lòng bỏ các khung giờ trùng.',
+              'Khung giờ bạn chọn trùng với lịch làm việc của bạn ở cơ sở khác. Hãy tắt các khung đó ở cơ sở kia trước khi chọn ở đây.',
               null,
-              'overlap_full_time',
+              'schedule_overlap',
               conflictData(overlaps)
             );
           }

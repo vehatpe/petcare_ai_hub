@@ -1404,39 +1404,39 @@
   outline-offset: 2px;
 }
 
-/* Khung giờ cơ sở đã đóng: không cho tick mới (vẫn có thể tắt khung đã bật từ trước). */
-.sched-chip-disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-.sched-chip-disabled:has(input:disabled) {
-  background-image: repeating-linear-gradient(45deg, transparent, transparent 4px, var(--color-surface-white) 4px, var(--color-surface-white) 5px);
-}
-
-/* Lưới "Lịch tổng hợp tuần của tôi": chỉ xem, cố ý nhạt & thấp hơn lưới chỉnh sửa bên dưới để khỏi lẫn 2 bảng. */
-#vsSummary .sched-table { font-size: 0.8125rem; }
-#vsSummary .sched-table thead th { background: var(--color-surface-muted); }
-#vsSummary .sched-table .sched-day-cell,
-#vsSummary .vsum-cell { padding-top: 6px; padding-bottom: 6px; }
-#vsSummary .dash-section-title::after {
-  content: 'Chỉ xem';
-  margin-left: 8px;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  border: var(--border-hairline);
-  border-radius: var(--radius-pill);
-  padding: 2px 8px;
-  vertical-align: middle;
-}
-
 .sched-row-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.sched-row-actions .btn {
+  min-width: 0;
+  padding-inline: 6px;
   white-space: nowrap;
+}
+
+/* Bảng lịch tuần: bố cục cố định để không giãn ngang theo nhãn ô; cột Thao tác xếp lưới 2x2. */
+.sched-table-weekly {
+  table-layout: fixed;
+  width: 100%;
+}
+.sched-table-weekly .sched-slot-cell {
+  overflow: hidden;
+}
+.sched-table-weekly .sched-chip {
+  width: 100%;
+  min-width: 0;
+  max-width: 5.5rem;
+}
+@media (min-width: 768px) {
+  .sched-table-weekly .sched-day-col,
+  .sched-table-weekly tbody .sched-day-cell {
+    width: 6.5rem;
+  }
+  .sched-table-weekly .sched-actions-col,
+  .sched-table-weekly .sched-actions-cell {
+    width: 9.5rem;
+  }
 }
 
 .sched-save-bar {
@@ -1694,11 +1694,13 @@
     width: 100%;
     min-width: 0;
   }
-  .sched-row-actions {
+  .sched-actions-cell {
     width: 100%;
-    justify-content: flex-end;
     border-bottom: 0;
     padding: 6px 0 0;
+  }
+  .sched-row-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .sched-date-range-row {
     grid-template-columns: minmax(0, 1fr);
@@ -2777,15 +2779,45 @@
   color: var(--text-muted);
 }
 
-/* Lịch tổng hợp tuần của bác sĩ (vet-schedule): gộp mọi cơ sở; trạng thái Trống / Đang trực / Trùng. */
-.vsum-table .vsum-cell { text-align: center; vertical-align: middle; }
-.vsum-empty { font-size: 0.75rem; color: var(--text-muted); }
-.vsum-busy { background: var(--fac-bg, transparent); }
-.vsum-clash { outline: 2px dashed var(--fac-border, currentColor); outline-offset: -3px; }
-.vsum-clash-label { display: block; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
+/* Bảng chỉnh giờ: nhãn ô bị khóa/trùng luôn MỘT dòng (tên đầy đủ ở title) để hàng không bị đội chiều cao. */
+.sched-slot-cell .fac-cell-tag, .sched-slot-cell .fac-cell-overlap { max-width: 9em; margin-inline: auto; }
+.sched-slot-cell .fac-cell-tag > span:not(.fac-dot), .sched-slot-cell .fac-cell-overlap {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .vsched-mode-line { margin: 0 0 8px; }
 .vfac-workmode { border: 0; padding: 0; margin: 0 0 12px; }
 .vfac-workmode-opt { display: block; margin: 4px 0; }
 .vlink-mode-pick { display: block; margin-bottom: 6px; }
 .vlink-mode, .vfac-mode { white-space: nowrap; }
-.vsum-free { background: transparent; }
+
+/* Dải pill vừa tóm tắt vừa chọn cơ sở (vet-schedule): tên cắt ellipsis, tên đầy đủ ở title. */
+.vsched-facility-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.vsched-facility-strip .fac-legend { margin: 0; }
+.fac-pill { max-width: 100%; min-width: 0; }
+.fac-pill-name { min-width: 0; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fac-pill-count { flex: 0 0 auto; white-space: nowrap; font-weight: 500; font-size: 0.75rem; margin-left: -6px; }
+.vsum-clash-banner { margin: 0 0 16px; }
+
+/* Tóm tắt tuần: 7 ô ngang (T2→CN), mỗi ô 2 dải Sáng/Chiều. Tên cơ sở cắt ellipsis, đủ tên ở title. */
+.vweek { margin: 0 0 16px; }
+.vweek-title { margin: 0 0 8px; font-size: 0.9375rem; color: var(--color-dark-forest); }
+.vweek-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 0; }
+@media (min-width: 1024px) {
+  .vweek-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+.vweek-day { min-width: 0; padding: 8px; border: var(--border-hairline); border-radius: var(--radius-card); background: var(--color-surface-white); }
+.vweek-dayname { display: block; margin-bottom: 6px; font-weight: 800; text-align: center; color: var(--color-dark-forest); }
+.vweek-period { margin-top: 6px; }
+.vweek-plabel { display: block; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); }
+.vweek-chips { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.vweek-chip {
+  display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 8px;
+  border-radius: var(--radius-pill); border: 1px solid var(--fac-border, var(--text-muted));
+  background: var(--fac-bg, var(--color-surface-muted)); color: var(--fac-text, var(--text-muted));
+  font-size: 0.75rem; font-weight: 600; line-height: 1.4;
+}
+.vweek-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vweek-chip-off { border-color: transparent; background: transparent; color: var(--text-muted); font-weight: 500; }
+.vweek-chip-warn { border-color: var(--color-warning); background: var(--color-warning-bg); color: var(--color-warning-text); }
+.vweek-free { font-size: 0.6875rem; color: var(--text-muted); opacity: 0.8; padding-left: 8px; }
+.vsched-body.is-switching .sched-table-wrap, .vsched-body.is-switching .vweek { opacity: 0.6; transition: opacity 0.15s; }
