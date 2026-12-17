@@ -222,7 +222,7 @@ test('N7-FE (f) khóa nút khi đang gửi; đổi cơ sở giữa chừng khôn
   const env = await setup(t);
   const { state } = env.app.testHelpers;
   // Bác sĩ thứ hai liên kết cả 2 cơ sở để có bộ chọn cơ sở.
-  state.vetFacilities.push({ vetId: env.vets[0].id, providerId: 'p-n7-2', status: 'active', workMode: 'shift', scheduleCustom: false, requestedAt: '2026-05-02T00:00:00.000Z', decidedAt: '2026-05-02T00:00:00.000Z' });
+  state.vetFacilities.push({ vetId: env.vets[0].id, providerId: 'p-n7-2', status: 'active', workMode: 'shift', scheduleCustom: true, requestedAt: '2026-05-02T00:00:00.000Z', decidedAt: '2026-05-02T00:00:00.000Z' });
   let release;
   const gate = new Promise((r) => { release = r; });
   const page = await env.open(env.vets[0], {
@@ -234,13 +234,13 @@ test('N7-FE (f) khóa nút khi đang gửi; đổi cơ sở giữa chừng khôn
   assert.ok(/data-action="save-weekly" disabled/.test(page.el(R).innerHTML) || /disabled>Đang lưu/.test(page.el(R).innerHTML), 'nút khóa khi đang gửi');
   page.click(R, 'save-weekly'); // bấm đúp
   // Đổi cơ sở trong lúc chờ
-  page.fire(R, 'change', { id: 'vsFacility', value: 'p-n7-2' });
+  page.click(R, 'pick-facility', { providerId: 'p-n7-2' });
   await page.settle();
   release();
   await page.settle(450);
   assert.equal(page.getCalls('PUT', '/vet/schedule').length, 1, 'chỉ một PUT dù bấm đúp');
   const html = page.el(R).innerHTML;
-  assert.ok(/value="p-n7-2" selected/.test(html), 'đang xem cơ sở mới');
+  assert.ok(/data-provider-id="p-n7-2"[^>]*aria-pressed="true"/.test(html), 'đang xem cơ sở mới');
   assert.ok(!html.includes('Đang lưu…'), 'trạng thái đang lưu đã gỡ');
   assert.ok(!page.toastMessages().includes('Lịch làm việc hằng tuần đã được cập nhật.'), 'kết quả cũ không hiển thị trên cơ sở mới');
 });

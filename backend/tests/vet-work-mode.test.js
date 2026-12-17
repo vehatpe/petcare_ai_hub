@@ -200,7 +200,7 @@ describe('Hình thức làm việc bác sĩ (full_time / shift)', () => {
     assert.equal((await e.switchMode('a', 'shift')).status, 200);
     // sau khi hạ xuống shift, A mang bản chép giờ cơ sở (cả tuần): thu hẹp còn thứ 5 10:00 để chỉ có đúng một ô trùng
     assert.equal((await e.putSchedule('p-a', true, [{ weekday: 4, slots: ['10:00'] }])).status, 200);
-    assert.equal((await e.putSchedule('p-b', true, [{ weekday: 4, slots: ['10:00'] }])).status, 200);
+    assert.equal((await e.putSchedule('p-b', true, [{ weekday: 4, slots: ['14:00'] }])).status, 200);
     const overlap = await e.switchMode('b', 'full_time');
     assert.equal(overlap.status, 409);
     assert.equal(overlap.body.code, 'full_time_overlap_shift');
@@ -217,7 +217,7 @@ describe('Hình thức làm việc bác sĩ (full_time / shift)', () => {
     assert.equal((await e.api('PATCH', `/provider/vet-links/${VET}/work-mode`, { workMode: 'shift' }, e.tok.v)).status, 403);
   });
 
-  it('PUT /vet/schedule: khung shift không được trùng giờ mở cửa cơ sở full_time (409 overlap_full_time); lệch giờ thì lưu được', async () => {
+  it('PUT /vet/schedule: khung shift không được trùng giờ cơ sở full_time (409 schedule_overlap kèm tên cơ sở); lệch giờ thì lưu được', async () => {
     const e = setup();
     await e.ask('p-a', 'full_time');
     await e.approve('a');
@@ -225,8 +225,8 @@ describe('Hình thức làm việc bác sĩ (full_time / shift)', () => {
     await e.approve('b');
     const blocked = await e.putSchedule('p-b', true, [{ weekday: 1, slots: ['07:00'] }]);
     assert.equal(blocked.status, 409);
-    assert.equal(blocked.body.code, 'overlap_full_time');
-    assert.deepEqual(blocked.body.data.conflicts.map((c) => [c.providerId, c.weekday, c.time]), [['p-a', 1, '07:00']]);
+    assert.equal(blocked.body.code, 'schedule_overlap');
+    assert.deepEqual(blocked.body.data.conflicts.map((c) => [c.providerId, c.providerName, c.weekday, c.time]), [['p-a', 'Clinic A', 1, '07:00']]);
     assert.equal(e.state.vetSchedules.filter((r) => r.providerId === 'p-b').length, 0, 'không lưu khi bị chặn');
 
     // A chỉ mở thứ 2 (weekday 2) 07:00 → thứ 2 (weekday 1) 07:00 ở B không còn trùng
@@ -236,7 +236,7 @@ describe('Hình thức làm việc bác sĩ (full_time / shift)', () => {
     assert.equal((await e.putSchedule('p-b', true, [{ weekday: 1, slots: ['07:00'] }])).status, 200);
     const still = await e.putSchedule('p-b', true, [{ weekday: 2, slots: ['07:00'] }]);
     assert.equal(still.status, 409);
-    assert.equal(still.body.code, 'overlap_full_time');
+    assert.equal(still.body.code, 'schedule_overlap');
   });
 
   it('PUT /vet/schedule: full_time không được bật lịch riêng; shift không được tắt lịch riêng', async () => {
@@ -280,5 +280,45 @@ describe('Hình thức làm việc bác sĩ (full_time / shift)', () => {
     const mine = await e.api('GET', '/vet/facilities', null, e.tok.v);
     assert.equal(mine.body.data[0].workMode, 'full_time');
     assert.equal(mine.body.data[0].isPrimary, true);
+  });
+  it('PUT /vet/schedule: chặn cứng cả shift ↔ shift (hai chiều); hết trùng thì lưu được', async () => {
+    const e = setup();
+    await e.ask('p-a', 'shift');
+    await e.approve('a');
+    await e.ask('p-b', 'shift');
+    await e.approve('b');
+    assert.equal((await e.putSchedule('p-a', true, [{ weekday: 1, slots: ['07:00', '08:30'] }])).status, 200);
+    // B chọn trùng 08:30 thứ Hai → 409 kèm tên cơ sở kia, không lưu gì
+    const blocked = await e.putSchedule('p-b', true, [{ weekday: 1, slots: ['08:30', '10:00'] }]);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, 'schedule_overlap');
+    assert.deepEqual(blocked.body.data.conflicts.map((c) => [c.providerId, c.providerName, c.weekday, c.label, c.time]), [['p-a', 'Clinic A', 1, 'Thứ Hai', '08:30']]);
+    assert.equal(blocked.body.data.conflictTotal, 1);
+    assert.equal(e.state.vetSchedules.filter((r) => r.providerId === 'p-b').length, 0);
+    // khung không giao thì lưu được
+    assert.equal((await e.putSchedule('p-b', true, [{ weekday: 1, slots: ['10:00'] }])).status, 200);
+    // chiều ngược lại: A không được lấn sang khung B đang giữ
+    const back = await e.putSchedule('p-a', true, [{ weekday: 1, slots: ['07:00', '10:00'] }]);
+    assert.equal(back.status, 409);
+    assert.deepEqual(back.body.data.conflicts.map((c) => [c.providerName, c.time]), [['Clinic B', '10:00']]);
+    // tắt bên kia trước rồi chọn ở đây
+    assert.equal((await e.putSchedule('p-b', true, [{ weekday: 1, slots: [] }])).status, 200);
+    assert.equal((await e.putSchedule('p-a', true, [{ weekday: 1, slots: ['07:00', '10:00'] }])).status, 200);
+  });
+
+  it('PUT /vet/schedule: dữ liệu cũ đã trùng — chỉ lưu được khi bản mới hết trùng (gỡ dần ở cơ sở đang sửa)', async () => {
+    const e = setup();
+    await e.ask('p-a', 'shift');
+    await e.approve('a');
+    await e.ask('p-b', 'shift');
+    await e.approve('b');
+    // dựng dữ liệu cũ trùng bằng cách ghi thẳng (API không còn tạo được)
+    e.state.vetSchedules.push(
+      { vetId: VET, providerId: 'p-a', weekday: 2, slotTime: '07:00' }, { vetId: VET, providerId: 'p-a', weekday: 2, slotTime: '08:30' },
+      { vetId: VET, providerId: 'p-b', weekday: 2, slotTime: '07:00' }
+    );
+    const still = await e.putSchedule('p-b', true, [{ weekday: 2, slots: ['07:00'] }]);
+    assert.equal(still.status, 409, 'giữ nguyên khung trùng vẫn bị chặn');
+    assert.equal((await e.putSchedule('p-b', true, [{ weekday: 2, slots: ['10:00'] }])).status, 200, 'bỏ khung trùng thì lưu được');
   });
 });

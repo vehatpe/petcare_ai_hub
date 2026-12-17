@@ -99,17 +99,45 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
   await t.test('(b) ≥2 cơ sở: có bộ chọn; đổi cơ sở gọi đúng GET /vet/schedule?providerId=', async () => {
     const page = await open(vetMulti);
     let html = page.el('vetScheduleRoot').innerHTML;
-    assert.ok(html.includes('id="vsFacility"'));
-    assert.ok(html.includes('Phòng khám Hai'));
-    page.fire('vetScheduleRoot', 'change', { id: 'vsFacility', value: 'p-vp-2' });
+    // Có tổng quan: dải pill (tóm tắt + chọn cơ sở) thay combobox.
+    assert.ok(!html.includes('id="vsFacility"'));
+    assert.ok(html.includes('fac-legend') && html.includes('Phòng khám Hai'));
+    page.click('vetScheduleRoot', 'pick-facility', { providerId: 'p-vp-2' });
     await page.settle();
     const urls = page.getCalls('GET', '/vet/schedule').map((c) => c.url);
     assert.ok(urls.some((u) => u.includes('providerId=p-vp-2')), urls.join('\n'));
     html = page.el('vetScheduleRoot').innerHTML;
-    assert.ok(/value="p-vp-2" selected/.test(html));
+    assert.ok(/data-provider-id="p-vp-2"[^>]*aria-pressed="true"/.test(html));
   });
 
-  await t.test('(b) bật lịch riêng → lưới chỉnh được; Chọn hết/Bỏ hết/Áp dụng tất cả chỉ tính khung cơ sở đang MỞ; không thể tick khung cơ sở đóng; lưu đúng MỘT PUT', async () => {
+  await t.test('(b) ≥2 cơ sở: dải pill tóm tắt (chấm màu + tên + số khung), không còn bảng tổng hợp/combobox; dữ liệu lệch vẫn giữ toggle', async () => {
+    const page = await open(vetMulti);
+    const html = page.el('vetScheduleRoot').innerHTML;
+    assert.ok(!html.includes('Lịch tổng hợp tuần của tôi') && !html.includes('vsum-table'), 'đã bỏ bảng tổng hợp');
+    assert.ok(!html.includes('id="vsFacility"'));
+    const strip = html.slice(html.indexOf('class="fac-legend"'), html.indexOf('</div>', html.indexOf('class="fac-legend"')));
+    assert.ok(/Phòng khám Một[^<]*<\/span><span class="fac-pill-count">: \d+ khung/.test(strip));
+    assert.ok(/Phòng khám Hai[^<]*<\/span><span class="fac-pill-count">: \d+ khung/.test(strip));
+    assert.ok(!strip.includes('Trống'), 'đã gỡ pill Trống');
+    assert.equal(page.getCalls('GET', '/vet/schedule/overview').length, 1, 'dùng lại overview, không gọi thêm');
+    assert.ok(html.includes('name="vetScheduleMode"'), 'shift nhưng đang theo giờ cơ sở (dữ liệu cũ lệch) → giữ toggle');
+    const solo = await open(vetSolo);
+    assert.ok(!solo.el('vetScheduleRoot').innerHTML.includes('fac-legend'), '1 cơ sở: không có dải pill');
+  });
+
+  await t.test('(b) bảng lịch tuần: bố cục cố định + cột Thao tác lưới 2x2 (Sáng/Chiều/Cả ngày/Bỏ hết)', async () => {
+    const page = await open(vetFac3);
+    page.fire('vetScheduleRoot', 'change', { name: 'vetScheduleMode', value: 'custom' });
+    const html = page.el('vetScheduleRoot').innerHTML;
+    assert.ok(html.includes('sched-table sched-table-weekly'));
+    const one = html.slice(html.indexOf('<div class="sched-row-actions">'), html.indexOf('</div>', html.indexOf('<div class="sched-row-actions">')));
+    assert.deepEqual([...one.matchAll(/>(Sáng|Chiều|Cả ngày|Bỏ hết)<\/button>/g)].map((m) => m[1]), ['Sáng', 'Chiều', 'Cả ngày', 'Bỏ hết']);
+    const css = fs.readFileSync(path.join(FRONTEND, 'css', 'dashboard.css'), 'utf8');
+    assert.ok(/\.sched-table-weekly\s*\{[^}]*table-layout:\s*fixed;[^}]*width:\s*100%/.test(css), 'table-layout: fixed; width: 100%');
+    assert.ok(/\.sched-row-actions\s*\{[^}]*grid-template-columns:\s*repeat\(2,/.test(css), 'lưới 2 cột');
+  });
+
+  await t.test('(b) bật lịch riêng → lưới chỉnh được; Chọn hết/Bỏ hết/Áp dụng tất cả; lưu đúng MỘT PUT; conflicts bằng chữ', async () => {
     const page = await open(vetFac3);
     const R = 'vetScheduleRoot';
     let html = page.el(R).innerHTML;
@@ -121,22 +149,22 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
     assert.ok(html.includes('data-action="toggle-slot"'));
     assert.ok(html.includes('Có thay đổi chưa lưu'));
 
-    // Bỏ hết / "Chọn hết" một ngày chỉ bật đúng khung cơ sở đang mở (wd1 chỉ mở 07:00 → vẫn 1/6, không phải 6/6)
+    // Bỏ hết / Chọn hết một ngày
     page.click(R, 'clear-row', { weekday: String(wd1) });
     assert.ok(page.el(R).innerHTML.includes('Làm 0/6 khung'));
     page.click(R, 'select-row', { weekday: String(wd1) });
-    assert.ok(page.el(R).innerHTML.includes('Làm 1/6 khung'), 'Chọn hết không được bật khung cơ sở đóng');
+    assert.ok(page.el(R).innerHTML.includes('Làm 6/6 khung'));
 
-    // Không thể tick khung cơ sở đóng (14:00) qua toggle-slot trực tiếp
-    page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: String(wd1), slot: '14:00' }, checked: true });
-    assert.ok(page.el(R).innerHTML.includes('Làm 1/6 khung'), 'toggle-slot không được bật khung cơ sở đóng');
-
-    // Áp dụng cho tất cả: nguồn = ngày wd1 (1/6 = 07:00); các ngày khác cơ sở đóng hoàn toàn (0/6) nên không nhận khung nào
+    // Áp dụng cho tất cả: nguồn = ngày wd1 chỉ còn 07:00
+    page.click(R, 'clear-row', { weekday: String(wd1) });
+    page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: String(wd1), slot: '07:00' }, checked: true });
+    assert.ok(page.el(R).innerHTML.includes('Làm 1/6 khung'));
     page.fire(R, 'change', { id: 'vsCopySource', value: String(wd1) });
     page.click(R, 'apply-all');
-    assert.equal((page.el(R).innerHTML.match(/Làm 1\/6 khung/g) || []).length, 1, 'chỉ wd1 còn 1/6');
-    assert.equal((page.el(R).innerHTML.match(/Làm 0\/6 khung/g) || []).length, 6, '6 ngày còn lại cơ sở đóng hết nên vẫn 0/6');
+    assert.equal((page.el(R).innerHTML.match(/Làm 1\/6 khung/g) || []).length, 7);
 
+    // Thêm khung 14:00 vào ngày wd1 → cơ sở đóng khung đó → conflict
+    page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: String(wd1), slot: '14:00' }, checked: true });
     page.click(R, 'save-weekly');
     page.click(R, 'save-weekly'); // chống bấm đúp
     await page.settle();
@@ -145,15 +173,11 @@ test('B2-FE vet-schedule page contract (b,c,d)', async (t) => {
     assert.equal(puts[0].body.providerId, 'p-vp-3');
     assert.equal(puts[0].body.custom, true);
     assert.equal(puts[0].body.weekly.length, 7);
-    assert.deepEqual(puts[0].body.weekly.find((w) => w.weekday === wd1).slots, ['07:00']);
-    assert.ok(puts[0].body.weekly.filter((w) => w.weekday !== wd1).every((w) => w.slots.length === 0));
+    assert.deepEqual(puts[0].body.weekly.find((w) => w.weekday === wd1).slots, ['07:00', '14:00']);
     html = page.el(R).innerHTML;
-    assert.ok(!html.includes('Các khung này cơ sở đang đóng nên khách chưa đặt được'), 'không còn khung trái giờ cơ sở để cảnh báo');
+    assert.ok(html.includes('Các khung này cơ sở đang đóng nên khách chưa đặt được'));
+    assert.ok(html.includes('14:00'));
     assert.ok(html.includes('Đã đồng bộ với máy chủ'));
-
-    // Vẫn tắt được khung 07:00 đã bật từ trước dù cơ sở đang đóng-ngoài-07:00 (chỉ chặn BẬT MỚI, không chặn TẮT)
-    page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: String(wd1), slot: '07:00' }, checked: false });
-    assert.ok(page.el(R).innerHTML.includes('Làm 0/6 khung'));
 
     // Quay về theo cơ sở: lưu gửi custom:false
     page.fire(R, 'change', { name: 'vetScheduleMode', value: 'facility' });
