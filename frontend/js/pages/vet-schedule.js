@@ -389,13 +389,16 @@
           ${tag}
         </td>`;
     }
+    // Cơ sở đã đóng khung này: không cho TICK MỚI (tránh đăng ký trực vào giờ cơ sở không mở),
+    // nhưng vẫn cho bác sĩ tự BỎ một khung đã bật từ trước (khi cơ sở mới đổi giờ) để dọn lịch.
+    const blockNew = closed && !on;
     const label = info
       ? `${w.label} ${slot}: ${info.status}${warnText}`
-      : `${w.label} ${slot}${closed ? ' (cơ sở đóng)' : ''}${warnText}`;
+      : `${w.label} ${slot}${closed ? ' (cơ sở đóng, không thể chọn)' : ''}${warnText}`;
     return `
       <td class="sched-slot-cell${warn ? ' vnote-cell-warn' : ''}">
-        <label class="sched-chip${on ? ' is-on' : ''}${chipExtra}">
-          <input type="checkbox" class="visually-hidden" data-action="toggle-slot" data-weekday="${esc(w.weekday)}" data-slot="${esc(slot)}" aria-label="${esc(label)}"${on ? ' checked' : ''}>
+        <label class="sched-chip${on ? ' is-on' : ''}${chipExtra}${blockNew ? ' sched-chip-disabled' : ''}">
+          <input type="checkbox" class="visually-hidden" data-action="toggle-slot" data-weekday="${esc(w.weekday)}" data-slot="${esc(slot)}" aria-label="${esc(label)}"${on ? ' checked' : ''}${blockNew ? ' disabled' : ''}>
           <span>${esc(slot)}</span>
         </label>
         ${info ? info.tag : closedTag}${warnTag}
@@ -485,7 +488,7 @@
         }
         return `<td class="vsum-cell vsum-busy">${tags}</td>`;
       }).join('');
-      return `<tr><th scope="row" class="sched-day-cell"><span class="sched-day-name">${esc(d.label || `Ngày ${d.weekday}`)}</span></th>${cells}</tr>`;
+      return `<tr><th scope="row" class="sched-day-cell"><span class="sched-day-name">${esc(d.label || weekdayLabel(d.weekday))}</span></th>${cells}</tr>`;
     }).join('');
     const status = clashes
       ? `<p class="form-alert form-alert-warning" role="status" id="vsSummaryClash">Có ${clashes} khung giờ đang trùng giữa các cơ sở; lịch đặt đến trước sẽ được giữ.</p>`
@@ -1165,6 +1168,8 @@
       const row = draftWeekly.find((w) => Number(w.weekday) === Number(t.dataset.weekday));
       if (!row) return;
       const slot = t.dataset.slot;
+      // Không cho bật khung mà cơ sở đang đóng (chỉ cho tắt khung đã bật từ trước).
+      if (t.checked && !facilityOpenSlots(row.weekday).has(slot)) { render(); return; }
       row.slots = t.checked
         ? sortSlots([...row.slots, slot])
         : row.slots.filter((s) => s !== slot);
@@ -1216,20 +1221,25 @@
     if (action === 'apply-all') {
       const source = draftWeekly.find((w) => Number(w.weekday) === Number(copySourceWeekday));
       if (!source) return;
-      draftWeekly = draftWeekly.map((w) => ({ ...w, slots: [...source.slots] }));
-      Toast.show({ title: 'Đã áp dụng vào bản nháp', message: 'Nhớ bấm Lưu lịch để áp dụng.', type: 'info' });
+      // Mỗi ngày có giờ mở cửa riêng (vd cơ sở nghỉ Chủ Nhật) -> chỉ copy phần giao với giờ mở của TỪNG ngày đích.
+      draftWeekly = draftWeekly.map((w) => {
+        const open = facilityOpenSlots(w.weekday);
+        return { ...w, slots: source.slots.filter((s) => open.has(s)) };
+      });
+      Toast.show({ title: 'Đã áp dụng vào bản nháp', message: 'Khung giờ cơ sở đóng ở từng ngày đã được bỏ qua. Nhớ bấm Lưu lịch để áp dụng.', type: 'info' });
       render();
       return;
     }
     if (action === 'select-row') {
       const row = draftWeekly.find((w) => Number(w.weekday) === Number(btn.dataset.weekday));
-      if (row) { row.slots = [...SLOT_TIMES]; render(); }
+      if (row) { row.slots = SLOT_TIMES.filter((s) => facilityOpenSlots(row.weekday).has(s)); render(); }
       return;
     }
     if (action === 'select-morning' || action === 'select-afternoon') {
       const row = draftWeekly.find((w) => Number(w.weekday) === Number(btn.dataset.weekday));
       if (row) {
-        const add = TimeSlots.slotsOfPeriod(action === 'select-morning' ? 'morning' : 'afternoon');
+        const open = facilityOpenSlots(row.weekday);
+        const add = TimeSlots.slotsOfPeriod(action === 'select-morning' ? 'morning' : 'afternoon').filter((s) => open.has(s));
         row.slots = sortSlots([...(row.slots || []), ...add]);
         render();
       }

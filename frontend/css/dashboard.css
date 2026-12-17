@@ -1404,6 +1404,34 @@
   outline-offset: 2px;
 }
 
+/* Khung giờ cơ sở đã đóng: không cho tick mới (vẫn có thể tắt khung đã bật từ trước). */
+.sched-chip-disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.sched-chip-disabled:has(input:disabled) {
+  background-image: repeating-linear-gradient(45deg, transparent, transparent 4px, var(--color-surface-white) 4px, var(--color-surface-white) 5px);
+}
+
+/* Lưới "Lịch tổng hợp tuần của tôi": chỉ xem, cố ý nhạt & thấp hơn lưới chỉnh sửa bên dưới để khỏi lẫn 2 bảng. */
+#vsSummary .sched-table { font-size: 0.8125rem; }
+#vsSummary .sched-table thead th { background: var(--color-surface-muted); }
+#vsSummary .sched-table .sched-day-cell,
+#vsSummary .vsum-cell { padding-top: 6px; padding-bottom: 6px; }
+#vsSummary .dash-section-title::after {
+  content: 'Chỉ xem';
+  margin-left: 8px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  border: var(--border-hairline);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+  vertical-align: middle;
+}
+
 .sched-row-actions {
   display: flex;
   gap: 6px;
