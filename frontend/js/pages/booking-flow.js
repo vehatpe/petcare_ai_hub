@@ -208,9 +208,13 @@ document.addEventListener('DOMContentLoaded', () => {
     return SLOT_REASON_LABELS[t.reason] || 'kín';
   }
 
-  /** "Còn ~N phút" chỉ khi khung còn nhận được dịch vụ và máy chủ có trả số phút; không bao giờ hiện số quầy. */
-  function slotRemainingText(t) {
-    return slotOpen(t) && isMinutes(t.remainingMinutes) ? `Còn ~${t.remainingMinutes} phút` : '';
+  /**
+   * Không hiện số phút còn lại cho khách: `remainingMinutes` là ngân sách nội bộ của cả làn dịch vụ
+   * (số quầy × phút/khung), không phải giờ làm việc riêng của một bác sĩ nên hiện con số thô (vd "Còn
+   * ~900 phút") chỉ gây khó hiểu. Khách chỉ cần biết khung còn nhận hay đã kín (`slotNoteText`).
+   */
+  function slotRemainingText() {
+    return '';
   }
 
   function getSlotsNote() {

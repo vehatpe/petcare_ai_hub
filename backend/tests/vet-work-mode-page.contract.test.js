@@ -129,9 +129,9 @@ test('WM-FE (b-d) trang vet-schedule / vet-facilities / provider-vet-links', asy
       return day.slice(k, day.indexOf('</div></div>', k));
     };
     const shortLong = `${LONG.slice(0, 13)}…`;
-    // 1) trực trọn 1 cơ sở: một chip "● tên ngắn · 3/3"
+    // 1) trực trọn 1 cơ sở: một chip tên ngắn (dòng riêng) + "3/3" (dòng riêng); đủ tên+giờ ở title
     const mon = period(1, 'sáng');
-    assert.ok(mon.includes(`${shortLong} · 3/3`) && mon.includes(`title="${LONG} · 07:00, 08:30, 10:00"`));
+    assert.ok(mon.includes(`>${shortLong}<`) && mon.includes('>3/3<') && mon.includes(`title="${LONG} · 07:00, 08:30, 10:00"`));
     assert.ok(!mon.includes('còn'));
     // 5) trùng chéo cơ sở: chip cảnh báo "▲ Trùng: 15:30" (+ còn 2 trống)
     const monPm = period(1, 'chiều');
@@ -139,18 +139,18 @@ test('WM-FE (b-d) trang vet-schedule / vet-facilities / provider-vet-links', asy
     assert.ok(monPm.includes('còn 2 trống'));
     // 2) chia 2 cơ sở trong 1 buổi, không trùng: 2 chip, mỗi chip đúng giờ của cơ sở đó
     const tue = period(2, 'sáng');
-    assert.ok(tue.includes(`${shortLong} · 07:00`));
-    assert.ok(tue.includes('Phòng khám Al… · 08:30, 10:00') && tue.includes('title="Phòng khám Alpha · 08:30, 10:00"'), 'tên ngắn + giờ; đủ tên ở title');
+    assert.ok(tue.includes(`>${shortLong}<`) && tue.includes('>07:00<'));
+    assert.ok(tue.includes('>Phòng khám Al…<') && tue.includes('>08:30, 10:00<') && tue.includes('title="Phòng khám Alpha · 08:30, 10:00"'), 'tên ngắn + giờ (dòng riêng); đủ tên ở title');
     assert.equal([...tue.matchAll(/class="vweek-chip /g)].length, 2, 'hai chip cạnh nhau');
     assert.ok(!tue.includes('vweek-chip-warn') && !tue.includes('còn'));
     // 3) một phần 1 cơ sở: chip + nhãn mờ số khung còn trống
     const thuPm = period(4, 'chiều');
-    assert.ok(thuPm.includes(`${shortLong} · 14:00`) && thuPm.includes('còn 2 trống'));
+    assert.ok(thuPm.includes(`>${shortLong}<`) && thuPm.includes('>14:00<') && thuPm.includes('còn 2 trống'));
     // 4) cả buổi không trực
     assert.ok(period(5, 'sáng').includes('— Nghỉ') && period(5, 'chiều').includes('— Nghỉ'));
     // tên dài: chỉ cắt ellipsis bằng CSS, đủ tên ở title; pill + banner
     const css = fs.readFileSync(path.join(FRONTEND, 'css', 'dashboard.css'), 'utf8');
-    assert.ok(/\.vweek-text\s*\{[^}]*text-overflow:\s*ellipsis/.test(css) && /\.fac-pill-name\s*\{[^}]*text-overflow:\s*ellipsis/.test(css));
+    assert.ok(/\.vweek-name\s*\{[^}]*text-overflow:\s*ellipsis/.test(css) && /\.fac-pill-name\s*\{[^}]*text-overflow:\s*ellipsis/.test(css));
     assert.ok(html.includes(`title="${LONG}: 6 khung"`));
     const banner = html.slice(html.indexOf('id="vsSummaryClash"'), html.indexOf('</p>', html.indexOf('id="vsSummaryClash"')));
     assert.ok(banner.includes('Có 1 khung giờ đang trùng') && banner.includes('Thứ Hai 15:30'), banner);

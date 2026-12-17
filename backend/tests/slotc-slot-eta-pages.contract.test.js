@@ -154,7 +154,7 @@ test('SLOT-C giao diện: thời lượng, còn ~N phút, giờ dự kiến, gá
   }
   const openBooking = (c, serviceId, extra = {}) => openPage(app, { html: 'booking.html', session: c.session, now: NOW, search: `?service=${serviceId}`, ...extra });
 
-  await t.test('(b) 6 khung: "Còn ~N phút" đúng, khung không đủ phút bị vô hiệu hóa "Hết chỗ", không lộ số quầy', async () => {
+  await t.test('(b) 6 khung: khung không đủ phút bị vô hiệu hóa "Hết chỗ"; không hiện số phút/số quầy nội bộ cho khách', async () => {
     const c = await newCust();
     const page = await openBooking(c, 'sv-med');
     await toStep3(page, c, 'sv-med', d1);
@@ -164,11 +164,13 @@ test('SLOT-C giao diện: thời lượng, còn ~N phút, giờ dự kiến, gá
     assert.ok(/name="time" value="07:00"[^>]*disabled/.test(html), '07:00 kín (2×45) bị vô hiệu hóa');
     const chip = (time) => html.split(`value="${time}"`)[1].split('</label>')[0];
     assert.ok(chip('07:00').includes('Hết chỗ') && !chip('07:00').includes('Còn ~'));
-    assert.ok(chip('08:30').includes('Còn ~45 phút') && !/value="08:30"[^>]*disabled/.test(html));
-    assert.ok(chip('10:00').includes('Còn ~90 phút'));
+    // Còn chỗ: không bị vô hiệu hóa, nhưng không hiện số phút còn lại (ngân sách nội bộ, dễ hiểu lầm — vd "Còn ~900 phút").
+    assert.ok(!/value="08:30"[^>]*disabled/.test(html) && !chip('08:30').includes('Còn ~'));
+    assert.ok(!chip('10:00').includes('Còn ~'));
     assert.ok(!/quầy/i.test(page.el('serviceChoices').innerHTML + html), 'không hiện số quầy cho khách');
+    assert.ok(!html.includes('Còn ~'), 'không còn khung nào hiện số phút nội bộ');
 
-    // máy chủ nói còn chỗ nhưng số phút còn lại < thời lượng dịch vụ (45): khách vẫn vô hiệu hóa, không hiện "Còn ~"
+    // máy chủ nói còn chỗ nhưng số phút còn lại < thời lượng dịch vụ (45): khách vẫn vô hiệu hóa đúng (logic server-side không đổi)
     const over = await openBooking(c, 'sv-med', {
       fetchOverride: async (method, url, init) => (method === 'GET' && /\/services\/sv-med\/slots/.test(url)
         ? realThen(url, init, (data) => { const s = (data.slots || data).find((x) => x.time === '10:00'); s.available = true; s.remainingMinutes = 30; })
@@ -178,7 +180,7 @@ test('SLOT-C giao diện: thời lượng, còn ~N phút, giờ dự kiến, gá
     const h2 = over.el('timeSlots').innerHTML;
     assert.ok(/name="time" value="10:00"[^>]*disabled/.test(h2));
     assert.ok(h2.split('value="10:00"')[1].split('</label>')[0].includes('Hết chỗ'));
-    assert.ok(!h2.includes('Còn ~30'));
+    assert.ok(!h2.includes('Còn ~'));
   });
 
   await t.test('(b) bước 4 có "Thời lượng"; lưu trú không có; sau đặt hiện giờ dự kiến (ước tính)', async () => {
