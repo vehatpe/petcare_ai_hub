@@ -162,7 +162,7 @@ test('B3d-FE đăng ký: payload vet sạch, lỗi theo trường, 409, trang ch
     const call = page.calls.find((c) => c.path === '/auth/register');
     assert.ok(call, 'không gọi /auth/register');
     // R5: payload đăng ký luôn mang `remember` (boolean, mặc định không tích → false) để máy chủ chọn thời hạn token.
-    assert.deepEqual(Object.keys(call.body).sort(), ['email', 'fullName', 'licenseNo', 'orgArea', 'password', 'phone', 'remember', 'role']);
+    assert.deepEqual(Object.keys(call.body).sort(), ['email', 'fullName', 'licenseExpiresOn', 'licenseNo', 'orgArea', 'password', 'phone', 'remember', 'role']);
     assert.equal(call.body.remember, false);
     assert.equal(call.body.role, 'vet');
     assert.equal(call.body.licenseNo, '123/CCHN-TY');
