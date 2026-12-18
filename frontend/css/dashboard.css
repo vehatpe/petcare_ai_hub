@@ -2734,6 +2734,11 @@
   color: var(--color-warning-text);
   border-color: var(--color-warning);
 }
+/* Banner "lịch đã lưu đang trùng do dữ liệu di cư" ở lịch làm việc bác sĩ — chỉ thêm khoảng cách, màu đã có từ .form-alert-warning. */
+.vsched-migration-note {
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
 .badge-muted {
   background-color: var(--color-surface-muted);
   color: var(--text-muted);
