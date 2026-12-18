@@ -2575,13 +2575,23 @@ function createFakeModels() {
         const vetAbsences = s.vetAbsences
           .filter((a) => a.vetId === u.id && a.from <= date && a.to >= date)
           .map((a) => ({ id: a.id, from: a.from, to: a.to, mode: a.mode, slots: new Set(a.slots || []) }));
+        const facilities = s.vetFacilities
+          .filter((x) => x.vetId === u.id && x.status === 'active')
+          .map((x) => s.providers.find((p) => p.id === x.providerId))
+          .filter(Boolean)
+          .map((p) => ({ providerId: p.id, name: p.name }))
+          .sort((a, b) => (a.providerId === providerId ? -1 : b.providerId === providerId ? 1 : a.name.localeCompare(b.name)));
+        const completedCount = s.bookings.filter((b) => b.vetId === u.id && b.completedAt).length;
         return {
           vetId: u.id,
           fullName: u.fullName,
           specialty: u.specialty || null,
           experienceYears: u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null,
           bio: u.bio || null,
+          qualifications: u.qualifications || null,
           avatarUrl: u.avatarUrl || null,
+          facilities,
+          completedCount,
           vetCustom,
           vetWeekSlots,
           vetAbsences

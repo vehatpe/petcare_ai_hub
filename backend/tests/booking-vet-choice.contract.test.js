@@ -37,7 +37,7 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     id: uid(n), role, status: 'active', fullName: `Người dùng ${n}`, email: `bv${n}@b2fe.test`, phone: `09300000${String(n).padStart(2, '0')}`, providerId: null, ...extra
   });
   const prov1 = mkUser(1, 'provider', { providerId: 'p-bv-1' });
-  const vetA = mkUser(2, 'vet', { providerId: 'p-bv-1', fullName: 'BS Một' });
+  const vetA = mkUser(2, 'vet', { providerId: 'p-bv-1', fullName: 'BS Một', specialty: 'Khám bệnh', experienceYears: 5, qualifications: 'Thạc sĩ Thú y', bio: 'Tận tâm với nghề' });
   const vetB = mkUser(3, 'vet', { providerId: 'p-bv-1', fullName: 'BS Hai' });
   const vetC = mkUser(4, 'vet', { providerId: 'p-bv-1', fullName: 'BS Ba' });
   const vetX = mkUser(5, 'vet', { providerId: 'p-bv-1', fullName: XSS_NAME });
@@ -102,6 +102,24 @@ test('B2-FE booking vet choice + provider contract (e,f,g,h)', async (t) => {
     assert.ok(page.getCalls('GET', '/slots').length > before);
     const html = page.el('timeSlots').innerHTML;
     assert.ok(!html.includes('Bác sĩ không làm việc') && !html.includes('Bác sĩ đã có lịch'));
+  });
+
+  await t.test('(e2) V2-FE: pill chỉ hiện dữ liệu có cấu trúc (không lộ bio) + nút "Xem hồ sơ"; API /vets trả đủ qualifications/facilities/completedCount', async () => {
+    const c = await newCust();
+    const page = await openBooking(c, 's-bv-1');
+    await toStep3(page, c, 's-bv-1', d);
+    const choices = page.el('vetChoices').innerHTML;
+    assert.ok(!choices.includes('Tận tâm với nghề'), 'bio tự khai không còn ở pill chọn nhanh');
+    assert.ok(/data-action="view-vet" data-vet-id="[^"]+"/.test(choices), 'mỗi bác sĩ có nút Xem hồ sơ');
+    assert.equal((choices.match(/data-action="view-vet"/g) || []).length, 4, 'đủ 4 bác sĩ (A,B,C,X) đều có nút');
+
+    const res = await app.call('GET', `/services/s-bv-1/vets?date=${d}`, { token: c.token });
+    assert.equal(res.status, 200);
+    const a = (res.data.vets || res.data).find((v) => v.vetId === vetA.id);
+    assert.equal(a.qualifications, 'Thạc sĩ Thú y');
+    assert.equal(a.bio, 'Tận tâm với nghề');
+    assert.equal(a.completedCount, 0, 'chưa có ca hoàn tất nào ở thời điểm này');
+    assert.ok(Array.isArray(a.facilities) && a.facilities.some((f) => f.providerId === 'p-bv-1' && f.name === 'Phòng khám Một'));
   });
 
   await t.test('(e) giờ đã chọn không còn khả dụng khi đổi bác sĩ → bị bỏ chọn và có thông báo', async () => {

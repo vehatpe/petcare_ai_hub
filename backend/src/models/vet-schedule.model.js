@@ -422,7 +422,7 @@ module.exports = (db) => {
   async function listActiveVetsForProvider(providerId, date) {
     const vets = await db.query(
       `SELECT TOP 50 u.UserId AS VetId, u.FullName, vf.ScheduleCustom,
-              u.Specialty, u.ExperienceYears, u.Bio, u.AvatarUrl
+              u.Specialty, u.ExperienceYears, u.Bio, u.AvatarUrl, u.Qualifications
        FROM dbo.Vet_Facilities vf
        JOIN dbo.Users u ON u.UserId = vf.VetId
        WHERE vf.ProviderId = @providerId
@@ -491,13 +491,42 @@ module.exports = (db) => {
       });
     }
 
+    // Hồ sơ bác sĩ (V2-FE): cơ sở đang công tác (active) + số ca đã hoàn tất — 2 tín hiệu khách quan
+    // hiện trong modal "Xem hồ sơ" ở bước chọn bác sĩ. Không phải dữ liệu lịch (date), nên gom 1 lần
+    // cho cả danh sách thay vì lặp lại theo từng vet.
+    const vetIds = vets.map((v) => v.VetId);
+    const facRows = await db.query(
+      `SELECT vf.VetId, p.ProviderId, p.Name
+       FROM dbo.Vet_Facilities vf
+       JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
+       WHERE vf.VetId IN (${vetIds.map((_, i) => `@v${i}`).join(',')}) AND vf.Status = 'active'
+       ORDER BY CASE WHEN p.ProviderId = @providerId THEN 0 ELSE 1 END, p.Name ASC;`,
+      { providerId: [T.vstr(50), providerId], ...Object.fromEntries(vetIds.map((id, i) => [`v${i}`, [T.guid, id]])) }
+    );
+    const facilitiesByVet = new Map();
+    for (const r of facRows) {
+      if (!facilitiesByVet.has(r.VetId)) facilitiesByVet.set(r.VetId, []);
+      facilitiesByVet.get(r.VetId).push({ providerId: r.ProviderId, name: r.Name });
+    }
+    const completedRows = await db.query(
+      `SELECT VetId, COUNT(*) AS Cnt
+       FROM dbo.Bookings
+       WHERE VetId IN (${vetIds.map((_, i) => `@c${i}`).join(',')}) AND CompletedAt IS NOT NULL
+       GROUP BY VetId;`,
+      Object.fromEntries(vetIds.map((id, i) => [`c${i}`, [T.guid, id]]))
+    );
+    const completedByVet = new Map(completedRows.map((r) => [r.VetId, Number(r.Cnt)]));
+
     return vets.map((v) => ({
       vetId: lc(v.VetId),
       fullName: v.FullName,
       specialty: v.Specialty || null,
       experienceYears: v.ExperienceYears !== undefined && v.ExperienceYears !== null ? Number(v.ExperienceYears) : null,
       bio: v.Bio || null,
+      qualifications: v.Qualifications || null,
       avatarUrl: v.AvatarUrl || null,
+      facilities: facilitiesByVet.get(v.VetId) || [],
+      completedCount: completedByVet.get(v.VetId) || 0,
       vetCustom: Boolean(v.ScheduleCustom),
       vetWeekSlots: v.ScheduleCustom ? (weekSlotsByVet.get(v.VetId) || new Set()) : null,
       vetAbsences: absencesByVet.get(v.VetId) || []
