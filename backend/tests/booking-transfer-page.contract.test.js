@@ -103,7 +103,7 @@ test('B3c-FE booking transfer pages contract (b–h)', async (t) => {
   const vetX = mkUser(5, 'vet', 'x-bx', { fullName: XSS });
   state.users.push(provRoot, provB1, vetA, vetB, vetX);
   for (const [v, p] of [[vetA, 'x-b1'], [vetB, 'x-b1'], [vetX, 'x-bx']]) {
-    state.vetFacilities.push({ vetId: v.id, providerId: p, status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+    state.vetFacilities.push({ vetId: v.id, providerId: p, status: 'active', workMode: 'shift', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   }
   const tok = (u) => makeToken(u, app.config);
 

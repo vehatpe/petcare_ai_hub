@@ -60,7 +60,7 @@ test('F-8 FE (b) 2 cơ sở: tải song song, legend + chấm màu đúng thứ 
   const page = await env.open();
   assert.equal(overviewCalls(page).length, 1);
   const html = page.el(R).innerHTML;
-  assert.ok(html.includes('id="vsFacility"'));
+  assert.ok(!html.includes('id="vsFacility"'), 'dải pill thay combobox khi đã có tổng quan');
   assert.ok(html.includes('fac-legend'));
   const a = html.indexOf('data-provider-id="f8fe-a"');
   const b = html.indexOf('data-provider-id="f8fe-b"');
@@ -88,7 +88,7 @@ test('F-8 FE (b) pill gọi cùng handler như select: GET /vet/schedule?provide
   assert.ok(page.getCalls('GET', '/vet/schedule?providerId=f8fe-b').length >= 1);
   const html = page.el(R).innerHTML;
   assert.ok(/data-provider-id="f8fe-b"[^>]*aria-pressed="true"/.test(html));
-  assert.ok(/value="f8fe-b" selected/.test(html));
+  assert.ok(/data-provider-id="f8fe-b"[^>]*aria-pressed="true"/.test(html));
   // Màu gắn theo providerId, không đổi khi đổi cơ sở đang chọn.
   assert.ok(/fac-pill fac-theme-1"[^>]*data-provider-id="f8fe-b"/.test(html));
 });
@@ -99,22 +99,24 @@ test('F-8 FE (c) ô: Mở + "Trùng:", "Trực ở", "Nghỉ", không chặn tha
   let html = page.el(R).innerHTML;
   // Theo lịch cơ sở A (mở đủ), B trực thứ Hai 07:00 → 1 ô trùng.
   assert.ok(html.includes('Trùng: CS Beta'));
-  assert.ok(html.includes('Có 1 khung giờ trùng với cơ sở khác; lịch đặt đến trước sẽ được giữ'));
+  assert.ok(html.includes('Còn 1 khung giờ trùng với cơ sở khác'), 'dữ liệu cũ trùng: báo phải tắt mới lưu được');
   assert.ok(html.includes('>Mở<'));
 
   page.fire(R, 'change', { name: 'vetScheduleMode', value: 'custom' });
   page.click(R, 'clear-row', { weekday: '1' });
   html = page.el(R).innerHTML;
-  assert.ok(html.includes('Trực ở CS Beta'), 'ô tắt mà cơ sở khác trực');
+  assert.ok(html.includes('title="Trực ở CS Beta"') && />\s*CS Beta<\/span>/.test(html), 'ô tắt mà cơ sở khác trực: chấm màu + tên ngắn, tên đầy đủ ở title');
+  assert.ok(!html.includes('>Trực ở'), 'nhãn ô không còn tiền tố "Trực ở"');
   assert.ok(html.includes('>Nghỉ<'));
   assert.ok(!html.includes('khung giờ trùng với cơ sở khác'), 'N = 0 thì ẩn dòng nhắc');
 
-  // Bật lại ô trùng: không chặn, nhãn "Đang trực" + "Trùng:", dòng nhắc quay lại.
+  // Bật lại ô mà cơ sở khác đang trực → bị chặn: giữ nguyên trạng thái cũ + toast nêu tên cơ sở.
+  const before = page.el(R).innerHTML;
   page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: '1', slot: '07:00' }, checked: true });
   html = page.el(R).innerHTML;
-  assert.ok(html.includes('Đang trực') && html.includes('Trùng: CS Beta'));
-  assert.ok(html.includes('Có 1 khung giờ trùng'));
-  assert.ok(/aria-label="[^"]*07:00: đang trực, trùng với: CS Beta"/.test(html));
+  assert.ok(page.toastMessages().includes('Đã trực tại CS Beta — hãy tắt bên đó trước khi chọn ở đây.'));
+  assert.ok(!html.includes('Trùng: CS Beta') && !html.includes('Còn 1 khung giờ trùng'), 'không bật được ô bị giữ');
+  assert.equal(html.includes('Đang trực'), before.includes('Đang trực'));
 });
 
 test('F-8 FE (c) nhiều cơ sở cùng trực → "Trực ở N cơ sở", title liệt kê tên', async (t) => {
@@ -126,8 +128,8 @@ test('F-8 FE (c) nhiều cơ sở cùng trực → "Trực ở N cơ sở", titl
   page.fire(R, 'change', { name: 'vetScheduleMode', value: 'custom' });
   page.click(R, 'clear-row', { weekday: '1' });
   const html = page.el(R).innerHTML;
-  assert.ok(html.includes('Trực ở 2 cơ sở'));
-  assert.ok(html.includes('title="CS Beta, CS Gamma"'));
+  assert.ok(/>\s*2 cơ sở<\/span>/.test(html));
+  assert.ok(html.includes('title="Trực ở CS Beta, CS Gamma"'));
 });
 
 test('F-8 FE (c) cơ sở đóng → trung tính "Cơ sở đóng"', async (t) => {
@@ -172,6 +174,8 @@ test('F-8 FE (f) lưu lịch thành công → đúng 1 PUT và tải lại overv
   const page = await env.open();
   assert.equal(overviewCalls(page).length, 1);
   page.fire(R, 'change', { name: 'vetScheduleMode', value: 'custom' });
+  // dữ liệu cũ đang trùng thứ Hai 07:00 → phải tắt ô trùng thì mới lưu được
+  page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: '1', slot: '07:00' }, checked: false });
   page.fire(R, 'change', { dataset: { action: 'toggle-slot', weekday: '2', slot: '19:30' }, checked: false });
   page.click(R, 'save-weekly');
   await page.settle();

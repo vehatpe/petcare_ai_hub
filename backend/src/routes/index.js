@@ -180,6 +180,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/provider/vet-links/:vetId/schedule', provider, uuidParam('vetId'), c.vetLink.getProviderVetSchedule);
   r.get('/provider/vet-links/:vetId/documents/:type', provider, uuidParam('vetId'), docTypeParam, documentViewLimiter, c.vetDocument.facilityGet);
   r.post('/provider/vet-links/:vetId/approve', provider, uuidParam('vetId'), c.vetLink.approveLink);
+  r.patch('/provider/vet-links/:vetId/work-mode', provider, uuidParam('vetId'), c.vetLink.changeWorkMode);
   r.post('/provider/vet-links/:vetId/reject', provider, uuidParam('vetId'), c.vetLink.rejectLink);
   r.post('/provider/vet-links/:vetId/remove', provider, uuidParam('vetId'), c.vetLink.removeLink);
 

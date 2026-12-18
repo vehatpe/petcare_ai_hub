@@ -54,6 +54,7 @@ const sampleParams = {
   },
   "vetlink.approved": { providerName: "Phòng khám A" },
   "vetlink.rejected": { providerName: "Phòng khám A" },
+  "vetlink.work_mode_changed": { providerName: "Phòng khám A", workMode: "full_time" },
   "vetlink.removed": {
     audience: "vet",
     providerName: "Phòng khám A",

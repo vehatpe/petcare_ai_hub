@@ -208,9 +208,13 @@ document.addEventListener('DOMContentLoaded', () => {
     return SLOT_REASON_LABELS[t.reason] || 'kín';
   }
 
-  /** "Còn ~N phút" chỉ khi khung còn nhận được dịch vụ và máy chủ có trả số phút; không bao giờ hiện số quầy. */
-  function slotRemainingText(t) {
-    return slotOpen(t) && isMinutes(t.remainingMinutes) ? `Còn ~${t.remainingMinutes} phút` : '';
+  /**
+   * Không hiện số phút còn lại cho khách: `remainingMinutes` là ngân sách nội bộ của cả làn dịch vụ
+   * (số quầy × phút/khung), không phải giờ làm việc riêng của một bác sĩ nên hiện con số thô (vd "Còn
+   * ~900 phút") chỉ gây khó hiểu. Khách chỉ cần biết khung còn nhận hay đã kín (`slotNoteText`).
+   */
+  function slotRemainingText() {
+    return '';
   }
 
   function getSlotsNote() {
@@ -288,6 +292,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const vetChoiceVisible = () => vetsState === 'ready' && vets.length > 0;
 
+  // Dùng chung cho cả pill (Bước 3) lẫn modal "Xem hồ sơ" — phải ở scope ngoài paintVets().
+  const vetAvatarHtml = (v, size) => {
+    const avatarSrc = v.avatarUrl && Api && typeof Api.assetUrl === 'function' ? Api.assetUrl(v.avatarUrl) : '';
+    return avatarSrc
+      ? `<img class="vprof-vet-avatar" src="${esc(avatarSrc)}" alt="" width="${size}" height="${size}">`
+      : `<span class="vprof-vet-initials" aria-hidden="true">${esc(Fmt.initials(v.fullName))}</span>`;
+  };
+
   function paintVets() {
     if (!vetWrapEl || !vetBoxEl) return;
     if (!vetChoiceVisible()) {
@@ -301,35 +313,95 @@ document.addEventListener('DOMContentLoaded', () => {
         <input type="radio" name="preferredVet" value=""${checked ? ' checked' : ''}>
         <span>Để cơ sở sắp xếp</span>
       </label>`;
+    // Pill chọn nhanh: chỉ dữ liệu có cấu trúc (tên · chuyên môn · số năm) — bio tự khai xem trong "Xem hồ sơ".
     const vetOption = (v, checked) => {
-      const avatarSrc = v.avatarUrl && Api && typeof Api.assetUrl === 'function' ? Api.assetUrl(v.avatarUrl) : '';
-      const avatarHtml = avatarSrc
-        ? `<img class="vprof-vet-avatar" src="${esc(avatarSrc)}" alt="" width="36" height="36">`
-        : `<span class="vprof-vet-initials" aria-hidden="true">${esc(Fmt.initials(v.fullName))}</span>`;
       const metaParts = [];
       if (v.specialty) metaParts.push(esc(v.specialty));
       if (v.experienceYears != null) metaParts.push(`${esc(String(v.experienceYears))} năm kinh nghiệm`);
       const metaLine = metaParts.length ? `<span class="vprof-vet-meta">${metaParts.join(' · ')}</span>` : '';
-      const bioRaw = typeof v.bio === 'string' ? v.bio.trim() : '';
-      const bioShort = bioRaw ? (bioRaw.length > 140 ? bioRaw.slice(0, 140) + '…' : bioRaw) : '';
-      const bioLine = bioShort ? `<span class="vprof-vet-bio">${esc(bioShort)}</span>` : '';
       return `
-      <label class="vet-choice-option${checked ? ' selected' : ''}">
-        <input type="radio" name="preferredVet" value="${esc(v.vetId)}"${checked ? ' checked' : ''}>
-        <span class="vprof-vet-card">
-          ${avatarHtml}
-          <span class="vprof-vet-info">
-            <strong class="vprof-vet-name">${esc(v.fullName)}</strong>
-            ${metaLine}
-            ${bioLine}
+      <div class="vet-choice-row">
+        <label class="vet-choice-option${checked ? ' selected' : ''}">
+          <input type="radio" name="preferredVet" value="${esc(v.vetId)}"${checked ? ' checked' : ''}>
+          <span class="vprof-vet-card">
+            ${vetAvatarHtml(v, 36)}
+            <span class="vprof-vet-info">
+              <strong class="vprof-vet-name">${esc(v.fullName)}</strong>
+              ${metaLine}
+            </span>
           </span>
-        </span>
-      </label>`;
+        </label>
+        <button type="button" class="vprof-vet-view" data-action="view-vet" data-vet-id="${esc(v.vetId)}">Xem hồ sơ</button>
+      </div>`;
     };
     vetBoxEl.innerHTML = anyOption(!state.vetId)
       + vets.map((v) => vetOption(v, v.vetId === state.vetId)).join('')
       + '<p class="form-hint vet-choice-hint">Bác sĩ bạn chọn chỉ là ưu tiên; cơ sở sẽ xác nhận lại.</p>';
   }
+
+  /** Modal "Xem hồ sơ" (Bước 3): tách rõ dữ liệu khách quan khỏi phần bác sĩ tự khai. */
+  function openVetProfileDialog(v) {
+    const metaParts = [];
+    if (v.specialty) metaParts.push(esc(v.specialty));
+    if (v.experienceYears != null) metaParts.push(`${esc(String(v.experienceYears))} năm kinh nghiệm`);
+    const metaLine = metaParts.length ? `<p class="vprof-dlg-meta">${metaParts.join(' · ')}</p>` : '';
+
+    const facilities = Array.isArray(v.facilities) ? v.facilities : [];
+    const facilitiesLine = facilities.length
+      ? `<p class="vprof-dlg-row"><strong>Đang công tác tại:</strong> ${facilities.map((f) => esc(f.name)).join(', ')}</p>`
+      : '';
+    const completedCount = Number(v.completedCount) || 0;
+    const completedLine = `<p class="vprof-dlg-row"><strong>Số ca đã hoàn tất:</strong> ${completedCount > 0 ? `${completedCount} ca` : 'Chưa có dữ liệu'}</p>`;
+
+    const qualifications = typeof v.qualifications === 'string' ? v.qualifications.trim() : '';
+    const bio = typeof v.bio === 'string' ? v.bio.trim() : '';
+    const selfReported = qualifications || bio
+      ? `
+        <div class="vprof-dlg-section vprof-dlg-self">
+          <h3>Bác sĩ tự giới thiệu</h3>
+          ${qualifications ? `<p class="vprof-dlg-row"><strong>Bằng cấp / Chứng chỉ:</strong> ${esc(qualifications)}</p>` : ''}
+          ${bio ? `<p class="vprof-dlg-bio">${esc(bio)}</p>` : ''}
+        </div>`
+      : '';
+
+    const dlg = document.createElement('dialog');
+    dlg.className = 'pc-dialog vprof-dlg';
+    dlg.setAttribute('aria-labelledby', 'vprofDlgName');
+    dlg.innerHTML = `
+      <div class="pc-dialog-body">
+        <div class="vprof-dlg-head">
+          ${vetAvatarHtml(v, 56)}
+          <div>
+            <h2 id="vprofDlgName" class="vprof-dlg-name">${esc(v.fullName)}</h2>
+            <span class="vprof-dlg-badge">Đã được duyệt hành nghề</span>
+          </div>
+        </div>
+        ${metaLine}
+        <div class="vprof-dlg-section">
+          ${facilitiesLine}
+          ${completedLine}
+        </div>
+        ${selfReported}
+        <p class="form-hint vet-choice-hint">Bác sĩ bạn chọn chỉ là ưu tiên; cơ sở sẽ xác nhận lại lịch phân công chính thức.</p>
+        <div class="pc-dialog-actions">
+          <button type="button" class="btn btn-primary" data-act="close">Đóng</button>
+        </div>
+      </div>`;
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg || e.target.closest('[data-act="close"]')) dlg.close();
+    });
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.appendChild(dlg);
+    dlg.showModal();
+  }
+
+  vetBoxEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="view-vet"]');
+    if (!btn) return;
+    e.preventDefault();
+    const v = vets.find((x) => x.vetId === btn.dataset.vetId);
+    if (v) openVetProfileDialog(v);
+  });
 
   async function loadVets() {
     const svc = serviceById(state.serviceId);

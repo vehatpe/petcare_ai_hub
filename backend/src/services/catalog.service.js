@@ -110,7 +110,11 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
           specialty: v.specialty ?? null,
           experienceYears: v.experienceYears ?? null,
           bio: v.bio ?? null,
+          qualifications: v.qualifications ?? null,
           avatarUrl: v.avatarUrl ?? null,
+          // V2-FE: tín hiệu khách quan cho modal "Xem hồ sơ" ở bước chọn bác sĩ.
+          facilities: v.facilities || [],
+          completedCount: v.completedCount || 0,
           slots
         };
       });

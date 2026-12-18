@@ -6,6 +6,7 @@ const { TIME_SLOTS } = require('../utils/time-slots');
 const { nowInTz, todayInTz, isValidYmd, addDays } = require('../utils/time');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { NOTIFICATION_TYPES: NT, formatWhen, MAX_WHEN_LIST } = require('../utils/notification-types');
+const { overlapSlots, intersectMaps, conflictData } = require('../utils/work-mode');
 const {
   LIMITS: PROVIDER_LIMITS,
   formatWeeklyDto,
@@ -150,6 +151,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
     if (!vetFac) throw notFound('Không tìm thấy liên kết cơ sở đang hoạt động.');
 
     const facData = await models.schedule.getForProvider(providerId, today);
+    const link = await models.vetFacilities.getLink(actor.id, providerId);
     const absences = await models.vetSchedule.listAbsences(actor.id, today);
     const absencesWithAffected = await Promise.all(
       absences.map(async (a) => ({
@@ -168,6 +170,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
       providerId: vetFac.providerId,
       providerName: vetFac.providerName,
       custom: vetFac.custom,
+      workMode: link ? link.workMode : null,
       weekly: formatWeeklyDto(vetFac.custom, vetFac.weeklyRows),
       facilityWeekly: formatWeeklyDto(facData.custom, facData.weeklyRows),
       absences: absencesWithAffected,
@@ -207,6 +210,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
         providerId: link.providerId,
         name: link.name,
         isPrimary: Boolean(actor.providerId) && actor.providerId === link.providerId,
+        workMode: link.workMode || null,
         custom: Boolean(vet.custom),
         weekly,
         openWeekly: openWeekly.map((day) => ({ weekday: day.weekday, slots: [...day.slots] }))
@@ -246,6 +250,27 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
       const facData = await models.schedule.getForProvider(providerId, today);
       const facMap = toWeeklySlotMap(facData.custom, facData.weeklyRows);
 
+      // Khóa theo hình thức đã chốt: full_time theo giờ cơ sở (custom=false), shift tự chọn giờ (custom=true).
+      // Chỉ chặn việc TẠO MỚI trạng thái lệch (bật lịch riêng cho full_time / tắt lịch riêng của shift); dữ liệu cũ đã lệch vẫn lưu được.
+      const link = await models.vetFacilities.getLink(actor.id, providerId, tx);
+      const workMode = link ? link.workMode : null;
+      if (workMode === 'full_time' && value.custom && !vetFac.custom) {
+        throw conflict(
+          'Bạn làm toàn thời gian tại cơ sở này nên theo giờ mở cửa của cơ sở; không thể tự chọn khung giờ.',
+          null,
+          'work_mode_locked',
+          { workMode }
+        );
+      }
+      if (workMode === 'shift' && !value.custom && vetFac.custom) {
+        throw conflict(
+          'Bạn làm theo ca tại cơ sở này nên cần tự chọn khung giờ làm việc.',
+          null,
+          'work_mode_locked',
+          { workMode }
+        );
+      }
+
       const conflicts = [];
       if (value.custom) {
         for (const item of value.weekly) {
@@ -254,6 +279,40 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
             if (!facSlots.has(time)) {
               conflicts.push({ weekday: item.weekday, time });
             }
+          }
+        }
+      }
+
+      // Chặn cứng trùng lịch 2 chiều: khung giờ hiệu lực ở cơ sở này KHÔNG được giao với lịch hiệu lực của BẤT KỲ cơ sở active khác
+      // (full_time lẫn shift). Lịch hiệu lực cơ sở khác = (lịch riêng ? khung đã bật : giờ mở cửa) GIAO giờ mở cửa cơ sở đó.
+      if (value.custom) {
+        const otherLinks = (await models.vetFacilities.listActiveByVet(actor.id, tx))
+          .filter((l) => l.providerId !== providerId && l.isActive);
+        if (otherLinks.length) {
+          const otherIds = otherLinks.map((l) => l.providerId);
+          const [otherFac, otherVet] = await Promise.all([
+            models.schedule.getForProviders(otherIds, today),
+            models.vetSchedule.getForVetFacilities(actor.id, otherIds)
+          ]);
+          // Chỉ xét ô thực sự hiệu lực tại cơ sở này (khung mới ∩ giờ mở cửa cơ sở này).
+          const effectiveHere = intersectMaps(newMap, facMap);
+          const overlaps = [];
+          for (const l of otherLinks) {
+            const f = otherFac.get(l.providerId) || { custom: false, weeklyRows: [] };
+            const v = otherVet.get(l.providerId) || { custom: false, weeklyRows: [] };
+            const open = toWeeklySlotMap(f.custom, f.weeklyRows);
+            const effectiveThere = v.custom ? intersectMaps(open, toWeeklySlotMap(true, v.weeklyRows)) : open;
+            for (const o of overlapSlots(effectiveHere, effectiveThere)) {
+              overlaps.push({ providerId: l.providerId, providerName: l.name, ...o });
+            }
+          }
+          if (overlaps.length) {
+            throw conflict(
+              'Khung giờ bạn chọn trùng với lịch làm việc của bạn ở cơ sở khác. Hãy tắt các khung đó ở cơ sở kia trước khi chọn ở đây.',
+              null,
+              'schedule_overlap',
+              conflictData(overlaps)
+            );
           }
         }
       }
@@ -468,4 +527,4 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
   return { getSchedule, getOverview, updateSchedule, addAbsence, updateAbsence, removeAbsence };
 }
 
-module.exports = { createVetScheduleService, VET_LIMITS };
+module.exports = { createVetScheduleService, VET_LIMITS, toWeeklySlotMap };

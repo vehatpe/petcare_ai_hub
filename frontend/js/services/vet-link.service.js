@@ -7,8 +7,9 @@
     list() {
       return Api.get('/vet/facilities');
     },
-    request(providerId) {
-      return Api.post('/vet/facilities/requests', { providerId });
+    /** workMode: 'shift' (mặc định) | 'full_time'. */
+    request(providerId, workMode) {
+      return Api.post('/vet/facilities/requests', workMode ? { providerId, workMode } : { providerId });
     },
     leave(providerId) {
       return Api.post(`/vet/facilities/${encodeURIComponent(providerId)}/leave`);
@@ -28,8 +29,13 @@
     schedule(vetId) {
       return Api.get(`/provider/vet-links/${encodeURIComponent(vetId)}/schedule`);
     },
-    approve(vetId) {
-      return Api.post(`/provider/vet-links/${encodeURIComponent(vetId)}/approve`);
+    /** workMode tùy chọn: bỏ trống thì server lấy nguyện vọng của bác sĩ. */
+    approve(vetId, workMode) {
+      return Api.post(`/provider/vet-links/${encodeURIComponent(vetId)}/approve`, workMode ? { workMode } : undefined);
+    },
+    /** Đổi hình thức làm việc của liên kết đang hoạt động. */
+    changeWorkMode(vetId, workMode) {
+      return Api.patch(`/provider/vet-links/${encodeURIComponent(vetId)}/work-mode`, { workMode });
     },
     reject(vetId) {
       return Api.post(`/provider/vet-links/${encodeURIComponent(vetId)}/reject`);

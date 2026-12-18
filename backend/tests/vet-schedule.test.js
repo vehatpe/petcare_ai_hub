@@ -59,8 +59,11 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   const cust2 = mkUser(6, 'customer', { fullName: 'Khach 2' });
   state.users.push(prov1, prov2, vet1, vet2, cust1, cust2);
   const tok = (u) => makeToken(u, config);
-  const link = (vetId, providerId) => state.vetFacilities.push({ vetId, providerId, status: 'active', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
+  const link = (vetId, providerId) => state.vetFacilities.push({ vetId, providerId, status: 'active', workMode: 'shift', requestedAt: '2026-05-01T00:00:00.000Z', decidedAt: '2026-05-01T00:00:00.000Z' });
   link(vet1.id, 'p-b2-1'); link(vet1.id, 'p-b2-2'); link(vet2.id, 'p-b2-2');
+  // Chặn cứng trùng lịch: lúc bác sĩ lưu lịch ở cơ sở 1, cơ sở 2 chưa có khung nào (lịch riêng rỗng) để không chồng nhau.
+  const link2 = state.vetFacilities.find((x) => x.vetId === vet1.id && x.providerId === 'p-b2-2');
+  link2.scheduleCustom = true;
 
   const petRes1 = await api('POST', '/pets', { name: 'Milo', species: 'dog', sex: 'male', birthDate: '2024-01-15' }, tok(cust1));
   const petRes2 = await api('POST', '/pets', { name: 'Luna', species: 'cat', sex: 'female', birthDate: '2024-02-15' }, tok(cust2));
@@ -82,6 +85,9 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   const putSched = await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: true, weekly: [{ weekday: wd1, slots: ['07:00', '14:00'] }] }, tok(vet1));
   assert.equal(putSched.status, 200);
   assert.deepEqual(putSched.body.data.conflictsWithFacility, [{ weekday: wd1, time: '14:00' }]);
+  // Dữ liệu cũ (legacy): cơ sở 2 theo giờ cơ sở nên chồng lịch ở cơ sở 1. Dữ liệu mới không tạo được nữa (409), nhưng
+  // logic vet_busy chéo cơ sở vẫn phải đúng với dữ liệu đã tồn tại.
+  link2.scheduleCustom = false;
 
   // 3. Public /services/:id/vets
   const pubSample = await api('GET', `/services/s-b2-sample/vets?date=${d1}`);
@@ -97,8 +103,10 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
   assert.equal(slotsOf(pubVets.body.data.vets[0])['08:30'].reason, 'vet_off');
   assert.equal(slotsOf(pubVets.body.data.vets[0])['14:00'].reason, 'closed');
 
-  // custom:false
-  assert.equal((await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: false }, tok(vet1))).status, 200);
+  // Bác sĩ theo ca (shift) phải tự chọn giờ: không được tắt lịch riêng (đã chốt hình thức làm việc).
+  const lockedOff = await api('PUT', '/vet/schedule', { providerId: 'p-b2-1', custom: false }, tok(vet1));
+  assert.equal(lockedOff.status, 409);
+  assert.equal(lockedOff.body.code, 'work_mode_locked');
 
   // 4. Absences CRUD + isolation
   assert.equal((await api('POST', '/vet/absences', { from: '2026-05-30', to: '2026-05-30', mode: 'closed' }, tok(vet1))).status, 422);

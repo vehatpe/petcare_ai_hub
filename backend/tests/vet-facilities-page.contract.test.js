@@ -175,7 +175,7 @@ test('B3a vet-facilities page contract (b,c,d,f,g)', async (t) => {
     await page.settle();
     const posts = page.getCalls('POST', '/vet/facilities/requests');
     assert.equal(posts.length, 1);
-    assert.deepEqual(posts[0].body, { providerId: 'p-vf-2' });
+    assert.deepEqual(posts[0].body, { providerId: 'p-vf-2', workMode: 'shift' });
     assert.ok(page.toastTitles().includes('Đã gửi yêu cầu'));
     assert.equal(page.el('vfacNotice').innerHTML, '');
     const html = page.el(LIST).innerHTML;
@@ -250,7 +250,7 @@ test('B3a vet-facilities page contract (b,c,d,f,g)', async (t) => {
     await page.settle();
     const posts = page.getCalls('POST', '/vet/facilities/requests');
     assert.equal(posts.length, 1);
-    assert.deepEqual(posts[0].body, { providerId: 'p-vf-3' });
+    assert.deepEqual(posts[0].body, { providerId: 'p-vf-3', workMode: 'shift' });
     const html = page.el(LIST).innerHTML;
     assert.ok(card(html, 'p-vf-3').includes('Chờ cơ sở duyệt'));
     assert.equal(count(html, 'data-action="resend-request"'), 0);

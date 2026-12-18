@@ -2270,6 +2270,14 @@ function createFakeModels() {
       return keys;
     }
   };
+  // Hình thức làm việc: nếu fixture không khai báo thì suy ra đúng như backfill migration 030
+  // (liên kết active trùng Users.ProviderId -> full_time, còn lại -> shift; chưa active -> null).
+  const workModeOf = (vf) => {
+    if (vf.workMode !== undefined) return vf.workMode;
+    if (vf.status !== 'active') return null;
+    const u = s.users.find((x) => x.id === vf.vetId);
+    return u && u.providerId === vf.providerId ? 'full_time' : 'shift';
+  };
   models.vetFacilities = {
     async getFacilitySummary(providerId) {
       const p = s.providers.find((x) => x.id === providerId);
@@ -2287,6 +2295,8 @@ function createFakeModels() {
             providerName: p ? p.name : '',
             status: vf.status,
             isPrimary: Boolean(u && u.providerId === vf.providerId),
+            workMode: workModeOf(vf),
+            requestedWorkMode: vf.requestedWorkMode || 'shift',
             isActive: p ? (p.isActive !== false && p.active !== false) : true, // SQL thật dùng INNER JOIN nên luôn có cơ sở
             requestedAt: vf.requestedAt,
             decidedAt: vf.decidedAt || null
@@ -2301,7 +2311,7 @@ function createFakeModels() {
         .sort((a, b) => (ts(a) - ts(b)) || (a.providerId < b.providerId ? -1 : a.providerId > b.providerId ? 1 : 0))
         .map((vf) => {
           const p = s.providers.find((x) => x.id === vf.providerId);
-          return { providerId: vf.providerId, name: p ? p.name : '', isActive: Boolean(p) && p.isActive !== false && p.active !== false };
+          return { providerId: vf.providerId, name: p ? p.name : '', isActive: Boolean(p) && p.isActive !== false && p.active !== false, workMode: workModeOf(vf) };
         });
     },
     async getLinkSummary(vetId, providerId) {
@@ -2319,6 +2329,9 @@ function createFakeModels() {
         providerId: vf.providerId,
         status: vf.status,
         isPrimary: Boolean(u && u.providerId === vf.providerId),
+        workMode: workModeOf(vf),
+        requestedWorkMode: vf.requestedWorkMode || 'shift',
+        scheduleCustom: Boolean(vf.scheduleCustom),
         requestedAt: vf.requestedAt,
         decidedAt: vf.decidedAt || null
       };
@@ -2334,26 +2347,46 @@ function createFakeModels() {
         b.date >= today
       );
     },
-    async upsertRequest(vetId, providerId) {
+    async upsertRequest(vetId, providerId, requestedWorkMode = 'shift') {
       const existing = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId);
       if (existing) {
         existing.status = 'pending';
         existing.requestedAt = tick();
         existing.decidedBy = null;
         existing.decidedAt = null;
+        existing.requestedWorkMode = requestedWorkMode;
+        existing.workMode = null;
       } else {
-        s.vetFacilities.push({ vetId, providerId, status: 'pending', requestedAt: tick(), decidedBy: null, decidedAt: null });
+        s.vetFacilities.push({ vetId, providerId, status: 'pending', requestedAt: tick(), decidedBy: null, decidedAt: null, requestedWorkMode, workMode: null });
       }
+    },
+    async listFullTimeOther(vetId, exceptProviderId) {
+      return s.vetFacilities
+        .filter((vf) => vf.vetId === vetId && vf.providerId !== exceptProviderId
+          && ((vf.status === 'active' && workModeOf(vf) === 'full_time')
+            || (vf.status === 'pending' && (vf.requestedWorkMode || 'shift') === 'full_time')))
+        .map((vf) => ({ providerId: vf.providerId, status: vf.status }));
+    },
+    async setWorkMode(vetId, providerId, workMode) {
+      const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === 'active');
+      if (!vf) return false;
+      vf.workMode = workMode;
+      return true;
+    },
+    async setHomeProvider(vetId, providerId) {
+      const u = s.users.find((x) => x.id === vetId && x.role === 'vet');
+      if (u) u.providerId = providerId || null;
     },
     async insertActive(vetId, providerId, decidedBy) {
       if (!s.vetFacilities.some((x) => x.vetId === vetId && x.providerId === providerId)) {
-        s.vetFacilities.push({ vetId, providerId, status: 'active', requestedAt: tick(), decidedBy: decidedBy || null, decidedAt: tick() });
+        s.vetFacilities.push({ vetId, providerId, status: 'active', requestedAt: tick(), decidedBy: decidedBy || null, decidedAt: tick(), workMode: 'full_time', requestedWorkMode: 'full_time', scheduleCustom: false });
       }
     },
     async updateStatus(vetId, providerId, { from, to, decidedBy }) {
       const vf = s.vetFacilities.find((x) => x.vetId === vetId && x.providerId === providerId && x.status === from);
       if (!vf) return false;
       vf.status = to;
+      if (to !== 'active') vf.workMode = null;
       vf.decidedBy = decidedBy || null;
       vf.decidedAt = tick();
       return true;
@@ -2369,6 +2402,8 @@ function createFakeModels() {
           requestedAt: vf.requestedAt,
           decidedAt: vf.decidedAt || null,
           isPrimary: Boolean(u && u.providerId === vf.providerId),
+          workMode: workModeOf(vf),
+          requestedWorkMode: vf.requestedWorkMode || 'shift',
           licenseNo: (u && u.orgLicenseNo) || null,
           licenseExpiresOn: (u && u.orgLicenseExpiresOn) || null,
           area: (u && u.orgArea) || null,
@@ -2540,13 +2575,23 @@ function createFakeModels() {
         const vetAbsences = s.vetAbsences
           .filter((a) => a.vetId === u.id && a.from <= date && a.to >= date)
           .map((a) => ({ id: a.id, from: a.from, to: a.to, mode: a.mode, slots: new Set(a.slots || []) }));
+        const facilities = s.vetFacilities
+          .filter((x) => x.vetId === u.id && x.status === 'active')
+          .map((x) => s.providers.find((p) => p.id === x.providerId))
+          .filter(Boolean)
+          .map((p) => ({ providerId: p.id, name: p.name }))
+          .sort((a, b) => (a.providerId === providerId ? -1 : b.providerId === providerId ? 1 : a.name.localeCompare(b.name)));
+        const completedCount = s.bookings.filter((b) => b.vetId === u.id && b.completedAt).length;
         return {
           vetId: u.id,
           fullName: u.fullName,
           specialty: u.specialty || null,
           experienceYears: u.experienceYears !== undefined && u.experienceYears !== null ? Number(u.experienceYears) : null,
           bio: u.bio || null,
+          qualifications: u.qualifications || null,
           avatarUrl: u.avatarUrl || null,
+          facilities,
+          completedCount,
           vetCustom,
           vetWeekSlots,
           vetAbsences
