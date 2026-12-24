@@ -149,6 +149,11 @@ function loadConfig(env = process.env) {
 
   // R3: lịch `pending` treo tự hủy. Hằng `graceMinutes` (ân hạn cho lịch đặt gấp) cố định, không đọc từ môi trường.
   const booking = {
+    durableNotifications: bool(env.BOOKING_DURABLE_NOTIFICATIONS, true),
+    autoAllocate: bool(env.BOOKING_AUTO_ALLOCATE, true),
+    travelMinutes: strictInt(env, 'BOOKING_VET_TRAVEL_MINUTES', 30, 0, 90),
+    requireStayDates: bool(env.BOOKING_REQUIRE_STAY_DATES, true),
+    protectActivePets: bool(env.BOOKING_PROTECT_ACTIVE_PETS, true),
     pendingTtlHours: strictInt(env, 'BOOKING_PENDING_TTL_HOURS', 24, 1, 168),
     minLeadMinutes: strictInt(env, 'BOOKING_MIN_LEAD_MINUTES', 120, 0, 1440),
     graceMinutes: 30,

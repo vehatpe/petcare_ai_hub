@@ -22,6 +22,7 @@ async function main() {
     scheduler.every('expirePending', config.jobs.pendingExpiryEveryMs, () => app.app_services.bookingService.expirePending());
     // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (mỗi lịch một lần; an toàn khi nhiều instance nhờ cờ ReminderSentAt).
     scheduler.every('sendReminders', config.jobs.reminderEveryMs, () => app.app_services.bookingService.sendDueReminders());
+    scheduler.every('healthReminders', config.jobs.reminderEveryMs, () => app.app_services.healthService.sendHealthReminders());
     scheduler.start();
   }
 

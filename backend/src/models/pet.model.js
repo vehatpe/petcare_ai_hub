@@ -1,5 +1,5 @@
 'use strict';
-const { T, lc, iso } = require('./db');
+const { T, lc, iso, acquireVetLock } = require('./db');
 const { LimitError } = require('../utils/errors');
 
 const SELECT = `
@@ -32,8 +32,8 @@ module.exports = (db) => {
       return (await db.query(`${SELECT} WHERE p.OwnerId = @owner ORDER BY p.CreatedAt, p.PetId`, { owner: [T.guid, ownerId] })).map(map);
     },
     getByOwner,
-    async getById(id) {
-      return map((await db.query(`${SELECT} WHERE p.PetId = @id`, { id: [T.guid, id] }))[0]);
+    async getById(id, tx = db) {
+      return map((await tx.query(`${SELECT} WHERE p.PetId = @id`, { id: [T.guid, id] }))[0]);
     },
     async create(pet, weight, maxPerOwner) {
       await db.transaction(async (tx) => {
@@ -103,13 +103,18 @@ module.exports = (db) => {
       );
       return { previousPublicId: rows[0].PhotoPublicId || null };
     },
-    async remove(id, ownerId) {
+    async remove(id, ownerId, {protectActive=false}={}) {
       return db.transaction(async (tx) => {
+        if (!(await acquireVetLock(tx,'schedule-integrity'))) return {busy:true};
         const rows = await tx.query(
           `SELECT PhotoPublicId FROM dbo.Pets WITH (UPDLOCK) WHERE PetId = @id AND OwnerId = @owner`,
           { id: [T.guid, id], owner: [T.guid, ownerId] }
         );
         if (!rows.length) return { deleted: false, photoPublicId: null };
+        if (protectActive) {
+          const live=await tx.query("SELECT TOP(1) BookingId FROM dbo.Bookings WITH (UPDLOCK,HOLDLOCK) WHERE PetId=@id AND Status IN ('pending','confirmed')",{id:[T.guid,id]});
+          if (live.length) return {active:true};
+        }
         const res = await tx.exec(
           `DELETE FROM dbo.Pets WHERE PetId = @id AND OwnerId = @owner`,
           { id: [T.guid, id], owner: [T.guid, ownerId] }

@@ -113,7 +113,11 @@
       return v ? (v.slots || []) : st.slots;
     };
     const isDateValid = () => Boolean(st.date) && st.date >= Fmt.todayIso();
-    const isReady = () => Boolean(st && st.opts && st.opts.transferable && selectedService() && isDateValid() && st.time && st.vetsState !== 'loading' && !st.busy);
+    const isStay = () => selectedService()?.category === 'hotel';
+    const nights = () => (Date.parse(st.checkoutDate+'T00:00:00Z')-Date.parse(st.date+'T00:00:00Z'))/86400000;
+    const stayValid = () => !isStay() || (Number.isInteger(nights()) && nights()>=1 && nights()<=30);
+    const nextDay = () => st.date ? new Date(Date.parse(st.date+'T00:00:00Z')+86400000).toISOString().slice(0,10) : '';
+    const isReady = () => stayValid() && Boolean(st && st.opts && st.opts.transferable && selectedService() && isDateValid() && st.time && st.vetsState !== 'loading' && !st.busy);
 
     /* ---------- Vẽ lại (giữ tiêu điểm bàn phím) ---------- */
     function activeKey() {
@@ -145,10 +149,14 @@
       const token = ++optionsToken;
       if (!keepSelection) { cur.phase = 'loading'; cur.error = ''; paint('title', [cur.bookingId]); }
       try {
-        const data = await BookingTransferService.options(cur.bookingId);
+        const data = await BookingTransferService.options(cur.bookingId, cur.sameFacility);
         if (token !== optionsToken || st !== cur) return;
         cur.opts = data || { transferable: false, reason: 'status', branches: [] };
         cur.phase = 'ready';
+        if (cur.sameFacility && cur.opts.transferable && cur.opts.branches.length && !cur.branchId) {
+          cur.branchId=cur.opts.branches[0].providerId;
+          cur.serviceId=cur.opts.branches[0].services[0].id;
+        }
         if (cur.branchId && !selectedBranch()) { cur.branchId = null; cur.serviceId = null; cur.time = null; resetSlots(); resetVets(); }
         else if (cur.serviceId && !selectedService()) { cur.serviceId = null; cur.time = null; resetSlots(); resetVets(); }
       } catch (err) {
@@ -170,7 +178,8 @@
       cur.slotsState = 'loading';
       paint();
       try {
-        const data = await Catalog.slots(cur.serviceId, cur.date);
+        const checkout=isStay() && stayValid()?cur.checkoutDate:null;
+        const data=await (cur.sameFacility?BookingTransferService.slots(cur.bookingId,cur.date,checkout):Catalog.slots(cur.serviceId,cur.date,checkout));
         if (token !== slotsToken || st !== cur) return;
         cur.slots = Array.isArray(data) ? data : [];
         cur.slotsState = 'ready';
@@ -191,7 +200,7 @@
       let failed = false;
       let data = [];
       try {
-        const res = await Catalog.vets(cur.serviceId, cur.date);
+        const res=await (cur.sameFacility?BookingTransferService.vets(cur.bookingId,cur.date):Catalog.vets(cur.serviceId,cur.date));
         data = (res && Array.isArray(res.vets)) ? res.vets : [];
       } catch (err) {
         failed = true;
@@ -225,11 +234,11 @@
     }
 
     /* ---------- Mở / đóng ---------- */
-    function open(bookingId) {
+    function open(bookingId, sameFacility = false) {
       if (st && st.bookingId === bookingId) return; // đã mở: không gọi lại API
       const prevId = st ? st.bookingId : null;
       st = {
-        bookingId, phase: 'loading', opts: null, optionsError: '',
+        bookingId, sameFacility, checkoutDate:'', phase: 'loading', opts: null, optionsError: '',
         branchId: null, serviceId: null, date: '', time: null, vetId: null,
         slots: [], slotsState: 'idle', vets: [], vetsState: 'idle',
         busy: false, error: '', notice: '', fieldErrors: {}
@@ -265,13 +274,15 @@
     /* ---------- Gửi ---------- */
     function confirmText(b, branch, service) {
       const vet = selectedVet();
-      const diff = priceDiffText(service.priceVnd, b.priceVnd);
+      const total = service.priceVnd*(isStay()?nights():1);
+      const diff = priceDiffText(total, b.priceVnd);
       const parts = [
-        `Chuyển lịch từ ${b.providerName} sang ${branch.name}${branch.area ? ` (${branch.area})` : ''}.`,
+        st.sameFacility ? `Đổi lịch tại ${branch.name}.` : `Chuyển lịch từ ${b.providerName} sang ${branch.name}${branch.area ? ` (${branch.area})` : ''}.`,
         `Dịch vụ: ${service.name}.`,
         `Thời gian: ${Fmt.dateLong(st.date)} lúc ${st.time}.`,
-        `Giá: ${Fmt.vnd(service.priceVnd)} / ${service.unit}${diff ? ` (${diff})` : ''}.`
+        `Giá: ${Fmt.vnd(total)} / ${isStay()?nights()+' đêm':service.unit}${diff ? ` (${diff})` : ''}.`
       ];
+      if (isStay()) parts.push(`Ngày trả: ${Fmt.dateLong(st.checkoutDate)}.`);
       if (vet) parts.push(`Bác sĩ ưu tiên: ${vet.fullName}.`);
       parts.push('Lịch sẽ cần chi nhánh mới xác nhận lại.');
       return parts.join(' ');
@@ -287,7 +298,7 @@
       submitting = true;
       try {
         const ok = await Dialog.confirm({
-          title: 'Chuyển lịch sang chi nhánh mới?',
+          title: cur.sameFacility ? 'Xác nhận đổi ngày giờ?' : 'Chuyển lịch sang chi nhánh mới?',
           text: confirmText(b, branch, service),
           confirmLabel: 'Xác nhận chuyển',
           cancelLabel: 'Giữ lịch hiện tại',
@@ -300,10 +311,11 @@
         cur.fieldErrors = {};
         paint();
         const body = { serviceId: cur.serviceId, date: cur.date, time: cur.time };
+        if (isStay()) body.checkoutDate=cur.checkoutDate;
         if (vetChoiceVisible() && cur.vetId) body.preferredVetId = cur.vetId;
         let dto;
         try {
-          dto = await BookingTransferService.transfer(cur.bookingId, body);
+          dto = await BookingTransferService.transfer(cur.bookingId, body, cur.sameFacility);
         } catch (err) {
           cur.busy = false;
           handleError(cur, err);
@@ -320,7 +332,7 @@
         restoreFocus(`open:${cur.bookingId}`);
         Toast.show({
           title: 'Đã chuyển lịch',
-          message: `Đã chuyển lịch sang ${toName}. Chi nhánh sẽ xác nhận lại lịch của bạn.`,
+          message: cur.sameFacility ? 'Đã đổi ngày giờ. Cơ sở sẽ xác nhận lại.' : `Đã chuyển lịch sang ${toName}. Chi nhánh sẽ xác nhận lại lịch của bạn.`,
           type: 'success'
         });
         if (typeof onTransferred === 'function') onTransferred(dto);
@@ -369,7 +381,7 @@
       const action = btn && btn.dataset ? btn.dataset.action : '';
       if (!action || action.indexOf('xfer-') !== 0) return;
       const id = btn.dataset.bookingId;
-      if (action === 'xfer-open') { if (id) open(id); return; }
+      if (action === 'xfer-open' || action === 'xfer-reschedule') { if (id) open(id, action==='xfer-reschedule'); return; }
       if (!st) return;
       if (action === 'xfer-close') { close(); return; }
       if (action === 'xfer-retry') { loadOptions(); return; }
@@ -389,15 +401,19 @@
         paint();
       } else if (t.name === 'xfer-service') {
         st.serviceId = t.value || null;
+        if (isStay() && !stayValid()) st.checkoutDate=nextDay();
         st.time = null; st.fieldErrors = {};
         refreshAvailability();
         paint();
       } else if (t.name === 'xfer-date') {
         st.date = t.value || '';
+        if (isStay() && !stayValid()) st.checkoutDate=nextDay();
         st.time = null; delete st.fieldErrors.date; delete st.fieldErrors.time;
         if (st.date && !isDateValid()) st.fieldErrors.date = 'Vui lòng chọn ngày từ hôm nay trở đi.';
         refreshAvailability({ keepVet: true });
         paint();
+      } else if (t.name === 'xfer-checkout') {
+        st.checkoutDate=t.value;st.time=null;refreshAvailability();paint();
       } else if (t.name === 'xfer-time') {
         st.time = t.value || null;
         delete st.fieldErrors.time;
@@ -413,7 +429,7 @@
     function button(b) {
       if (!PAGE_STATUSES.includes(b.status)) return '';
       const hidden = st && st.bookingId === b.id ? ' hidden' : '';
-      return `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-open" data-booking-id="${esc(b.id)}" data-xfer-key="open:${esc(b.id)}"${hidden}>Chuyển chi nhánh</button>`;
+      return `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-open" data-booking-id="${esc(b.id)}" data-xfer-key="open:${esc(b.id)}"${hidden}>Chuyển chi nhánh</button> <button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-reschedule" data-booking-id="${esc(b.id)}"${hidden}>Đổi lịch</button>`;
     }
 
     const fieldError = (msg) => (msg ? `<p class="form-error xfer-error" role="alert">${esc(msg)}</p>` : '');
@@ -514,7 +530,7 @@
     function section(b) {
       if (!st || st.bookingId !== b.id) return '';
       const id = esc(b.id);
-      const head = `<h4 class="xfer-title" id="xferTitle-${id}" tabindex="-1" data-xfer-key="title">Chuyển sang chi nhánh khác</h4>`;
+      const head = `<h4 class="xfer-title" id="xferTitle-${id}" tabindex="-1" data-xfer-key="title">${st.sameFacility?'Đổi ngày giờ tại cơ sở hiện tại':'Chuyển sang chi nhánh khác'}</h4>`;
       const closeBtn = `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-close" data-xfer-key="close"${st.busy ? ' disabled' : ''}>Đóng</button>`;
       const open = `<div class="xfer-panel" role="region" aria-labelledby="xferTitle-${id}" data-xfer-panel="${id}"${st.busy ? ' aria-busy="true"' : ''}>`;
 
@@ -538,13 +554,13 @@
           <label for="xferDate-${id}">Ngày hẹn mới</label>
           <input type="date" id="xferDate-${id}" name="xfer-date" class="form-control xfer-date" min="${esc(Fmt.todayIso())}" value="${esc(st.date)}" data-xfer-key="date"${st.busy ? ' disabled' : ''}>
           ${fieldError(st.fieldErrors.date)}
-        </div>` : '';
+        </div>${isStay()? `<div class="form-group"><label for="xferCheckout-${id}">Ngày trả thú cưng (1–30 đêm)</label><input type="date" id="xferCheckout-${id}" name="xfer-checkout" class="form-control" min="${esc(nextDay())}" value="${esc(st.checkoutDate)}"${st.busy?' disabled':''}>${fieldError(st.fieldErrors.checkoutDate)}</div>`:''}` : '';
       const ready = isReady();
       return `${open}${head}
-        <p class="xfer-note">${esc(TRANSFER_NOTE)}</p>
+        <p class="xfer-note">${esc(st.sameFacility?'Lịch sẽ trở về chờ xác nhận tại cơ sở hiện tại.':TRANSFER_NOTE)}</p>
         ${serverError}
-        ${renderBranches(b)}
-        ${renderServices(b)}
+        ${st.sameFacility?'':renderBranches(b)}
+        ${st.sameFacility?'':renderServices(b)}
         ${dateBlock}
         ${renderSlots(b)}
         ${st.serviceId ? renderVets() : ''}

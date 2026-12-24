@@ -228,6 +228,10 @@ function runHtmlScripts(htmlPath, { dom, storage, locationSearch = '', fetchImpl
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 30));
+async function waitForRender(read, expected) {
+  const deadline = Date.now() + 5000;
+  while (!expected.test(read()) && Date.now() < deadline) await flush();
+}
 
 test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.js', async () => {
   const app = await startTestApp({ rateLimit: { max: 500 } });
@@ -329,6 +333,7 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     await dom1.document.fire('click', { target: allBtn });
     await flush();
 
+    await waitForRender(() => dom1.getEl('vetBookingsList').innerHTML, /Milo S16\.1/);
     const listHtml = dom1.getEl('vetBookingsList').innerHTML;
     assert.match(listHtml, /Milo S16\.1/);
     assert.match(listHtml, /Khám tổng quát S16\.1/);
@@ -349,6 +354,7 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     await dom2.document.fire('DOMContentLoaded');
     await flush();
 
+    await waitForRender(() => dom2.getEl('vetBookingRoot').innerHTML, /medicalRecordForm/);
     const detailHtml = dom2.getEl('vetBookingRoot').innerHTML;
     assert.match(detailHtml, /id="medicalRecordForm"/);
     assert.match(detailHtml, /id="vaccinationForm"/);

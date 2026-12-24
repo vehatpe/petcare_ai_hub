@@ -268,3 +268,9 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 ### Migration 023: Đặt lại mật khẩu (`Password_Resets`)
 
 `migrations/023_Password_Resets.sql` (chạy lại được, mỗi lệnh DDL một batch `GO`): bảng `dbo.Password_Resets` lưu **chỉ SHA-256 của token** (dùng một lần, hạn 30 phút), `FK_Password_Resets_Users` **ON DELETE CASCADE** (xóa tài khoản thì yêu cầu đi theo, dọn dữ liệu thử không cần xóa trước), `UX_Password_Resets_TokenHash` unique, `IX_Password_Resets_User (UserId, CreatedAt DESC)` cho bộ đếm 3 yêu cầu/giờ. Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` và `smoke-password-reset.js`).
+
+### 031–032 — Giai đoạn 2–3
+
+- **031_Booking_Stay_And_Reschedule.sql:** cột ngày trả lưu trú nullable (giữ nguyên dữ liệu cũ), kiểm 1–30 đêm, chỉ mục theo dịch vụ, cột QueueEnteredAt cho thứ tự sau đổi lịch. Thay constraint nhật ký chuyển để chấp nhận cùng cơ sở nếu ngày/giờ thay đổi. Không reset database.
+- **032_Clinical_Vaccination_Booking.sql:** liên kết Vaccinations.BookingId với Bookings, chỉ nguồn clinic được liên kết, chống ghi trùng cùng lịch/tên vắc-xin/ngày. Dữ liệu cũ giữ null.
+- Sao lưu DB trước khi migrate và chạy theo trình tự. Đọc GIAI_DOAN_2_3.md ở thư mục gốc để kiểm thử nghiệp vụ mới.

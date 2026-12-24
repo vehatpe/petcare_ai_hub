@@ -9,6 +9,13 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Legacy SQL smoke scenarios retain their original assumptions; stage23 tests opt in explicitly.
+    env:
+      BOOKING_AUTO_ALLOCATE: 'false'
+      BOOKING_VET_TRAVEL_MINUTES: '0'
+      BOOKING_REQUIRE_STAY_DATES: 'false'
+      BOOKING_PROTECT_ACTIVE_PETS: 'false'
+      BOOKING_DURABLE_NOTIFICATIONS: 'false'
 
     services:
       mssql:

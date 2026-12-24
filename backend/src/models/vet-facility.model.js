@@ -108,15 +108,22 @@ module.exports = (db) => ({
     return Number(r?.total || 0);
   },
 
+  async listLinkedVetIds(providerId, runner = db) {
+    const rows = await runner.query(
+      `SELECT VetId FROM dbo.Vet_Facilities WHERE ProviderId = @providerId AND Status = 'active' ORDER BY VetId`,
+      { providerId: [T.vstr(50), providerId] });
+    return rows.map((r) => lc(r.VetId));
+  },
+
+  // Cả lịch được phân công lẫn lịch đang giữ chỗ bằng PreferredVetId; kể cả lịch quá ngày chưa xử lý.
   async hasFutureBookings(vetId, providerId, today, runner = db) {
     const [r] = await runner.query(
       `SELECT TOP 1 1 AS Found
        FROM dbo.Bookings
-       WHERE VetId = @vetId
+       WHERE COALESCE(VetId, PreferredVetId) = @vetId
          AND ProviderId = @providerId
-         AND Status IN ('pending', 'confirmed')
-         AND BookingDate >= CAST(@today AS DATE)`,
-      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId], today: [T.ymd, today] }
+         AND Status IN ('pending', 'confirmed')`,
+      { vetId: [T.guid, vetId], providerId: [T.vstr(50), providerId] }
     );
     return Boolean(r?.Found);
   },

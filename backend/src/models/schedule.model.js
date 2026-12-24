@@ -1,6 +1,6 @@
 'use strict';
 
-const { T, isUniqueViolation } = require('./db');
+const { T, isUniqueViolation, acquireVetLock } = require('./db');
 const { conflict } = require('../utils/errors');
 
 function mapDayOff(row, slots = []) {
@@ -50,19 +50,19 @@ module.exports = (db) => {
     return rows.map((r) => mapDayOff(r, r.Mode === 'custom' ? (slotsMap.get(Number(r.DayOffId)) || []) : []));
   }
 
-  async function getForProvider(providerId, fromYmd = null) {
-    const provRows = await db.query(
+  async function getForProvider(providerId, fromYmd = null, tx = db) {
+    const provRows = await tx.query(
       'SELECT ScheduleCustom FROM dbo.Providers WHERE ProviderId = @providerId;',
       { providerId: [T.vstr(50), providerId] }
     );
     const custom = Boolean(provRows[0] && provRows[0].ScheduleCustom);
     const weeklyRows = custom
-      ? await db.query(
+      ? await tx.query(
         'SELECT Weekday, SlotTime FROM dbo.ProviderSchedules WHERE ProviderId = @providerId ORDER BY Weekday, SlotTime;',
         { providerId: [T.vstr(50), providerId] }
       )
       : [];
-    const daysOff = await listDaysOff(providerId, fromYmd);
+    const daysOff = await listDaysOff(providerId, fromYmd, tx);
     return { custom, weeklyRows, daysOff };
   }
 
@@ -145,6 +145,7 @@ module.exports = (db) => {
 
   return {
     getForProvider,
+    acquireIntegrityLock: (tx) => acquireVetLock(tx, 'schedule-integrity'),
     getForProviders,
     listDaysOff,
     addDaysOff,
@@ -249,7 +250,7 @@ module.exports = (db) => {
          FROM dbo.Bookings
          WHERE ProviderId = @providerId
            AND BookingDate >= CAST(@fromYmd AS DATE)
-           AND BookingDate <= CAST(@toYmd AS DATE)
+           AND (@toYmd IS NULL OR BookingDate <= CAST(@toYmd AS DATE))
            AND Status IN ('pending', 'confirmed');`,
         {
           providerId: [T.vstr(50), providerId],

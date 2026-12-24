@@ -100,6 +100,10 @@ function createRouter({ services, mw, config, models }) {
   r.get('/bookings', customer, c.booking.list);
   r.post('/bookings', customer, c.booking.create);
   r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
+  r.get('/bookings/:id/reschedule-slots', customer, uuidParam('id'), c.booking.rescheduleSlots);
+  r.get('/bookings/:id/reschedule-vets', customer, uuidParam('id'), c.booking.rescheduleVets);
+  r.get('/bookings/:id/reschedule-options', customer, uuidParam('id'), c.booking.rescheduleOptions);
+  r.post('/bookings/:id/reschedule', customer, uuidParam('id'), c.booking.reschedule);
   r.get('/bookings/:id/transfer-options', customer, uuidParam('id'), c.booking.transferOptions);
   r.post('/bookings/:id/transfer-branch', customer, uuidParam('id'), c.booking.transferBranch);
   r.patch('/bookings/:id/cancel', authenticate, requireRole('customer', 'provider'), uuidParam('id'), c.booking.cancel);
@@ -109,6 +113,8 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
   r.get('/bookings/:id/assignable-vets', provider, uuidParam('id'), c.booking.assignableVets);
 
+  r.get('/provider/revenue', provider, c.booking.providerRevenue);
+  r.get('/admin/revenue', admin, c.booking.adminRevenue);
   r.get('/provider/bookings', provider, c.booking.listForProvider);
   r.get('/provider/bookings/:id/health-screening', provider, uuidParam('id'), c.booking.healthScreening);
   r.get('/provider/reviews', provider, c.review.listOwn);
@@ -131,6 +137,7 @@ function createRouter({ services, mw, config, models }) {
   r.put('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.updateAbsence);
   r.delete('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.removeAbsence);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
+  r.post('/vet/bookings/:id/medical-record/addenda', vet, uuidParam('id'), c.health.addAddendumForBooking);
   r.post('/vet/bookings/:id/vaccinations', vet, uuidParam('id'), c.health.addVaccinationForBooking);
 
   r.get('/dashboard/customer', customer, c.dashboard.customer);

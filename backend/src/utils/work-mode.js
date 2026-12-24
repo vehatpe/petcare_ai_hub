@@ -55,7 +55,8 @@ function conflictData(items) {
     providerName: c.providerName,
     weekday: c.weekday,
     label: weekdayLabel(c.weekday),
-    time: c.time
+    time: c.time,
+    ...(c.date ? { date: c.date } : {})
   }));
   return { conflicts: list.slice(0, MAX_CONFLICTS_SHOWN), conflictTotal: list.length };
 }

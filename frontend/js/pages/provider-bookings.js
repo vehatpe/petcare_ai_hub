@@ -185,7 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const needsReconfirm = Boolean(from) && b.status === 'pending';
     const fromWhen = from && from.at ? Fmt.dateTime(from.at) : '';
     const transferHtml = from
-      ? `<p class="pet-summary"><strong>Chuyển từ</strong> ${esc(from.providerName || 'cơ sở khác')}${fromWhen ? ` lúc ${esc(fromWhen)}` : ''}</p>`
+      ? `<p class="pet-summary">${from.sameFacility?'<strong>Đổi ngày giờ</strong>':'<strong>Chuyển từ</strong> '+esc(from.providerName || 'cơ sở khác')}${fromWhen ? ` lúc ${esc(fromWhen)}` : ''}</p>`
       : '';
     // R3: hạn cơ sở phải xác nhận (máy chủ tính); hủy hệ thống hiện nhãn riêng thay vì lý do.
     const expiresText = b.status === 'pending' && b.expiresAt ? Fmt.dateTime(b.expiresAt).replace(/\/\d{4}/, '') : '';
@@ -210,7 +210,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="booking-foot">
             <strong>${esc(b.time)}</strong> · <span>${esc(Fmt.dateShort(b.date))}</span>
             <span class="badge ${st.badge}">${esc(st.label)}</span>
-            ${from ? '<span class="badge badge-cream">Chuyển từ chi nhánh khác</span>' : ''}
+            ${from ? '<span class="badge badge-cream">'+(from.sameFacility?'Đã đổi lịch':'Chuyển từ chi nhánh khác')+'</span>' : ''}
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
             ${b.awaitingVet ? '<span class="badge badge-warning">Chưa có bác sĩ</span>' : ''}
@@ -221,6 +221,7 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
           ${slotLineHtml(b)}
+          ${b.checkoutDate?`<p class="pet-summary">Trả: ${esc(Fmt.dateLong(b.checkoutDate))} · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
           ${b.needsReassign ? `<p class="pet-summary reas-note ${b.reassignReason === 'license_expired' ? 'reas-note--license-expired' : 'reas-note--absence'}">${esc(b.reassignNote || (b.reassignReason === 'license_expired' ? 'Chứng chỉ hành nghề của bác sĩ đã hết hạn' : 'Bác sĩ đã báo vắng vào thời gian này'))}</p>` : ''}
           ${transferHtml}

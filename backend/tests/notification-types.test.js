@@ -110,13 +110,14 @@ test("NOTIFICATION_TYPES và DEFINITIONS bị đóng băng; mỗi loại đều 
   }
 });
 
-test("2 loại system.* là testOnly; đúng 8 loại booking.* của F6-B và không loại nào là testOnly", () => {
+test("2 loại system.* là testOnly; đúng 9 loại booking.* (gồm đổi lịch) và không loại nào là testOnly", () => {
   assert.deepEqual(BOOKING_TYPES.sort(), [
     "booking.cancelled_by_customer",
     "booking.cancelled_by_provider",
     "booking.completed",
     "booking.confirmed",
     "booking.created",
+    "booking.rescheduled",
     "booking.transferred",
     "booking.vet_assigned",
     "booking.vet_unassigned",
@@ -181,6 +182,7 @@ test("booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ �
     "booking.cancelled_by_provider": "Cơ sở đã hủy lịch hẹn",
     "booking.completed": "Lịch hẹn đã hoàn tất — đánh giá dịch vụ",
     "booking.transferred": "Lịch hẹn được chuyển chi nhánh",
+    "booking.rescheduled": "Lịch hẹn được đổi ngày hoặc giờ",
     "booking.vet_assigned": "Bạn được giao một lịch hẹn",
     "booking.vet_unassigned": "Lịch hẹn không còn giao cho bạn",
   };
@@ -247,6 +249,8 @@ test("formatWhen: dd/MM/yyyy HH:mm và từ chối đầu vào sai", () => {
   }
 });
 
+sampleParams['health.vaccine_due']={petId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',petName:'Bông',whenText:'15/06/2026'};
+sampleParams['health.followup_due']={...sampleParams['health.vaccine_due']};
 test("mọi loại build ra chuỗi không rỗng, không chứa undefined/null, linkUrl hợp lệ", () => {
   for (const type of Object.values(NOTIFICATION_TYPES)) {
     const out = build(type, sampleParams[type]);

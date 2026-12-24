@@ -21,5 +21,6 @@ module.exports = ({ healthService }) => ({
   }),
   getVetBookingDetail: wrap(async (req, res) => ok(res, await healthService.getVetBookingDetail(req.user, req.params.id))),
   addMedicalRecordForBooking: wrap(async (req, res) => ok(res, await healthService.addMedicalRecordForBooking(req.user, req.params.id, req.body), 'Đã lưu bệnh án.', 201)),
+  addAddendumForBooking: wrap(async (req, res) => ok(res, await healthService.addAddendumForBooking(req.user, req.params.id, req.body), 'Đã lưu đính chính.', 201)),
   addVaccinationForBooking: wrap(async (req, res) => ok(res, await healthService.addVaccinationForBooking(req.user, req.params.id, req.body), 'Đã lưu mũi tiêm.', 201))
 });

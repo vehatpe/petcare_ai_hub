@@ -1,5 +1,7 @@
 # 🐾 PetCare AI Hub
 
+**Bản giai đoạn 2–3:** xem [tài liệu bàn giao, nâng cấp và demo cuối kỳ](GIAI_DOAN_2_3.md).
+
 **Nền tảng kết nối chủ nuôi thú cưng, cơ sở thú y/spa/khách sạn thú cưng và bác sĩ thú y — có trợ lý AI tư vấn dựa trên tài liệu thú y đã được duyệt (RAG).**
 
 [![CI](https://github.com/vehatpe/petcare_ai_hub/actions/workflows/ci.yml/badge.svg)](https://github.com/vehatpe/petcare_ai_hub/actions/workflows/ci.yml)
@@ -7,7 +9,7 @@
 ![Express](https://img.shields.io/badge/Express-4-000000?logo=express&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Gemini-RAG-4285F4?logo=googlegemini&logoColor=white)
-![Tests](https://img.shields.io/badge/unit%20tests-1294%20passing-brightgreen)
+
 ![Frontend](https://img.shields.io/badge/frontend-HTML%20%7C%20CSS%20%7C%20vanilla%20JS-F7DF1E?logo=javascript&logoColor=black)
 
 [Tính năng](#-tính-năng) ·
@@ -233,7 +235,7 @@ GEMINI_API_KEY=<khóa của bạn>         # tùy chọn; bỏ trống thì /ai/
 npm run migrate -- --seed --pool-only
 ```
 
-Lệnh này tạo database `PetCareAIHub` (nếu chưa có), áp dụng `001 → 029` và seed 4 cơ sở + 7 dịch vụ minh họa. Chạy lại bao nhiêu lần cũng được: script đã áp dụng sẽ được bỏ qua sau khi kiểm tra checksum.
+Lệnh này tạo database `PetCareAIHub` (nếu chưa có), áp dụng `001 → 032` và seed 4 cơ sở + 7 dịch vụ minh họa. Chạy lại bao nhiêu lần cũng được: script đã áp dụng sẽ được bỏ qua sau khi kiểm tra checksum.
 
 > 💡 Muốn gộp bước 1–3 vào một lệnh: `docker compose -f docker-compose.dev.yml up migrate` (dịch vụ `migrate` tự chờ SQL Server sẵn sàng rồi chạy migrate + seed trong container Node 22).
 

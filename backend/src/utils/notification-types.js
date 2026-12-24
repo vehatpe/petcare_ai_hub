@@ -28,6 +28,7 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_CANCELLED_BY_PROVIDER: 'booking.cancelled_by_provider',
   BOOKING_COMPLETED: 'booking.completed',
   BOOKING_TRANSFERRED: 'booking.transferred',
+  BOOKING_RESCHEDULED: 'booking.rescheduled',
   BOOKING_VET_ASSIGNED: 'booking.vet_assigned',
   BOOKING_VET_UNASSIGNED: 'booking.vet_unassigned',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
@@ -36,6 +37,8 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_EXPIRED: 'booking.expired',
   // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (khách và bác sĩ được gắn)
   BOOKING_REMINDER: 'booking.reminder',
+  HEALTH_VACCINE_DUE:'health.vaccine_due',
+  HEALTH_FOLLOWUP_DUE:'health.followup_due',
   // F6-C: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
   VETLINK_REQUESTED: 'vetlink.requested',
   VETLINK_APPROVED: 'vetlink.approved',
@@ -461,6 +464,10 @@ const DEFINITIONS = Object.freeze({
     extraAllowed: ['fromProviderName', 'toProviderName'],
     lead: (p) => `Từ ${reqName(p, 'fromProviderName')} sang ${reqName(p, 'toProviderName')}`
   }),
+  [NOTIFICATION_TYPES.BOOKING_RESCHEDULED]: bookingDef({
+    title: 'Lịch hẹn được đổi ngày hoặc giờ',
+    link: () => ({})
+  }),
   [NOTIFICATION_TYPES.BOOKING_VET_ASSIGNED]: bookingDef({
     title: 'Bạn được giao một lịch hẹn',
     link: () => ({})
@@ -477,6 +484,14 @@ const DEFINITIONS = Object.freeze({
     link: () => ({})
   }),
   [NOTIFICATION_TYPES.BOOKING_REMINDER]: BOOKING_REMINDER_DEF,
+  [NOTIFICATION_TYPES.HEALTH_VACCINE_DUE]: {testOnly:false,allowed:['petId','petName','whenText'],build: p => ({
+    title:'Nhắc lịch tiêm chủng',body:`${reqName(p,'petName')} · Ngày đến hạn: ${reqWhen(p,'whenText')}`,
+    linkUrl:`/pages/health-records.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
+  })},
+  [NOTIFICATION_TYPES.HEALTH_FOLLOWUP_DUE]: {testOnly:false,allowed:['petId','petName','whenText'],build: p => ({
+    title:'Nhắc lịch tái khám',body:`${reqName(p,'petName')} · Ngày tái khám: ${reqWhen(p,'whenText')}`,
+    linkUrl:`/pages/booking.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
+  })},
   ...F6C_DEFINITIONS
 });
 

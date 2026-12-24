@@ -247,7 +247,7 @@ document.addEventListener('DOMContentLoaded', () => {
       : '';
 
     const transferredNote = b.transferredFrom
-      ? `<p class="booking-meta">Đã chuyển từ ${esc(b.transferredFrom.providerName || 'cơ sở khác')}</p>`
+      ? `<p class="booking-meta">${b.transferredFrom.providerId===b.providerId?'Đã đổi ngày giờ':'Đã chuyển từ '+esc(b.transferredFrom.providerName || 'cơ sở khác')}</p>`
       : '';
 
     const prefVetNote = b.preferredVet && !b.vet
@@ -283,6 +283,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <p class="booking-title">${esc(b.serviceName)}</p>
           <p class="booking-meta">${esc(b.petName)} · ${esc(Fmt.dateLong(b.date))} lúc ${esc(b.time)}</p>
           ${etaNote(b)}
+          ${b.checkoutDate?`<p class="booking-meta">Trả thú cưng: ${esc(Fmt.dateLong(b.checkoutDate))} · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
           <p class="booking-meta">${esc(b.providerName)}</p>
           ${transferredNote}
           ${prefVetNote}
@@ -358,6 +359,8 @@ document.addEventListener('DOMContentLoaded', () => {
       host.innerHTML = transferPanel.section(b);
       const openBtn = li.querySelector('[data-action="xfer-open"]');
       if (openBtn) openBtn.hidden = transferPanel.isOpenFor(id);
+      const rescheduleBtn=li.querySelector('[data-action="xfer-reschedule"]');
+      if (rescheduleBtn) rescheduleBtn.hidden=transferPanel.isOpenFor(id);
     }
   }
 

@@ -228,6 +228,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <div><dt>Đánh giá</dt><dd>${esc(r.assessment || '')}</dd></div>
           <div><dt>Hướng xử trí</dt><dd>${esc(r.plan || '')}</dd></div>
           ${r.nextVisitDate ? `<div><dt>Ngày tái khám</dt><dd>${esc(Fmt.dateLong(r.nextVisitDate))}</dd></div>` : ''}
+          ${(r.addenda || []).map((a) => `<div><dt>Đính chính (${esc(a.reason)})</dt><dd>${esc(a.content)}</dd></div>`).join('')}
         </dl>
       </li>`).join('');
     const mrTotal = (d.medicalRecordsMeta && d.medicalRecordsMeta.total) ?? d.medicalRecords.length;

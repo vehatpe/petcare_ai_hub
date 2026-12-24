@@ -159,9 +159,9 @@ const ETA_APPLY_SQL = `
     FROM dbo.Bookings o
     WHERE o.BookingDate = b.BookingDate AND o.BookingTime = b.BookingTime
       AND o.Status IN ('pending','confirmed','completed') AND o.BookingId <> b.BookingId
-      AND (o.CreatedAt < b.CreatedAt OR (o.CreatedAt = b.CreatedAt AND o.BookingId < b.BookingId))
+      AND (COALESCE(o.QueueEnteredAt,o.CreatedAt) < COALESCE(b.QueueEnteredAt,b.CreatedAt) OR (COALESCE(o.QueueEnteredAt,o.CreatedAt) = COALESCE(b.QueueEnteredAt,b.CreatedAt) AND o.BookingId < b.BookingId))
       AND (
-        (COALESCE(b.VetId, b.PreferredVetId) IS NOT NULL AND COALESCE(o.VetId, o.PreferredVetId) = COALESCE(b.VetId, b.PreferredVetId))
+        (COALESCE(b.VetId, b.PreferredVetId) IS NOT NULL AND COALESCE(o.VetId, o.PreferredVetId) = COALESCE(b.VetId, b.PreferredVetId) AND o.ProviderId=b.ProviderId)
         OR (COALESCE(b.VetId, b.PreferredVetId) IS NULL AND o.VetId IS NULL AND o.PreferredVetId IS NULL
             AND o.ProviderId = b.ProviderId AND o.ServiceId = b.ServiceId)
       )
@@ -169,10 +169,10 @@ const ETA_APPLY_SQL = `
 /** Cột ETA trong SELECT: null khi lịch không còn hiệu lực hoặc là lưu trú (hotel không tính phút). */
 const ETA_COLUMNS_SQL = `
   CASE WHEN b.Status IN ('pending','confirmed','completed')
-        AND NOT EXISTS (SELECT 1 FROM dbo.Services es WHERE es.ServiceId = b.ServiceId AND es.Category = 'hotel')
+        AND (COALESCE(b.VetId,b.PreferredVetId) IS NOT NULL OR EXISTS(SELECT 1 FROM dbo.Services es WHERE es.ServiceId=b.ServiceId AND es.Category<>'hotel' AND es.SlotCapacity=1))
        THEN eta.Ahead ELSE NULL END AS QueueAhead,
   CASE WHEN b.Status IN ('pending','confirmed','completed')
-        AND NOT EXISTS (SELECT 1 FROM dbo.Services es WHERE es.ServiceId = b.ServiceId AND es.Category = 'hotel')
+        AND (COALESCE(b.VetId,b.PreferredVetId) IS NOT NULL OR EXISTS(SELECT 1 FROM dbo.Services es WHERE es.ServiceId=b.ServiceId AND es.Category<>'hotel' AND es.SlotCapacity=1))
        THEN eta.Minutes ELSE NULL END AS QueueMinutes`;
 
 module.exports = {

@@ -17,6 +17,9 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { isAwaitingVet } = require('../../src/utils/vet-availability');
 const { decideBooking, etaFromAhead, fits } = require('../../src/utils/slot-budget');
 
+const {laneUsed, chooseVet, vetUsageByTime} = require('../../src/utils/booking-allocation');
+const {stayFits,nightsBetween} = require('../../src/utils/booking-stay');
+const {addDays: stayAddDays} = require('../../src/utils/time');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
@@ -104,7 +107,7 @@ function createFakeModels() {
     return {
       transferCount: mine.length,
       transferredFrom: last && last.toProviderId === b.providerId
-        ? { providerId: last.fromProviderId, providerName: from ? from.name : null, at: last.createdAt }
+        ? { providerId: last.fromProviderId, providerName: from ? from.name : null, at: last.createdAt, ...(last.fromProviderId===b.providerId?{sameFacility:true}:{}) }
         : null
     };
   };
@@ -146,34 +149,59 @@ function createFakeModels() {
     const idx = (o) => s.bookings.indexOf(o);
     const me = s.bookings.find((x) => x.id === b.id) || b;
     const held = heldVetOf(me);
+    if (!held && !(svcRow && svcRow.category!=='hotel' && svcRow.slotCapacity===1)) return {queueOrder:null,etaTime:null};
     const before = s.bookings.filter((o) => o.id !== me.id && o.date === me.date && o.time === me.time && ACTIVE.includes(o.status)
-      && (held ? heldVetOf(o) === held : (!heldVetOf(o) && o.providerId === me.providerId && o.serviceId === me.serviceId))
-      && (String(o.createdAt) < String(me.createdAt) || (String(o.createdAt) === String(me.createdAt) && idx(o) < idx(me))));
+      && (held ? heldVetOf(o) === held && o.providerId===me.providerId : (!heldVetOf(o) && o.providerId === me.providerId && o.serviceId === me.serviceId))
+      && (String(o.queueEnteredAt||o.createdAt) < String(me.queueEnteredAt||me.createdAt) || (String(o.queueEnteredAt||o.createdAt) === String(me.queueEnteredAt||me.createdAt) && idx(o) < idx(me))));
     return etaFromAhead(me.time, before.length, sumMinutes(before));
   };
+  const vetDay = (id,date,excludeId) => {
+    const groups = new Map();
+    for (const o of s.bookings.filter(o => o.id !== excludeId && o.date === date && ACTIVE.includes(o.status) && heldVetOf(o) === id)) {
+      const key = o.providerId+'|'+o.time;
+      const row = groups.get(key) || {providerId:o.providerId,time:o.time,minutes:0};
+      row.minutes += durationOf(o); groups.set(key,row);
+    }
+    return [...groups.values()];
+  };
+  const allocationPoolOf = ({providerId,date,time,eligibleVetIds,excludeId,slotMinutes=90,travelMinutes=0}) => {
+    const backlog = s.bookings.filter(o => o.id !== excludeId && o.date===date && o.time===time && ACTIVE.includes(o.status) && !heldVetOf(o) && o.providerId===providerId && (s.services.find(x=>x.id===o.serviceId)||{}).category==='medical');
+    return {eligible:eligibleVetIds.map(vetId=>({vetId,usedMinutes:laneUsed(vetDay(vetId,date,excludeId),providerId,time,slotMinutes,travelMinutes)})),unassignedDurations:backlog.map(durationOf),unassignedMinutes:sumMinutes(backlog)};
+  };
   /** Đầu vào của `decideBooking` đọc từ bộ nhớ (excludeId: loại chính lịch đang chuyển). */
-  const budgetInputOf = ({ svc, providerId, date, time, preferredVetId, eligibleVetIds = [], slotMinutes = 90, excludeId = null }) => {
+  const budgetInputOf = ({ svc, providerId, date, time, preferredVetId, eligibleVetIds = [], slotMinutes = 90, travelMinutes = 0, excludeId = null }) => {
     const act = (o) => o.id !== excludeId && o.date === date && o.time === time && ACTIVE.includes(o.status);
     const input = { category: svc.category, durationMinutes: svc.durationMinutes || 30, slotMinutes, capacity: svc.slotCapacity };
+    const usedAtVenue = (id) => {
+      return laneUsed(vetDay(id,date,excludeId),providerId,time,slotMinutes,travelMinutes);
+    };
     if (svc.category === 'hotel') {
       input.serviceCount = s.bookings.filter((o) => o.id !== excludeId && o.serviceId === svc.id && o.date === date && o.time === time && o.status !== 'cancelled').length;
       return input;
     }
     input.serviceUsedMinutes = sumMinutes(s.bookings.filter((o) => act(o) && o.serviceId === svc.id && o.providerId === providerId));
     if (svc.category === 'medical' && preferredVetId) {
-      input.preferredVet = { usedMinutes: sumMinutes(s.bookings.filter((o) => act(o) && heldVetOf(o) === preferredVetId)) };
+      input.preferredVet = { usedMinutes: usedAtVenue(preferredVetId) };
     } else if (svc.category === 'medical' && eligibleVetIds.length) {
       input.pool = {
-        eligible: eligibleVetIds.map((id) => ({ vetId: id, usedMinutes: sumMinutes(s.bookings.filter((o) => act(o) && heldVetOf(o) === id)) })),
+        eligible: eligibleVetIds.map((id) => ({ vetId: id, usedMinutes: usedAtVenue(id) })),
         unassignedMinutes: sumMinutes(s.bookings.filter((o) => act(o) && !heldVetOf(o) && o.providerId === providerId
           && (s.services.find((x) => x.id === o.serviceId) || {}).category === 'medical'))
       };
     }
     return input;
   };
+  const stayRows = (serviceId,excludeId) => s.bookings.filter(o=>o.serviceId===serviceId && o.id!==excludeId && ACTIVE.includes(o.status));
+  const stayClash = ({petId,date,checkoutDate,excludeId,providerId,category}) => s.bookings.some(o=>{
+    if (!petId || o.petId!==petId || o.id===excludeId || !ACTIVE.includes(o.status)) return false;
+    const hotel=(s.services.find(v=>v.id===o.serviceId)||{}).category==='hotel';
+    if (o.providerId===providerId && hotel!==(category==='hotel')) return false;
+    const end=hotel?(o.checkoutDate||stayAddDays(o.date,1)):stayAddDays(o.date,1);
+    return (checkoutDate && o.date<checkoutDate && end>date) || (hotel && o.checkoutDate && o.date<=date && o.checkoutDate>date);
+  });
   const bookingOut = (b) => {
     if (!b) return null;
-    const { ownerId, vetId, preferredVetId, healthDeclaredAt, reminderSentAt, ...rest } = b; // eslint-disable-line no-unused-vars
+    const { ownerId, vetId, preferredVetId, healthDeclaredAt, reminderSentAt, queueEnteredAt, ...rest } = b; // eslint-disable-line no-unused-vars
     const prov = s.providers.find((p) => p.id === b.providerId);
     const prefU = preferredVetId ? s.users.find((u) => u.id === preferredVetId) : null;
     const rev = s.reviews.find((r) => r.bookingId === b.id);
@@ -863,7 +891,7 @@ function createFakeModels() {
         const cnt = (st) => onToday.filter((b) => b.status === st).length;
         const vets = s.users.filter((u) => u.role === 'vet' && u.providerId === providerId);
         const svs = s.services.filter((x) => x.providerId === providerId);
-        const awaitingClose = bs.filter((b) => b.status === 'confirmed' && (b.date < today || (b.date === today && b.time <= nowTime))).length;
+        const awaitingClose = bs.filter((b) => b.status === 'confirmed' && (b.checkoutDate ? b.checkoutDate <= today : (b.date < today || (b.date === today && b.time <= nowTime)))).length;
         return {
           bookings: {
             today: { pending: cnt('pending'), confirmed: cnt('confirmed'), completed: cnt('completed'),
@@ -1145,7 +1173,8 @@ function createFakeModels() {
         p.photo = null;
         return { previousPublicId };
       },
-      async remove(id, o) {
+      async remove(id, o, {protectActive=false}={}) {
+        if (protectActive && s.bookings.some(b=>b.petId===id && b.ownerId===o && ['pending','confirmed'].includes(b.status))) return {active:true};
         const i = s.pets.findIndex((p) => p.id === id && p.ownerId === o);
         if (i < 0) return { deleted: false, photoPublicId: null };
         const photoPublicId = s.pets[i].photoPublicId || null;
@@ -1164,10 +1193,10 @@ function createFakeModels() {
       },
       async addWeight(w) { s.metrics.push({ ...w, createdAt: tick() }); return { id: w.id, weightKg: w.weightKg, measuredOn: w.measuredOn }; },
       async deleteWeight(petId, id) { const n = s.metrics.length; s.metrics = s.metrics.filter((m) => !(m.id === id && m.petId === petId)); return s.metrics.length < n; },
-      async listVaccinations(petId) { return clone(s.vaccs.filter((v) => v.petId === petId)); },
+      async listVaccinations(petId) { return clone(s.vaccs.filter(v=>v.petId===petId).map(({bookingId,...v})=>v)); },
       async listVaccinationsForOwner(o) { const ids = new Set(s.pets.filter((p) => p.ownerId === o).map((p) => p.id)); return clone(s.vaccs.filter((v) => ids.has(v.petId))); },
       async getVaccination(petId, id) { return clone(s.vaccs.find((v) => v.id === id && v.petId === petId)) || null; },
-      async addVaccination(v) { s.vaccs.push({ createdAt: tick(), ...clone(v) }); return v; },
+      async addVaccination(v) { if (v.bookingId && s.vaccs.some(o=>o.bookingId===v.bookingId && o.vaccineName.toLowerCase()===v.vaccineName.toLowerCase() && o.administeredOn===v.administeredOn)) throw conflict('Mũi tiêm này đã được ghi cho lịch hẹn.',{},'already_recorded'); s.vaccs.push({ createdAt: tick(), ...clone(v) }); return v; },
       async deleteVaccination(petId, id) { const n = s.vaccs.length; s.vaccs = s.vaccs.filter((v) => !(v.id === id && v.petId === petId)); return s.vaccs.length < n; },
       async listMedicalRecords(petId) {
         return s.records.filter((r) => r.petId === petId).sort((a, b) => b.visitDate.localeCompare(a.visitDate) || b.id.localeCompare(a.id))
@@ -1183,6 +1212,10 @@ function createFakeModels() {
         const vet = s.users.find((u) => u.id === r.vetId);
         return { id: r.id, visitDate: r.visitDate, vetName: vet ? vet.fullName : null, subjective: r.subjective, objective: r.objective, assessment: r.assessment, plan: r.plan, nextVisitDate: r.nextVisitDate || null };
       },
+      async listAddenda(ids) {
+        return (s.addenda || []).filter((a) => ids.includes(a.recordId)).map((a) => ({ recordId: a.recordId, reason: a.reason, content: a.content, createdAt: a.createdAt, vetName: (s.users.find((u) => u.id === a.vetId) || {}).fullName || null }));
+      },
+      async addAddendum(a) { (s.addenda ||= []).push({ ...a, createdAt: tick() }); },
       async addMedicalRecord(m) {
         if (m.bookingId && s.records.some((r) => r.bookingId === m.bookingId)) {
           throw conflict('Lịch hẹn này đã có bệnh án.', {}, 'already_recorded');
@@ -1192,6 +1225,22 @@ function createFakeModels() {
         s.records.push(clone(m));
         const vet = s.users.find((u) => u.id === m.vetId);
         return { id: m.id, visitDate: m.visitDate, vetName: vet ? vet.fullName : null, subjective: m.subjective, objective: m.objective, assessment: m.assessment, plan: m.plan, nextVisitDate: m.nextVisitDate || null };
+      },
+      async hasClinicalRecord(id){return s.records.some(r=>r.bookingId===id)||(s.medicalRecords||[]).some(r=>r.bookingId===id)||s.vaccs.some(v=>v.bookingId===id);},
+      async listDueHealthReminders({today,through,limit}) {
+        const latest=new Map();
+        for(const v of s.vaccs.slice().sort((a,b)=>b.administeredOn.localeCompare(a.administeredOn)||String(b.createdAt).localeCompare(String(a.createdAt)))){
+          const key=v.petId+'|'+v.vaccineName.trim().toLowerCase();
+          if (!latest.has(key)) latest.set(key,{...v,kind:'vaccine',date:v.nextDueOn});
+        }
+        for(const r of s.records.slice().sort((a,b)=>b.visitDate.localeCompare(a.visitDate)||String(b.id).localeCompare(String(a.id)))){
+          const key=r.petId+'|followup';
+          if (!latest.has(key)) latest.set(key,{...r,kind:'followup',date:r.nextVisitDate});
+        }
+        return [...latest.values()].filter(r=>r.date>=today&&r.date<=through).map(r=>{
+          const pet=s.pets.find(p=>p.id===r.petId);
+          return pet&&{id:r.id,petId:r.petId,petName:pet.name,ownerId:pet.ownerId,date:r.date,kind:r.kind};
+        }).filter(r=>r && s.users.some(u=>u.id===r.ownerId&&u.status==='active') && !s.notifications.some(n=>n.userId===r.ownerId&&n.dedupeKey===`health:${r.kind}:${r.id}:${r.date}`)).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,limit);
       },
       async listNextVisitsByOwner(o, { today, limit = 5 }) {
         const petIds = new Map(s.pets.filter((p) => p.ownerId === o).map((p) => [p.id, p.name]));
@@ -1258,7 +1307,7 @@ function createFakeModels() {
     },
     bookings: {
       async listByOwner(o, { scope = 'all', petId = null, today = '0000-00-00', time = '00:00', offset = 0, limit = 20 } = {}) {
-        const isUp = (b) => (b.status === 'pending' || b.status === 'confirmed') && (b.date > today || (b.date === today && b.time >= time));
+        const isUp = (b) => (b.status === 'pending' || b.status === 'confirmed') && ((b.checkoutDate && b.checkoutDate >= today) || b.date > today || (b.date === today && b.time >= time));
         let rows = s.bookings.filter((b) => b.ownerId === o && (!petId || b.petId === petId));
         if (scope === 'upcoming') rows = rows.filter(isUp);
         else if (scope === 'history') rows = rows.filter((b) => !isUp(b));
@@ -1274,40 +1323,37 @@ function createFakeModels() {
         return { rows: rows.slice(offset, offset + limit).map(bookingOut), total: rows.length };
       },
       async countsByOwner(o, { today, time }) {
-        const isUp = (b) => (b.status === 'pending' || b.status === 'confirmed') && (b.date > today || (b.date === today && b.time >= time));
+        const isUp = (b) => (b.status === 'pending' || b.status === 'confirmed') && ((b.checkoutDate && b.checkoutDate >= today) || b.date > today || (b.date === today && b.time >= time));
         const mine = s.bookings.filter((b) => b.ownerId === o);
         return { total: mine.length, upcomingCount: mine.filter(isUp).length };
       },
       async nextUpcomingByOwner(o, { today, time }) {
-        const isUp = (b) => (b.status === 'pending' || b.status === 'confirmed') && (b.date > today || (b.date === today && b.time >= time));
+        const isUp = (b) => (b.status === 'pending' || b.status === 'confirmed') && ((b.checkoutDate && b.checkoutDate >= today) || b.date > today || (b.date === today && b.time >= time));
         const up = s.bookings.filter((b) => b.ownerId === o && isUp(b))
           .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.id.localeCompare(b.id));
         return up[0] ? bookingOut(up[0]) : null;
       },
       async getByOwner(id, o) { return bookingOut(s.bookings.find((b) => b.id === id && b.ownerId === o)) || null; },
       async getById(id) { return bookingOut(s.bookings.find((b) => b.id === id)) || null; },
-      async usedBySlot(serviceId, date) {
+      async stayAvailable({serviceId,date,checkoutDate,capacity,excludeId}) {return stayFits(stayRows(serviceId,excludeId),date,checkoutDate,capacity);},
+      async usedBySlot(serviceId, date, excludeId = null) {
         const out = {};
-        s.bookings.filter((b) => b.serviceId === serviceId && b.date === date).forEach((b) => {
+        s.bookings.filter((b) => b.serviceId === serviceId && b.date === date && b.id !== excludeId).forEach((b) => {
           const u = out[b.time] || (out[b.time] = { minutes: 0, count: 0 });
           if (ACTIVE.includes(b.status)) u.minutes += durationOf(b);
           if (b.status !== 'cancelled') u.count += 1;
         });
         return out;
       },
-      async vetUsedBySlot(vetIds, date) {
-        const out = new Map((vetIds || []).map((id) => [String(id).toLowerCase(), {}]));
-        s.bookings.filter((b) => b.date === date && ACTIVE.includes(b.status) && heldVetOf(b)).forEach((b) => {
-          const m = out.get(String(heldVetOf(b)).toLowerCase());
-          if (m) m[b.time] = (m[b.time] || 0) + durationOf(b);
-        });
-        return out;
+      async vetUsedBySlot(vetIds,date,providerId=null,{slotMinutes=90,travelMinutes=0,excludeId=null}={}) {
+        return new Map(vetIds.map(id=>[String(id).toLowerCase(),vetUsageByTime(vetDay(id,date,excludeId),providerId,slotMinutes,travelMinutes)]));
       },
-      async ensureVetLane(_tx, { bookingId, vetId, slotMinutes }) {
-        const b = s.bookings.find((x) => x.id === bookingId);
-        if (!b) return { ok: false, reason: 'not_found' };
-        const used = sumMinutes(s.bookings.filter((o) => o.id !== bookingId && o.date === b.date && o.time === b.time && ACTIVE.includes(o.status) && heldVetOf(o) === vetId));
-        return fits({ usedMinutes: used, durationMinutes: durationOf(b), budgetMinutes: slotMinutes }) ? { ok: true } : { ok: false, reason: 'vet_slot_taken' };
+      async allocationPool(opts) { return allocationPoolOf(opts); },
+      async ensureVetLane(_tx, {bookingId,vetId,slotMinutes,travelMinutes=0}) {
+        const b=s.bookings.find(x=>x.id===bookingId);
+        if (!b) return {ok:false,reason:'not_found'};
+        const used=laneUsed(vetDay(vetId,b.date,bookingId),b.providerId,b.time,slotMinutes,travelMinutes);
+        return fits({usedMinutes:used,durationMinutes:durationOf(b),budgetMinutes:slotMinutes}) ? {ok:true} : {ok:false,reason:'vet_slot_taken'};
       },
       async getNotificationContext(id) {
         const b = s.bookings.find((x) => x.id === id);
@@ -1325,7 +1371,7 @@ function createFakeModels() {
         };
       },
       async acquireVetLock(tx, vetId) { return fakeAcquireVetLock(tx, vetId); },
-      async create(b, { vetGuard = null, eligibleVetIds = [], slotMinutes = 90 } = {}) {
+      async create(b, { vetGuard = null, scheduleGuard = null, eligibleVetIds = [], slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null } = {}) {
         // Mô phỏng CK_Bookings_HealthNotes: ghi chú chỉ tồn tại khi đã cam kết (và ≤ 500 ký tự như NVARCHAR(500)).
         if (b.healthNotes && !b.healthDeclaration) throw new Error('CHECK constraint CK_Bookings_HealthNotes violated');
         if (b.healthNotes && String(b.healthNotes).length > 500) throw new Error('String or binary data would be truncated (HealthNotes)');
@@ -1333,23 +1379,42 @@ function createFakeModels() {
           const svc = s.services.find((x) => x.id === b.serviceId);
           if (!svc) return { ok: false, reason: 'full' };
           const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && x.status !== 'cancelled');
-          if (live.some((x) => x.petId === b.petId)) return { ok: false, reason: 'pet_clash' };
-          const verdict = decideBooking(budgetInputOf({
-            svc, providerId: b.providerId, date: b.date, time: b.time, preferredVetId: b.preferredVetId, eligibleVetIds: eligibleVetIds.map((x) => String(x).toLowerCase()), slotMinutes
+          if (live.some((x) => x.petId === b.petId) || stayClash({...b,category:svc.category})) return { ok: false, reason: 'pet_clash' };
+          const verdict = b.checkoutDate && svc.category==='hotel' ? (stayFits(stayRows(svc.id),b.date,b.checkoutDate,svc.slotCapacity)?{ok:true}:{ok:false,reason:'full'}):decideBooking(budgetInputOf({
+            svc, providerId: b.providerId, date: b.date, time: b.time, preferredVetId: b.preferredVetId, eligibleVetIds: eligibleVetIds.map((x) => String(x).toLowerCase()), slotMinutes, travelMinutes
           }));
           if (!verdict.ok) return verdict;
-          s.bookings.push({ ...clone(b), durationMinutes: svc.durationMinutes || 30 });
-          return { ok: true, booking: bookingOut(s.bookings[s.bookings.length - 1]) };
+          let vetId = null;
+          if (autoAllocate && svc.category === 'medical' && !b.providerIsSample) {
+            const chosen = chooseVet(allocationPoolOf({providerId:b.providerId,date:b.date,time:b.time,eligibleVetIds,slotMinutes,travelMinutes}),svc.durationMinutes||30,slotMinutes,b.preferredVetId);
+            if (!chosen) return {ok:false,reason:'no_vet_capacity'};
+            if (!b.preferredVetId) vetId=chosen;
+          }
+          s.bookings.push({ ...clone(b), ...(vetId?{vetId}:{}), ...(b.checkoutDate?{priceVnd:svc.priceVnd*nightsBetween(b.date,b.checkoutDate)}:{}), durationMinutes: svc.durationMinutes || 30 });
+          const result = { ok: true, booking: bookingOut(s.bookings[s.bookings.length - 1]) };
+          if (afterWrite) {
+            try { await afterWrite(result, models.admin); }
+            catch (e) { s.bookings = s.bookings.filter(x => x.id !== b.id); s.notifications = s.notifications.filter(n => n.entityId !== b.id); throw e; }
+          }
+          return result;
         };
-        if (b.preferredVetId) {
-          // R1: khóa bác sĩ -> đọc lại lịch bác sĩ (vetGuard) -> khóa khung giờ -> ghi. Khóa giữ tới hết "transaction".
-          return inFakeTx(async () => {
+        return inFakeTx(async () => {
+          if (!(await models.schedule.acquireIntegrityLock(models.admin))) return { ok: false, reason: 'busy' };
+          if (scheduleGuard) eligibleVetIds = (await scheduleGuard(models.admin)) || eligibleVetIds;
+          if (b.preferredVetId) {
             if (!(await this.acquireVetLock(models.admin, b.preferredVetId))) return { ok: false, reason: 'busy' };
             if (vetGuard) await vetGuard(models.admin);
             return withVetLock(`vet:${String(b.preferredVetId).toLowerCase()}:${b.date}:${b.time}`, work);
-          });
-        }
-        return work();
+          }
+          return work();
+        });
+      },
+      async revenueRows({ providerId = null, from, to }) {
+        return s.bookings.filter((b) => b.status === 'completed' && (!providerId || b.providerId === providerId)).map((b) => {
+          const pr = s.providers.find((p) => p.id === b.providerId) || {};
+          const day = b.completedAt ? new Date(Date.parse(b.completedAt) + 7 * 3600000).toISOString().slice(0, 10) : b.date;
+          return { day, providerId: b.providerId, providerName: pr.name, serviceName: b.serviceName, count: 1, total: b.priceVnd, sample: pr.isSample };
+        }).filter((r) => !r.sample && r.day >= from && r.day <= to);
       },
       async transition(executor, id, { from, to, fields = {} }) {
         const b = s.bookings.find((x) => x.id === id);
@@ -1380,16 +1445,18 @@ function createFakeModels() {
           .slice(0, limit)
           .map((b) => b.id);
       },
-      async expirePendingOne(id, { cancelledAt, cancelReason, decide }) {
+      async expirePendingOne(id, { cancelledAt, cancelReason, decide, afterWrite = null }) {
         const b = s.bookings.find((x) => x.id === id);
         if (!b || b.status !== 'pending') return { ok: false, skipped: 'not_pending' };
         const last = s.transfers.filter((t) => t.bookingId === id).map((t) => t.createdAt).sort().pop() || null;
         const reason = decide({ status: b.status, date: b.date, time: b.time, createdAt: b.createdAt, transferredAt: last });
         if (!reason) return { ok: false, skipped: 'not_expired' };
+        const before = clone(b), notifications = clone(s.notifications);
         b.status = 'cancelled';
         b.cancelledBy = 'system';
         b.cancelledAt = cancelledAt;
         b.cancelReason = cancelReason;
+        if (afterWrite) { try { await afterWrite(models.admin); } catch(e) { Object.assign(b,before); s.notifications=notifications; throw e; } }
         return { ok: true, reason };
       },
       // R4: phản chiếu booking.model.listReminderCandidates / claimReminderOne (cùng điều kiện, cùng thứ tự, cùng kiểu trả về).
@@ -1402,11 +1469,13 @@ function createFakeModels() {
           .slice(0, limit)
           .map((b) => b.id);
       },
-      async claimReminderOne(id, { sentAt, decide }) {
+      async claimReminderOne(id, { sentAt, decide, afterWrite = null }) {
         const b = s.bookings.find((x) => x.id === id);
         if (!b || b.status !== 'confirmed' || b.reminderSentAt) return { ok: false, skipped: 'not_due' };
         if (!decide({ status: b.status, date: b.date, time: b.time, reminderSentAt: null })) return { ok: false, skipped: 'not_due' };
+        const notifications = clone(s.notifications);
         b.reminderSentAt = sentAt; // kiểm-và-đặt đồng bộ (không await) = nguyên tử như UPDATE ... WHERE ReminderSentAt IS NULL
+        if (afterWrite) { try { await afterWrite(models.admin); } catch(e) { b.reminderSentAt=null; s.notifications=notifications; throw e; } }
         return { ok: true };
       },
       async getByIdForProvider(id, providerId, today = null) {
@@ -1424,6 +1493,7 @@ function createFakeModels() {
           code: b.code,
           date: b.date,
           time: b.time,
+          ...(b.checkoutDate?{checkoutDate:b.checkoutDate}:{}),
           durationMinutes: durationOf(b),
           ...etaOf(b),
           status: b.status,
@@ -1511,7 +1581,7 @@ function createFakeModels() {
           if (filters.vetId && b.vetId !== filters.vetId) return false;
           if (filters.needsReassign && !needsReassignOf(b, filters.today)) return false;
           if (filters.awaitingVet && !awaitingVetOf(b)) return false;
-          if (filters.awaitingClose && !(b.status === 'confirmed' && (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime)))) return false;
+          if (filters.awaitingClose && !(b.status === 'confirmed' && (b.checkoutDate ? b.checkoutDate <= filters.today : (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime))))) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
             if (!b.code.toLowerCase().includes(qLower) && !b.petName.toLowerCase().includes(qLower)) return false;
@@ -1540,7 +1610,7 @@ function createFakeModels() {
           providerPhone: pr && pr.phone ? String(pr.phone).trim() || null : null,
           rootId: pr ? (pr.parentProviderId || pr.id) : b.providerId,
           transferCount: s.transfers.filter((t) => t.bookingId === b.id).length,
-          hasMedicalRecord: s.records.some((r) => r.bookingId === b.id)
+          hasMedicalRecord: s.records.some((r) => r.bookingId === b.id) || s.vaccs.some(v=>v.bookingId===b.id)
         };
       },
       async listTransferBranches({ rootId, excludeProviderId, category }) {
@@ -1563,15 +1633,16 @@ function createFakeModels() {
         const p = s.providers.find((x) => x.id === sv.providerId);
         if (!p) return null;
         return {
-          serviceId: sv.id, serviceName: sv.name, category: sv.category, priceVnd: sv.priceVnd,
+          serviceId: sv.id, serviceName: sv.name, category: sv.category, priceVnd: sv.priceVnd, unit:sv.unit,
           slotCapacity: sv.slotCapacity, durationMinutes: sv.durationMinutes || 30, serviceIsActive: sv.isActive !== false, serviceIsSample: Boolean(sv.isSample),
           providerId: p.id, providerName: p.name, providerArea: p.area || '',
           providerIsActive: p.isActive !== false, providerIsSample: Boolean(p.isSample), rootId: p.parentProviderId || p.id
         };
       },
       /** Giả lập transaction + khóa hàng: mọi lần chuyển chạy tuần tự (tương đương UPDLOCK/HOLDLOCK). */
-      async transferBranch({ bookingId, ownerId, toServiceId, date, time, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90 }) {
+      async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, changedAt = null, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
         return withVetLock('booking-transfer-global', () => inFakeTx(async () => {
+          if (!(await models.schedule.acquireIntegrityLock(models.admin))) return { ok: false, reason: 'busy' };
           if (preferredVetId && !(await this.acquireVetLock(models.admin, preferredVetId))) return { ok: false, reason: 'busy' };
           const ctx = await this.getTransferContext(bookingId, ownerId);
           if (!ctx) return { ok: false, reason: 'not_found' };
@@ -1580,14 +1651,20 @@ function createFakeModels() {
           if (!target) return { ok: false, reason: 'target_not_found' };
           const b = s.bookings.find((x) => x.id === bookingId);
           const live = s.bookings.filter((x) => x.id !== bookingId && x.date === date && x.time === time && x.status !== 'cancelled');
-          if (ctx.petId && live.some((x) => x.petId === ctx.petId)) return { ok: false, reason: 'pet_clash' };
+          if (ctx.petId && (live.some((x) => x.petId === ctx.petId) || stayClash({petId:ctx.petId,date,checkoutDate,excludeId:bookingId,providerId:target.providerId,category:target.category}))) return { ok: false, reason: 'pet_clash' };
           const svcRow = s.services.find((x) => x.id === target.serviceId);
-          const eligible = target.category === 'medical' && !preferredVetId && eligibleVetIdsFor
+          const eligible = target.category === 'medical' && (!preferredVetId || autoAllocate) && eligibleVetIdsFor
             ? (await eligibleVetIdsFor({ target, tx: models.admin })).map((x) => String(x).toLowerCase()) : [];
-          const verdict = decideBooking(budgetInputOf({
-            svc: svcRow, providerId: target.providerId, date, time, preferredVetId, eligibleVetIds: eligible, slotMinutes, excludeId: bookingId
+          const verdict = checkoutDate && target.category==='hotel' ? (stayFits(stayRows(target.serviceId,bookingId),date,checkoutDate,target.slotCapacity)?{ok:true}:{ok:false,reason:'full'}):decideBooking(budgetInputOf({
+            svc: svcRow, providerId: target.providerId, date, time, preferredVetId, eligibleVetIds: eligible, slotMinutes, travelMinutes, excludeId: bookingId
           }));
           if (!verdict.ok) return verdict;
+          let assignedVetId=null;
+          if (autoAllocate && target.category==='medical' && !target.providerIsSample) {
+            const chosen=chooseVet(allocationPoolOf({providerId:target.providerId,date,time,eligibleVetIds:eligible,excludeId:bookingId,slotMinutes,travelMinutes}),target.durationMinutes,slotMinutes,preferredVetId);
+            if (!chosen) return {ok:false,reason:'no_vet_capacity'};
+            if (!preferredVetId) assignedVetId=chosen;
+          }
           const detail = auditDetail({ ctx, target });
           const before = clone(b);
           const auditLen = s.auditLogs.length;
@@ -1599,18 +1676,24 @@ function createFakeModels() {
           }
           Object.assign(b, {
             providerId: target.providerId, serviceId: target.serviceId, serviceName: target.serviceName,
-            providerName: `${target.providerName} (${target.providerArea})`, priceVnd: target.priceVnd,
-            date, time, status: 'pending', vetId: null, preferredVetId: preferredVetId || null, confirmedAt: null,
+            providerName: `${target.providerName} (${target.providerArea})`, priceVnd: (target.serviceId===ctx.serviceId ? Math.round(ctx.priceVnd/(ctx.checkoutDate?nightsBetween(ctx.date,ctx.checkoutDate):1)) : target.priceVnd)*(checkoutDate?nightsBetween(date,checkoutDate):1),
+            date, time, ...(checkoutDate?{checkoutDate}:{}), status: 'pending', vetId: assignedVetId, preferredVetId: preferredVetId || null, confirmedAt: null,
             durationMinutes: target.durationMinutes || 30,
-            reminderSentAt: null // R4: lịch chuyển chi nhánh được nhắc lại sau khi xác nhận
+            queueEnteredAt:changedAt||tick(), reminderSentAt: null // R4: lịch chuyển chi nhánh được nhắc lại sau khi xác nhận
           });
           s.transfers.push({
             id: `tr-${s.transfers.length + 1}`, bookingId, fromProviderId: before.providerId, toProviderId: target.providerId,
             fromServiceId: before.serviceId, toServiceId: target.serviceId, fromDate: before.date, fromTime: before.time,
             toDate: date, toTime: time, fromPriceVnd: before.priceVnd, toPriceVnd: target.priceVnd, actorUserId: ownerId,
-            createdAt: tick()
+            createdAt: autoAllocate ? changedAt || tick() : tick()
           });
-          return { ok: true, booking: bookingOut(b), fromProviderName: ctx.providerName, toProviderName: target.providerName };
+          const result = { ok: true, booking: bookingOut(b), fromProviderName: ctx.providerName, toProviderName: target.providerName, previousVetId: before.vetId || null, assignedVetId };
+          if (afterWrite) {
+            const notifications = clone(s.notifications);
+            try { await afterWrite(result, models.admin); }
+            catch (e) { Object.assign(b, before); s.transfers.pop(); s.auditLogs.length = auditLen; s.notifications = notifications; throw e; }
+          }
+          return result;
         }));
       },
       async hasMedicalRecordForBooking(bookingId, vetId) {
@@ -1653,7 +1736,7 @@ function createFakeModels() {
             (b.status === 'confirmed' || b.status === 'completed') && b.date <= filters.today &&
             !s.records.some((r) => r.bookingId === b.id)
           )) return false;
-          if (filters.awaitingClose && !(b.status === 'confirmed' && (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime)))) return false;
+          if (filters.awaitingClose && !(b.status === 'confirmed' && (b.checkoutDate ? b.checkoutDate <= filters.today : (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime))))) return false;
           if (filters.q) {
             const qLower = filters.q.toLowerCase();
             const customer = s.users.find((u) => u.id === b.ownerId);
@@ -1706,7 +1789,7 @@ function createFakeModels() {
         const pr = u && u.providerId ? s.providers.find((p) => p.id === u.providerId) : null;
         return {
           vet: { name: u ? u.fullName : '' },
-          awaitingClose: myBookings.filter((b) => b.status === 'confirmed' && (b.date < today || (b.date === today && b.time <= nowTime))).length,
+          awaitingClose: myBookings.filter((b) => b.status === 'confirmed' && (b.checkoutDate ? b.checkoutDate <= today : (b.date < today || (b.date === today && b.time <= nowTime)))).length,
           facility: pr ? { id: pr.id, name: pr.name, isActive: pr.isActive !== false } : null,
           bookings: {
             today: {
@@ -1733,6 +1816,7 @@ function createFakeModels() {
       }
     },
     schedule: {
+      async acquireIntegrityLock(tx) { return fakeAcquireVetLock(tx, 'schedule-integrity'); },
       async getForProviders(providerIds, _todayYmd = null) {
         countCall('schedule.getForProviders');
         const out = new Map();
@@ -1839,7 +1923,7 @@ function createFakeModels() {
         return s.bookings
           .filter(
             (b) => b.providerId === providerId
-              && b.date >= fromYmd && b.date <= toYmd
+              && b.date >= fromYmd && (!toYmd || b.date <= toYmd)
               && (b.status === 'pending' || b.status === 'confirmed')
           )
           .map((b) => ({ date: b.date, time: b.time }));
@@ -2339,12 +2423,13 @@ function createFakeModels() {
     async countPendingByVet(vetId) {
       return s.vetFacilities.filter((x) => x.vetId === vetId && x.status === 'pending').length;
     },
+    async listLinkedVetIds(providerId) {
+      return s.vetFacilities.filter((v) => v.providerId === providerId && v.status === 'active').map((v) => v.vetId).sort();
+    },
     async hasFutureBookings(vetId, providerId, today) {
       return s.bookings.some((b) =>
-        b.vetId === vetId &&
-        b.providerId === providerId &&
-        (b.status === 'pending' || b.status === 'confirmed') &&
-        b.date >= today
+        heldVetOf(b) === vetId && b.providerId === providerId &&
+        (b.status === 'pending' || b.status === 'confirmed')
       );
     },
     async upsertRequest(vetId, providerId, requestedWorkMode = 'shift') {

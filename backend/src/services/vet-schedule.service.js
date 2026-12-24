@@ -21,6 +21,7 @@ const VET_LIMITS = {
 };
 
 const VALID_SLOTS = new Set(TIME_SLOTS);
+const { findOverlaps } = require('../utils/schedule-integrity');
 
 function daysBetween(fromYmd, toYmd) {
   const a = new Date(`${fromYmd}T00:00:00Z`).getTime();
@@ -116,6 +117,7 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
    * cùng khóa với tạo lịch/xác nhận/gán bác sĩ nên hai bên không chạy đua. Hết hạn khóa -> 409 busy_retry.
    */
   async function lockVet(tx, vetId) {
+    if (!(await models.schedule.acquireIntegrityLock(tx))) throw conflict('Hệ thống đang bận, vui lòng thử lại.', null, 'busy_retry');
     if (!(await models.vetSchedule.acquireVetLock(tx, vetId))) {
       throw conflict('Hệ thống đang bận, vui lòng thử lại.', undefined, 'busy_retry');
     }
@@ -315,6 +317,20 @@ function createVetScheduleService({ models, config, clock = () => new Date(), no
             );
           }
         }
+      }
+
+      // Ngoại lệ giờ mở cửa có thể mở thêm ca ngoài mẫu tuần; kiểm tra cả những ngày này.
+      const nextVet = { custom: value.custom, weeklyRows: newRows };
+      const links = (await models.vetFacilities.listActiveByVet(actor.id, tx)).filter((l) => l.providerId !== providerId && l.isActive);
+      for (const l of links) {
+        const other = await models.vetSchedule.getForVetFacility(actor.id, l.providerId, tx);
+        if (!other) continue;
+        const otherFacility = await models.schedule.getForProvider(l.providerId, today, tx);
+        const dates = [...new Set([...(facData.daysOff || []), ...(otherFacility.daysOff || [])].map(d => d.date))];
+        const dateConflicts = findOverlaps(facData, nextVet, otherFacility, other, dates);
+        if (dateConflicts.length) throw conflict('Lịch làm việc trùng với cơ sở khác vào ngày ngoại lệ.', null, 'schedule_overlap', {
+          conflicts: dateConflicts.slice(0, 30), conflictTotal: dateConflicts.length
+        });
       }
 
       const oldMap = toWeeklySlotMap(vetFac.custom, vetFac.weeklyRows);

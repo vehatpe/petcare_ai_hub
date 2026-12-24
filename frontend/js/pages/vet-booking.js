@@ -92,6 +92,7 @@
               <p><strong>A:</strong> ${esc(r.assessment)}</p>
               <p><strong>P:</strong> ${esc(r.plan)}</p>
               ${r.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateShort(r.nextVisitDate))}</p>` : ''}
+              ${renderAddenda(r)}
             </li>`,
             )
             .join("")}
@@ -139,6 +140,12 @@
         </ul>`;
     }
 
+    function renderAddenda(record) {
+      return (record.addenda || []).map((a) => `
+        <p class="text-muted"><strong>Đính chính</strong> · ${esc(a.vetName || '')} · ${esc(new Date(a.createdAt).toLocaleString('vi-VN'))}<br>
+        Lý do: ${esc(a.reason)}<br>${esc(a.content)}</p>`).join('');
+    }
+
     function renderMedicalRecordSection(booking, existingMr, petDeleted) {
       if (petDeleted) return "";
 
@@ -153,6 +160,14 @@
               <p><strong>Đánh giá (A):</strong> ${esc(existingMr.assessment)}</p>
               <p><strong>Kế hoạch (P):</strong> ${esc(existingMr.plan)}</p>
               ${existingMr.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateLong(existingMr.nextVisitDate))}</p>` : ''}
+              ${renderAddenda(existingMr)}
+              <form id="addendumForm">
+                <div class="form-group"><label for="ad_reason">Lý do đính chính</label>
+                  <input id="ad_reason" name="reason" class="form-control" maxlength="300" required></div>
+                <div class="form-group"><label for="ad_content">Nội dung đúng / bổ sung</label>
+                  <textarea id="ad_content" name="content" class="form-control" rows="3" maxlength="2000" required></textarea></div>
+                <button type="submit" class="btn btn-secondary">Thêm đính chính</button>
+              </form>
             </div>
           </section>`;
       }
@@ -314,6 +329,7 @@
         : [];
       const weights = Array.isArray(data.weights) ? data.weights : [];
       const existingMr =
+        data.bookingMedicalRecord ||
         data.medicalRecord ||
         medicalRecords.find((m) => m.bookingId === booking.id) ||
         null;
@@ -411,6 +427,25 @@
             if (err && err.status === 409) {
               await loadDetail();
             }
+          }
+        });
+      }
+
+      const addendumForm = document.getElementById("addendumForm");
+      if (addendumForm) {
+        addendumForm.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const button = addendumForm.querySelector("button");
+          button.disabled = true;
+          try {
+            await Api.post(`/vet/bookings/${encodeURIComponent(bookingId)}/medical-record/addenda`, {
+              reason: addendumForm.reason.value.trim(),
+              content: addendumForm.content.value.trim(),
+            });
+            loadDetail();
+          } catch (err) {
+            button.disabled = false;
+            Toast.show({ title: "Không thể lưu đính chính", message: err.message, type: "warning" });
           }
         });
       }

@@ -7,6 +7,7 @@ const { formatWeeklyDto } = require('./provider-schedule.service');
 const { PUBLIC_TO_FACILITY, missingForLinkRequest, missingErrors } = require('../utils/vet-documents');
 const { parseWorkMode, overlapSlots, conflictData } = require('../utils/work-mode');
 const { toWeeklySlotMap } = require('./vet-schedule.service');
+const { findOverlaps } = require('../utils/schedule-integrity');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 
@@ -31,6 +32,7 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
 
   /** Khóa theo bác sĩ (cùng khóa với lịch bác sĩ/đặt lịch/gán bác sĩ) ở ĐẦU transaction đổi hình thức làm việc. */
   async function _lockVet(tx, vetId) {
+    if (!(await models.schedule.acquireIntegrityLock(tx))) throw conflict('Hệ thống đang bận, vui lòng thử lại.', null, 'busy_retry');
     if (!(await models.vetSchedule.acquireVetLock(tx, vetId))) {
       throw conflict('Hệ thống đang bận, vui lòng thử lại.', undefined, 'busy_retry');
     }
@@ -78,6 +80,17 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
       }
       for (const o of overlapSlots(targetOpen, effective)) {
         overlaps.push({ providerId: l.providerId, providerName: l.name, ...o });
+      }
+    }
+    if (!overlaps.length) {
+      const targetFull = await models.schedule.getForProvider(providerId, today, tx);
+      for (const l of shifts) {
+        const otherFull = await models.schedule.getForProvider(l.providerId, today, tx);
+        const otherVet = vetMap.get(l.providerId) || { custom: false, weeklyRows: [] };
+        const dates = [...new Set([...(targetFull.daysOff || []), ...(otherFull.daysOff || [])].map(d => d.date))];
+        for (const o of findOverlaps(targetFull, { custom: false, weeklyRows: [] }, otherFull, otherVet, dates)) {
+          overlaps.push({ providerId: l.providerId, providerName: l.name, ...o });
+        }
       }
     }
     if (overlaps.length) {
@@ -148,6 +161,13 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
 
       await models.transaction(async (tx) => {
         await _lockVet(tx, vetUser.id);
+        const fresh = await models.vetFacilities.getLink(vetUser.id, providerId, tx);
+        if (fresh?.status === 'active' || fresh?.status === 'pending') {
+          throw conflict('Bạn đã có liên kết hoặc yêu cầu đang chờ tại cơ sở này.', null, fresh.status === 'active' ? 'link_exists' : 'link_pending');
+        }
+        if (await models.vetFacilities.countPendingByVet(vetUser.id, tx) >= MAX_PENDING_REQUESTS) {
+          throw conflict('Đã đạt giới hạn yêu cầu đang chờ duyệt.', null, 'too_many_requests');
+        }
         if (workMode === 'full_time') await _assertNoOtherFullTime(vetUser.id, providerId, tx);
         await models.vetFacilities.upsertRequest(vetUser.id, providerId, workMode, tx);
         await models.audit.log({
@@ -182,10 +202,16 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
       }
       const hasFuture = await models.vetFacilities.hasFutureBookings(vetUser.id, providerId, today());
       if (hasFuture) {
-        throw conflict('Bạn vẫn còn lịch hẹn sắp tới tại cơ sở này.', undefined, 'has_active_bookings');
+        throw conflict('Bạn vẫn còn lịch hẹn chưa xử lý tại cơ sở này.', undefined, 'has_active_bookings');
       }
 
       await models.transaction(async (tx) => {
+        await _lockVet(tx, vetUser.id);
+        const fresh = await models.vetFacilities.getLink(vetUser.id, providerId, tx);
+        if (!fresh || fresh.status !== 'active' || fresh.isPrimary) throw conflict('Liên kết đã thay đổi, vui lòng tải lại.', null, 'invalid_transition');
+        if (await models.vetFacilities.hasFutureBookings(vetUser.id, providerId, today(), tx)) {
+          throw conflict('Bạn vẫn còn lịch hẹn chưa xử lý tại cơ sở này.', null, 'has_active_bookings');
+        }
         const ok = await models.vetFacilities.updateStatus(vetUser.id, providerId, {
           from: 'active',
           to: 'removed',
@@ -439,9 +465,15 @@ function createVetLinkService({ models, config, clock = () => new Date(), notifi
       }
       const hasFuture = await models.vetFacilities.hasFutureBookings(vetId, providerUser.providerId, today());
       if (hasFuture) {
-        throw conflict('Bác sĩ vẫn còn lịch hẹn sắp tới tại cơ sở này.', undefined, 'has_active_bookings');
+        throw conflict('Bác sĩ vẫn còn lịch hẹn chưa xử lý tại cơ sở này.', undefined, 'has_active_bookings');
       }
       await models.transaction(async (tx) => {
+        await _lockVet(tx, vetId);
+        const fresh = await models.vetFacilities.getLink(vetId, providerUser.providerId, tx);
+        if (!fresh || fresh.status !== 'active' || fresh.isPrimary) throw conflict('Liên kết đã thay đổi, vui lòng tải lại.', null, 'invalid_transition');
+        if (await models.vetFacilities.hasFutureBookings(vetId, providerUser.providerId, today(), tx)) {
+          throw conflict('Bác sĩ vẫn còn lịch hẹn chưa xử lý tại cơ sở này.', null, 'has_active_bookings');
+        }
         const ok = await models.vetFacilities.updateStatus(vetId, providerUser.providerId, {
           from: 'active',
           to: 'removed',
