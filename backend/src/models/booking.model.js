@@ -890,9 +890,9 @@ module.exports = (db) => {
       return mapAdminBooking(row) || null;
     },
 
-    /** Doanh thu dịch vụ: chỉ lịch `completed`, theo ngày hoàn tất (giờ Việt Nam). providerId null = mọi cơ sở thật. */
+    /** Doanh thu dịch vụ: chỉ lịch `completed`, theo ngày hẹn (cùng mốc với trang cơ sở). providerId null = mọi cơ sở thật. */
     async revenueRows({ providerId = null, from, to }) {
-      const day = 'CAST(DATEADD(hour,7,COALESCE(b.CompletedAt, CAST(b.BookingDate AS DATETIME2))) AS DATE)';
+      const day = 'b.BookingDate';
       const rows = await db.query(
         `SELECT CONVERT(CHAR(10), ${day}, 23) AS Day, b.ProviderId, pr.Name AS ProviderName, b.ServiceName,
                 COUNT(*) AS N, SUM(CAST(b.PriceVnd AS BIGINT)) AS Total

@@ -480,8 +480,24 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
     /** Thống kê doanh thu (giá đã chốt của lịch hoàn tất; chưa phải tiền thực thu vì chưa có thanh toán). */
     async revenue(providerId, query = {}) {
       const today = this._today();
-      const to = query.to || today;
-      const from = query.from || `${to.slice(0, 8)}01`;
+      // Kỳ thống kê: day = từng ngày trong một tháng; month/quarter = cả năm.
+      const period = query.period || null;
+      let range = null;
+      if (period) {
+        const year = Number(query.year || today.slice(0, 4));
+        const month = Number(query.month || today.slice(5, 7));
+        if (!['day', 'month', 'quarter'].includes(period) || !Number.isInteger(year) || year < 2020 || year > 2100
+          || !Number.isInteger(month) || month < 1 || month > 12) {
+          throw validation('Tham số lọc doanh thu không hợp lệ.', { period: 'Chọn lại kỳ thống kê.' });
+        }
+        const mm = String(month).padStart(2, '0');
+        const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        range = period === 'day'
+          ? { year, month, from: `${year}-${mm}-01`, to: `${year}-${mm}-${days}` }
+          : { year, month, from: `${year}-01-01`, to: `${year}-12-31` };
+      }
+      const to = range ? range.to : (query.to || today);
+      const from = range ? range.from : (query.from || `${to.slice(0, 8)}01`);
       const valid = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
       if (!valid(from) || !valid(to) || from > to || Date.parse(to) - Date.parse(from) > 366 * 86400000) {
         throw validation('Khoảng ngày không hợp lệ (tối đa 1 năm).', { from: 'Chọn lại khoảng ngày.' });
@@ -496,7 +512,21 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         }
         return [...map.values()];
       };
+      let buckets = [];
+      if (range) {
+        const size = period === 'day' ? Number(to.slice(8)) : period === 'month' ? 12 : 4;
+        buckets = Array.from({ length: size }, (_, i) => ({
+          label: period === 'day' ? String(i + 1) : period === 'month' ? `T${i + 1}` : `Quý ${i + 1}`, total: 0, count: 0
+        }));
+        for (const r of rows) {
+          const i = period === 'day' ? Number(r.day.slice(8)) - 1
+            : period === 'month' ? Number(r.day.slice(5, 7)) - 1 : Math.floor((Number(r.day.slice(5, 7)) - 1) / 3);
+          buckets[i].total += r.total;
+          buckets[i].count += r.count;
+        }
+      }
       return {
+        period, ...(range ? { year: range.year, month: range.month } : {}), buckets,
         from, to,
         total: rows.reduce((n, r) => n + r.total, 0),
         count: rows.reduce((n, r) => n + r.count, 0),
