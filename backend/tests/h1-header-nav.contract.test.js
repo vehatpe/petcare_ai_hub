@@ -62,6 +62,20 @@ test('(a) menu chính dựng đúng nhóm/mục (tên, đường dẫn) cho cả
   assert.deepEqual(navShape(open('booking.html', null)), DEFAULT_LINKS, 'khách vãng lai giữ nguyên liên kết hiện có');
 });
 
+test('(a) đối tác spa/hotel: ẩn Liên kết bác sĩ trên menu chính, Hồ sơ cơ sở thành liên kết trực tiếp', () => {
+  for (const orgType of ['spa', 'hotel']) {
+    const shape = navShape(open('provider-dashboard.html', 'provider', { orgType }));
+    assert.deepEqual(shape, [
+      HOME,
+      { link: 'Tổng quan', href: 'provider-dashboard.html' },
+      { group: 'Vận hành', items: [['Lịch hẹn', 'provider-bookings.html'], ['Giờ làm việc', 'provider-schedule.html']] },
+      { group: 'Dịch vụ', items: [['Dịch vụ của tôi', 'provider-services.html'], ['Đánh giá', 'provider-reviews.html']] },
+      { link: 'Hồ sơ cơ sở', href: 'provider-profile.html' }
+    ], orgType);
+  }
+  assert.deepEqual(navShape(open('provider-dashboard.html', 'provider', { orgType: 'clinic' })), EXPECTED.provider, 'clinic giữ nguyên Liên kết bác sĩ');
+});
+
 test('(a) vai trò này không thấy mục của vai trò kia; không còn "Quản lý bác sĩ"', () => {
   const hrefsOf = (page) => page.$('.main-nav').querySelectorAll('a').map((a) => a.getAttribute('href'));
   const prefix = { provider: 'provider-', vet: 'vet-', admin: 'admin-' };

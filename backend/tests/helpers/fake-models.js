@@ -18,7 +18,7 @@ const { isAwaitingVet } = require('../../src/utils/vet-availability');
 const { decideBooking, etaFromAhead, fits } = require('../../src/utils/slot-budget');
 
 const {laneUsed, chooseVet, vetUsageByTime} = require('../../src/utils/booking-allocation');
-const {stayFits,nightsBetween} = require('../../src/utils/booking-stay');
+const { stayFits, hourlyStayFits, hasHourlyPetOverlap, nightsBetween } = require('../../src/utils/booking-stay');
 const {addDays: stayAddDays} = require('../../src/utils/time');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
@@ -191,7 +191,18 @@ function createFakeModels() {
     }
     return input;
   };
-  const stayRows = (serviceId,excludeId) => s.bookings.filter(o=>o.serviceId===serviceId && o.id!==excludeId && ACTIVE.includes(o.status));
+  const stayRows = (serviceId, excludeId) => s.bookings.filter((o) => o.serviceId === serviceId && o.id !== excludeId && ACTIVE.includes(o.status));
+  const hourlyStayRowsFor = (serviceId, date, excludeId) => s.bookings
+    .filter((o) => o.serviceId === serviceId && o.date === date && o.id !== excludeId && ACTIVE.includes(o.status))
+    .map((o) => ({ time: o.time, stayHours: o.stayHours || null }));
+  const hourlyPetClash = ({ petId, date, time, stayHours = null, excludeId = null, providerId, category }) => {
+    if (!petId) return false;
+    const sameDay = s.bookings
+      .filter((o) => o.petId === petId && o.date === date && o.id !== excludeId && ACTIVE.includes(o.status))
+      .filter((o) => !(o.providerId === providerId && (s.services.find((v) => v.id === o.serviceId)?.category === 'hotel') !== (category === 'hotel')))
+      .map((o) => ({ time: o.time, stayHours: o.stayHours || null }));
+    return hasHourlyPetOverlap(sameDay, time, stayHours);
+  };
   const stayClash = ({petId,date,checkoutDate,excludeId,providerId,category}) => s.bookings.some(o=>{
     if (!petId || o.petId!==petId || o.id===excludeId || !ACTIVE.includes(o.status)) return false;
     const hotel=(s.services.find(v=>v.id===o.serviceId)||{}).category==='hotel';
@@ -906,6 +917,23 @@ function createFakeModels() {
           needsReassignCount: bs.filter((b) => needsReassignOf(b, today)).length
         };
       },
+      async getRevenue(providerId, { fromDate, toDate }) {
+        const completed = s.bookings.filter((b) => b.providerId === providerId && b.status === 'completed');
+        const byDate = new Map();
+        for (const b of completed) {
+          if (b.date >= fromDate && b.date <= toDate) {
+            const cur = byDate.get(b.date) || { date: b.date, completedCount: 0, revenueVnd: 0 };
+            cur.completedCount += 1;
+            cur.revenueVnd += Number(b.priceVnd || 0);
+            byDate.set(b.date, cur);
+          }
+        }
+        return {
+          daily: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
+          allTimeCompletedCount: completed.length,
+          allTimeRevenueVnd: completed.reduce((acc, b) => acc + Number(b.priceVnd || 0), 0)
+        };
+      },
       async listServiceCategories(providerId) {
         const map = new Map();
         for (const x of s.services.filter((v) => v.providerId === providerId && v.active !== false)) {
@@ -1188,11 +1216,22 @@ function createFakeModels() {
     },
     health: {
       async listWeights(petId) {
-        return s.metrics.filter((m) => m.petId === petId).sort((a, b) => a.measuredOn.localeCompare(b.measuredOn) || a.createdAt.localeCompare(b.createdAt))
-          .map((m) => ({ id: m.id, weightKg: m.weightKg, measuredOn: m.measuredOn }));
+        return s.metrics.filter((m) => m.petId === petId && (m.metricType || 'weight') === 'weight')
+          .sort((a, b) => a.measuredOn.localeCompare(b.measuredOn) || a.createdAt.localeCompare(b.createdAt))
+          .map((m) => ({ id: m.id, weightKg: m.weightKg, measuredOn: m.measuredOn, source: m.source || 'owner' }));
       },
-      async addWeight(w) { s.metrics.push({ ...w, createdAt: tick() }); return { id: w.id, weightKg: w.weightKg, measuredOn: w.measuredOn }; },
-      async deleteWeight(petId, id) { const n = s.metrics.length; s.metrics = s.metrics.filter((m) => !(m.id === id && m.petId === petId)); return s.metrics.length < n; },
+      async addWeight(w) { s.metrics.push({ metricType: 'weight', source: 'owner', bookingId: null, ...w, createdAt: tick() }); return { id: w.id, weightKg: w.weightKg, measuredOn: w.measuredOn }; },
+      async listTemperatures(petId) {
+        return s.metrics.filter((m) => m.petId === petId && m.metricType === 'temperature')
+          .sort((a, b) => a.measuredOn.localeCompare(b.measuredOn) || a.createdAt.localeCompare(b.createdAt))
+          .map((m) => ({ id: m.id, temperatureC: m.temperatureC, measuredOn: m.measuredOn, source: m.source || 'clinic' }));
+      },
+      async addTemperature(t) { s.metrics.push({ metricType: 'temperature', source: 'clinic', bookingId: null, ...t, createdAt: tick() }); return { id: t.id, temperatureC: t.temperatureC, measuredOn: t.measuredOn }; },
+      async getWeight(petId, id) {
+        const m = s.metrics.find((x) => x.id === id && x.petId === petId && (x.metricType || 'weight') === 'weight');
+        return m ? { id: m.id, weightKg: m.weightKg, measuredOn: m.measuredOn, source: m.source || 'owner', bookingId: m.bookingId || null } : null;
+      },
+      async deleteWeight(petId, id) { const n = s.metrics.length; s.metrics = s.metrics.filter((m) => !(m.id === id && m.petId === petId && (m.metricType || 'weight') === 'weight' && (m.source || 'owner') === 'owner')); return s.metrics.length < n; },
       async listVaccinations(petId) { return clone(s.vaccs.filter(v=>v.petId===petId).map(({bookingId,...v})=>v)); },
       async listVaccinationsForOwner(o) { const ids = new Set(s.pets.filter((p) => p.ownerId === o).map((p) => p.id)); return clone(s.vaccs.filter((v) => ids.has(v.petId))); },
       async getVaccination(petId, id) { return clone(s.vaccs.find((v) => v.id === id && v.petId === petId)) || null; },
@@ -1226,7 +1265,7 @@ function createFakeModels() {
         const vet = s.users.find((u) => u.id === m.vetId);
         return { id: m.id, visitDate: m.visitDate, vetName: vet ? vet.fullName : null, subjective: m.subjective, objective: m.objective, assessment: m.assessment, plan: m.plan, nextVisitDate: m.nextVisitDate || null };
       },
-      async hasClinicalRecord(id){return s.records.some(r=>r.bookingId===id)||(s.medicalRecords||[]).some(r=>r.bookingId===id)||s.vaccs.some(v=>v.bookingId===id);},
+      async hasClinicalRecord(id){return s.records.some(r=>r.bookingId===id)||(s.medicalRecords||[]).some(r=>r.bookingId===id)||s.vaccs.some(v=>v.bookingId===id)||s.metrics.some(m=>m.bookingId===id);},
       async listDueHealthReminders({today,through,limit}) {
         const latest=new Map();
         for(const v of s.vaccs.slice().sort((a,b)=>b.administeredOn.localeCompare(a.administeredOn)||String(b.createdAt).localeCompare(String(a.createdAt)))){
@@ -1336,6 +1375,7 @@ function createFakeModels() {
       async getByOwner(id, o) { return bookingOut(s.bookings.find((b) => b.id === id && b.ownerId === o)) || null; },
       async getById(id) { return bookingOut(s.bookings.find((b) => b.id === id)) || null; },
       async stayAvailable({serviceId,date,checkoutDate,capacity,excludeId}) {return stayFits(stayRows(serviceId,excludeId),date,checkoutDate,capacity);},
+      async hourlyStayRows({ serviceId, date, excludeId = null }) { return hourlyStayRowsFor(serviceId, date, excludeId); },
       async usedBySlot(serviceId, date, excludeId = null) {
         const out = {};
         s.bookings.filter((b) => b.serviceId === serviceId && b.date === date && b.id !== excludeId).forEach((b) => {
@@ -1379,10 +1419,14 @@ function createFakeModels() {
           const svc = s.services.find((x) => x.id === b.serviceId);
           if (!svc) return { ok: false, reason: 'full' };
           const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && x.status !== 'cancelled');
-          if (live.some((x) => x.petId === b.petId) || stayClash({...b,category:svc.category})) return { ok: false, reason: 'pet_clash' };
-          const verdict = b.checkoutDate && svc.category==='hotel' ? (stayFits(stayRows(svc.id),b.date,b.checkoutDate,svc.slotCapacity)?{ok:true}:{ok:false,reason:'full'}):decideBooking(budgetInputOf({
-            svc, providerId: b.providerId, date: b.date, time: b.time, preferredVetId: b.preferredVetId, eligibleVetIds: eligibleVetIds.map((x) => String(x).toLowerCase()), slotMinutes, travelMinutes
-          }));
+          if (live.some((x) => x.petId === b.petId) || stayClash({...b,category:svc.category}) || hourlyPetClash({ ...b, category: svc.category })) return { ok: false, reason: 'pet_clash' };
+          const verdict = b.checkoutDate && svc.category === 'hotel'
+            ? (stayFits(stayRows(svc.id), b.date, b.checkoutDate, svc.slotCapacity) ? { ok: true } : { ok: false, reason: 'full' })
+            : (b.stayHours && svc.category === 'hotel'
+              ? (hourlyStayFits(hourlyStayRowsFor(svc.id, b.date), b.time, b.stayHours, svc.slotCapacity) ? { ok: true } : { ok: false, reason: 'full' })
+              : decideBooking(budgetInputOf({
+                svc, providerId: b.providerId, date: b.date, time: b.time, preferredVetId: b.preferredVetId, eligibleVetIds: eligibleVetIds.map((x) => String(x).toLowerCase()), slotMinutes, travelMinutes
+              })));
           if (!verdict.ok) return verdict;
           let vetId = null;
           if (autoAllocate && svc.category === 'medical' && !b.providerIsSample) {
@@ -1390,7 +1434,8 @@ function createFakeModels() {
             if (!chosen) return {ok:false,reason:'no_vet_capacity'};
             if (!b.preferredVetId) vetId=chosen;
           }
-          s.bookings.push({ ...clone(b), ...(vetId?{vetId}:{}), ...(b.checkoutDate?{priceVnd:svc.priceVnd*nightsBetween(b.date,b.checkoutDate)}:{}), durationMinutes: svc.durationMinutes || 30 });
+          const stayMultiplier = b.checkoutDate ? nightsBetween(b.date, b.checkoutDate) : (b.stayHours || 1);
+          s.bookings.push({ ...clone(b), ...(vetId ? { vetId } : {}), ...(b.checkoutDate || b.stayHours ? { priceVnd: svc.priceVnd * stayMultiplier } : {}), durationMinutes: svc.durationMinutes || 30 });
           const result = { ok: true, booking: bookingOut(s.bookings[s.bookings.length - 1]) };
           if (afterWrite) {
             try { await afterWrite(result, models.admin); }
@@ -1605,7 +1650,7 @@ function createFakeModels() {
         return {
           id: b.id, code: b.code, ownerId: b.ownerId, petId: b.petId || null, petName: b.petName,
           serviceId: b.serviceId, providerId: b.providerId, vetId: b.vetId || null, preferredVetId: b.preferredVetId || null,
-          priceVnd: b.priceVnd, date: b.date, time: b.time, status: b.status, category: sv ? sv.category : null,
+          priceVnd: b.priceVnd, date: b.date, time: b.time, stayHours: b.stayHours || null, checkoutDate: b.checkoutDate || null, status: b.status, category: sv ? sv.category : null,
           providerName: pr ? pr.name : null, providerIsActive: Boolean(pr && pr.isActive !== false),
           providerPhone: pr && pr.phone ? String(pr.phone).trim() || null : null,
           rootId: pr ? (pr.parentProviderId || pr.id) : b.providerId,
@@ -1640,7 +1685,7 @@ function createFakeModels() {
         };
       },
       /** Giả lập transaction + khóa hàng: mọi lần chuyển chạy tuần tự (tương đương UPDLOCK/HOLDLOCK). */
-      async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, changedAt = null, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
+      async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, changedAt = null, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
         return withVetLock('booking-transfer-global', () => inFakeTx(async () => {
           if (!(await models.schedule.acquireIntegrityLock(models.admin))) return { ok: false, reason: 'busy' };
           if (preferredVetId && !(await this.acquireVetLock(models.admin, preferredVetId))) return { ok: false, reason: 'busy' };
@@ -1651,13 +1696,17 @@ function createFakeModels() {
           if (!target) return { ok: false, reason: 'target_not_found' };
           const b = s.bookings.find((x) => x.id === bookingId);
           const live = s.bookings.filter((x) => x.id !== bookingId && x.date === date && x.time === time && x.status !== 'cancelled');
-          if (ctx.petId && (live.some((x) => x.petId === ctx.petId) || stayClash({petId:ctx.petId,date,checkoutDate,excludeId:bookingId,providerId:target.providerId,category:target.category}))) return { ok: false, reason: 'pet_clash' };
+          if (ctx.petId && (live.some((x) => x.petId === ctx.petId) || stayClash({ petId: ctx.petId, date, checkoutDate, excludeId: bookingId, providerId: target.providerId, category: target.category }) || hourlyPetClash({ petId: ctx.petId, date, time, stayHours, excludeId: bookingId, providerId: target.providerId, category: target.category }))) return { ok: false, reason: 'pet_clash' };
           const svcRow = s.services.find((x) => x.id === target.serviceId);
           const eligible = target.category === 'medical' && (!preferredVetId || autoAllocate) && eligibleVetIdsFor
             ? (await eligibleVetIdsFor({ target, tx: models.admin })).map((x) => String(x).toLowerCase()) : [];
-          const verdict = checkoutDate && target.category==='hotel' ? (stayFits(stayRows(target.serviceId,bookingId),date,checkoutDate,target.slotCapacity)?{ok:true}:{ok:false,reason:'full'}):decideBooking(budgetInputOf({
-            svc: svcRow, providerId: target.providerId, date, time, preferredVetId, eligibleVetIds: eligible, slotMinutes, travelMinutes, excludeId: bookingId
-          }));
+          const verdict = checkoutDate && target.category === 'hotel'
+            ? (stayFits(stayRows(target.serviceId, bookingId), date, checkoutDate, target.slotCapacity) ? { ok: true } : { ok: false, reason: 'full' })
+            : (stayHours && target.category === 'hotel'
+              ? (hourlyStayFits(hourlyStayRowsFor(target.serviceId, date, bookingId), time, stayHours, target.slotCapacity) ? { ok: true } : { ok: false, reason: 'full' })
+              : decideBooking(budgetInputOf({
+                svc: svcRow, providerId: target.providerId, date, time, preferredVetId, eligibleVetIds: eligible, slotMinutes, travelMinutes, excludeId: bookingId
+              })));
           if (!verdict.ok) return verdict;
           let assignedVetId=null;
           if (autoAllocate && target.category==='medical' && !target.providerIsSample) {
@@ -1674,10 +1723,13 @@ function createFakeModels() {
             s.auditLogs.length = auditLen;
             throw err;
           }
+          const nextPrice = (target.serviceId === ctx.serviceId ? Math.round(ctx.priceVnd / (ctx.checkoutDate ? nightsBetween(ctx.date, ctx.checkoutDate) : (ctx.stayHours || 1))) : target.priceVnd) * (checkoutDate ? nightsBetween(date, checkoutDate) : (stayHours || 1));
+          delete b.checkoutDate;
+          delete b.stayHours;
           Object.assign(b, {
             providerId: target.providerId, serviceId: target.serviceId, serviceName: target.serviceName,
-            providerName: `${target.providerName} (${target.providerArea})`, priceVnd: (target.serviceId===ctx.serviceId ? Math.round(ctx.priceVnd/(ctx.checkoutDate?nightsBetween(ctx.date,ctx.checkoutDate):1)) : target.priceVnd)*(checkoutDate?nightsBetween(date,checkoutDate):1),
-            date, time, ...(checkoutDate?{checkoutDate}:{}), status: 'pending', vetId: assignedVetId, preferredVetId: preferredVetId || null, confirmedAt: null,
+            providerName: `${target.providerName} (${target.providerArea})`, priceVnd: nextPrice,
+            date, time, ...(checkoutDate ? { checkoutDate } : {}), ...(stayHours ? { stayHours } : {}), status: 'pending', vetId: assignedVetId, preferredVetId: preferredVetId || null, confirmedAt: null,
             durationMinutes: target.durationMinutes || 30,
             queueEnteredAt:changedAt||tick(), reminderSentAt: null // R4: lịch chuyển chi nhánh được nhắc lại sau khi xác nhận
           });

@@ -44,6 +44,25 @@ test('health records', async (t) => {
     assert.equal((await call('DELETE', `/pets/${pet.id}/weights/${p2.data.id}`, { token })).status, 404);
   });
 
+  await t.test('clinic-recorded weight cannot be deleted by owner (409) and stays in health records', async () => {
+    const pet = await app.createPet(token, { name: 'CW', weightKg: 5 });
+    const clinicWeightId = 'c0000000-0000-4000-8000-000000000099';
+    app.testHelpers.state.metrics.push({
+      id: clinicWeightId,
+      petId: pet.id,
+      metricType: 'weight',
+      weightKg: 5.4,
+      measuredOn: '2026-06-09',
+      source: 'clinic',
+      bookingId: 'b0000000-0000-4000-8000-000000000099',
+      createdAt: '2026-06-09T09:00:00Z'
+    });
+    const delClinic = await call('DELETE', `/pets/${pet.id}/weights/${clinicWeightId}`, { token });
+    assert.equal(delClinic.status, 409);
+    const after = (await agg(pet.id)).data;
+    assert.ok(after.weights.some((w) => w.id === clinicWeightId && w.source === 'clinic'));
+  });
+
   await t.test('weight validation: range, future date, missing', async () => {
     const pet = await app.createPet(token);
     assert.equal((await call('POST', `/pets/${pet.id}/weights`, { token, body: { weightKg: 0 } })).status, 422);
