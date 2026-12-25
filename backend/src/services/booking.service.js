@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const { validation, notFound, conflict, AppError } = require('../utils/errors');
 const { validateBooking, validateHealthDeclaration, isUuid } = require('../utils/validators');
 const { TIME_SLOTS } = require('../utils/time-slots');
-const { validateStay, nightsBetween } = require('../utils/booking-stay');
+const { validateStay, validateStayHours, nightsBetween } = require('../utils/booking-stay');
 const { chooseVet } = require('../utils/booking-allocation');
 const { evaluateVaccinations } = require('../utils/health');
 const { nowInTz, isValidYmd } = require('../utils/time');
@@ -129,8 +129,10 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       const service = await models.catalog.getService(value.serviceId);
       if (!service) throw notFound('Dịch vụ đã chọn không còn khả dụng.');
 
-      const checkoutDate = validateStay(service.category, value.date, input?.checkoutDate, requireStayDates);
-      if (checkoutDate && service.priceVnd*nightsBetween(value.date,checkoutDate)>2147483647) throw validation('Tổng giá vượt giới hạn hệ thống.', {checkoutDate:'Chọn kỳ lưu trú ngắn hơn.'});
+      const checkoutDate = validateStay(service.category, value.date, input?.checkoutDate, requireStayDates, service.unit);
+      const stayHours = validateStayHours(service.category, service.unit, value.time, input?.stayHours, true);
+      if (checkoutDate && service.priceVnd * nightsBetween(value.date, checkoutDate) > 2147483647) throw validation('Tổng giá vượt giới hạn hệ thống.', { checkoutDate: 'Chọn kỳ lưu trú ngắn hơn.' });
+      if (stayHours && service.priceVnd * stayHours > 2147483647) throw validation('Tổng giá vượt giới hạn hệ thống.', { stayHours: 'Chọn số giờ ngắn hơn.' });
       // F-6: khai báo sức khỏe (bắt buộc cho grooming/hotel, bỏ qua cho medical).
       const health = validateHealthDeclaration(input || {}, service.category);
       if (Object.keys(health.errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', health.errors);
@@ -177,7 +179,8 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         providerName: `${service.providerName} (${service.providerArea})`,
         priceVnd: service.priceVnd,
         date: value.date,
-        ...(checkoutDate ? {checkoutDate} : {}),
+        ...(checkoutDate ? { checkoutDate } : {}),
+        ...(stayHours ? { stayHours } : {}),
         time: value.time,
         notes: value.notes,
         healthDeclaration: health.value.healthDeclaration,
@@ -358,6 +361,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       else if (date < now.date) errors.date = 'Không thể chuyển lịch sang ngày đã qua.';
       const time = typeof body.time === 'string' ? body.time : '';
       const checkoutDate = body.checkoutDate || null;
+      const stayHoursRaw = body.stayHours;
       if (!TIME_SLOTS.includes(time)) errors.time = 'Vui lòng chọn một khung giờ có sẵn.';
       else if (!errors.date && date === now.date && time <= now.time) errors.time = 'Khung giờ này đã qua. Vui lòng chọn giờ khác.';
       let preferredVetId = null;
@@ -397,8 +401,10 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         if (target.category !== ctx.category) {
           throw validation('Dịch vụ không tương đương.', { serviceId: 'Dịch vụ không tương đương.' });
         }
-        validateStay(target.category, date, checkoutDate, requireStayDates);
-        if (checkoutDate && target.priceVnd*nightsBetween(date,checkoutDate)>2147483647) throw validation('Tổng giá vượt giới hạn hệ thống.', {checkoutDate:'Chọn kỳ lưu trú ngắn hơn.'});
+        validateStay(target.category, date, checkoutDate, requireStayDates, target.unit);
+        const stayHours = validateStayHours(target.category, target.unit, time, stayHoursRaw, true);
+        if (checkoutDate && target.priceVnd * nightsBetween(date, checkoutDate) > 2147483647) throw validation('Tổng giá vượt giới hạn hệ thống.', { checkoutDate: 'Chọn kỳ lưu trú ngắn hơn.' });
+        if (stayHours && target.priceVnd * stayHours > 2147483647) throw validation('Tổng giá vượt giới hạn hệ thống.', { stayHours: 'Chọn số giờ ngắn hơn.' });
         if (checkoutDate) {
           const checkout = toScheduleCheck(await models.schedule.getForProvider(target.providerId, checkoutDate, tx));
           if (!TIME_SLOTS.some(t=>isSlotOpen(checkout,checkoutDate,t))) throw conflict('Cơ sở không mở cửa ngày trả thú cưng.', {checkoutDate:'Chọn ngày trả khác.'}, 'slot_closed');
@@ -432,7 +438,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         ownerId,
         toServiceId: serviceId,
         date,
-        time, checkoutDate, changedAt:clock().toISOString(),
+        time, checkoutDate, stayHours: stayHoursRaw !== undefined && stayHoursRaw !== null && stayHoursRaw !== '' ? Number(stayHoursRaw) : null, changedAt:clock().toISOString(),
         preferredVetId,
         guard,
         // Chỉ mã cơ sở (≤ 50 ký tự mỗi mã) — không ghi ghi chú, tên thú cưng hay giá.

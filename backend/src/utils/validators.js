@@ -330,6 +330,33 @@ function validatePet(input, today) {
   };
 }
 
+function parseTemperature(raw, errors) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 30 || n > 45) {
+    errors.temperatureC = 'Nhiệt độ hợp lệ từ 30 đến 45 °C.';
+    return null;
+  }
+  return Math.round(n * 100) / 100;
+}
+
+function validateVitals(input, today) {
+  const errors = {};
+  const hasWeight = input.weightKg !== undefined && input.weightKg !== null && input.weightKg !== '';
+  const hasTemp = input.temperatureC !== undefined && input.temperatureC !== null && input.temperatureC !== '';
+  if (!hasWeight && !hasTemp) {
+    errors.weightKg = 'Vui lòng nhập ít nhất cân nặng hoặc nhiệt độ.';
+  }
+  const weightKg = hasWeight ? parseWeight(input.weightKg, errors) : null;
+  const temperatureC = hasTemp ? parseTemperature(input.temperatureC, errors) : null;
+  let measuredOn = today;
+  if (input.measuredOn !== undefined && input.measuredOn !== null && input.measuredOn !== '') {
+    measuredOn = str(input.measuredOn);
+    if (!isValidYmd(measuredOn)) errors.measuredOn = 'Ngày đo chưa hợp lệ.';
+    else if (measuredOn > today) errors.measuredOn = 'Ngày đo không thể ở tương lai.';
+  }
+  return { errors, value: { weightKg, temperatureC, measuredOn } };
+}
+
 function validateWeight(input, today) {
   const errors = {};
   if (input.weightKg === undefined || input.weightKg === null || input.weightKg === '') errors.weightKg = 'Vui lòng nhập cân nặng.';
@@ -591,7 +618,7 @@ function validateServiceInput(input = {}, isUpdate = false) {
 
 module.exports = {
   EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validateResetPassword, validatePet,
-  validateWeight, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
+  validateWeight, validateVitals, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
   HEALTH_CATEGORIES, NEXT_VISIT_MAX_DAYS,
   SERVICE_CATEGORIES, SERVICE_LIMITS, getServiceOptions, validateServiceInput
 };

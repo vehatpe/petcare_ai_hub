@@ -168,6 +168,121 @@ function createProviderService({ models, config, storageService, clock = () => n
       };
     },
 
+    async getRevenue(actorUser, query = {}) {
+      assertActiveProvider(actorUser);
+      const { date: today } = nowInTz(clock(), config.timezone);
+      const curYear = Number(today.slice(0, 4));
+      const curMonth = Number(today.slice(5, 7));
+
+      const periodRaw = query.period === undefined || query.period === '' ? 'day' : String(query.period).trim().toLowerCase();
+      const errors = {};
+      if (!['day', 'month', 'quarter'].includes(periodRaw)) {
+        errors.period = 'Bộ lọc kỳ chỉ hỗ trợ: day, month hoặc quarter.';
+      }
+
+      let year = curYear;
+      if (query.year !== undefined && query.year !== '') {
+        const yText = String(query.year).trim();
+        const yNum = Number(yText);
+        if (!/^\d{4}$/.test(yText) || !Number.isInteger(yNum) || yNum < 2020 || yNum > 2100) {
+          errors.year = 'Năm không hợp lệ (2020–2100).';
+        } else {
+          year = yNum;
+        }
+      }
+
+      let month = curMonth;
+      if (periodRaw === 'day' && query.month !== undefined && query.month !== '') {
+        const mText = String(query.month).trim();
+        const mNum = Number(mText);
+        if (!/^\d{1,2}$/.test(mText) || !Number.isInteger(mNum) || mNum < 1 || mNum > 12) {
+          errors.month = 'Tháng không hợp lệ (1–12).';
+        } else {
+          month = mNum;
+        }
+      }
+
+      if (Object.keys(errors).length) {
+        throw validation('Tham số lọc doanh thu không hợp lệ.', errors);
+      }
+
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const fromDate = periodRaw === 'day' ? `${year}-${pad2(month)}-01` : `${year}-01-01`;
+      const toDate = periodRaw === 'day' ? `${year}-${pad2(month)}-${pad2(daysInMonth(year, month))}` : `${year}-12-31`;
+
+      const raw = await memberModel.getRevenue(actorUser.providerId, { fromDate, toDate });
+      const buckets = [];
+      if (periodRaw === 'day') {
+        const totalDays = daysInMonth(year, month);
+        const byDate = new Map(raw.daily.map((d) => [d.date, d]));
+        for (let day = 1; day <= totalDays; day += 1) {
+          const key = `${year}-${pad2(month)}-${pad2(day)}`;
+          const hit = byDate.get(key);
+          buckets.push({
+            key,
+            label: pad2(day),
+            fullLabel: `${pad2(day)}/${pad2(month)}/${year}`,
+            revenueVnd: hit ? hit.revenueVnd : 0,
+            completedCount: hit ? hit.completedCount : 0
+          });
+        }
+      } else if (periodRaw === 'month') {
+        const byMonth = new Map();
+        for (const d of raw.daily) {
+          const m = Number(d.date.slice(5, 7));
+          const cur = byMonth.get(m) || { revenueVnd: 0, completedCount: 0 };
+          cur.revenueVnd += d.revenueVnd;
+          cur.completedCount += d.completedCount;
+          byMonth.set(m, cur);
+        }
+        for (let m = 1; m <= 12; m += 1) {
+          const hit = byMonth.get(m);
+          buckets.push({
+            key: `${year}-${pad2(m)}`,
+            label: `T${m}`,
+            fullLabel: `Tháng ${m}/${year}`,
+            revenueVnd: hit ? hit.revenueVnd : 0,
+            completedCount: hit ? hit.completedCount : 0
+          });
+        }
+      } else {
+        const byQuarter = new Map();
+        for (const d of raw.daily) {
+          const m = Number(d.date.slice(5, 7));
+          const q = Math.floor((m - 1) / 3) + 1;
+          const cur = byQuarter.get(q) || { revenueVnd: 0, completedCount: 0 };
+          cur.revenueVnd += d.revenueVnd;
+          cur.completedCount += d.completedCount;
+          byQuarter.set(q, cur);
+        }
+        for (let q = 1; q <= 4; q += 1) {
+          const hit = byQuarter.get(q);
+          buckets.push({
+            key: `${year}-Q${q}`,
+            label: `Quý ${q}`,
+            fullLabel: `Quý ${q}/${year}`,
+            revenueVnd: hit ? hit.revenueVnd : 0,
+            completedCount: hit ? hit.completedCount : 0
+          });
+        }
+      }
+
+      const totalRevenueVnd = buckets.reduce((acc, b) => acc + b.revenueVnd, 0);
+      const completedCount = buckets.reduce((acc, b) => acc + b.completedCount, 0);
+      return {
+        period: periodRaw,
+        year,
+        ...(periodRaw === 'day' ? { month } : {}),
+        range: { from: fromDate, to: toDate },
+        totalRevenueVnd,
+        completedCount,
+        allTimeRevenueVnd: raw.allTimeRevenueVnd,
+        allTimeCompletedCount: raw.allTimeCompletedCount,
+        buckets
+      };
+    },
+
     async updateProfile(actorUser, input = {}) {
       if (actorUser.role !== 'provider') {
         throw forbidden('Chỉ đối tác (provider) mới có quyền cập nhật hồ sơ cơ sở.');

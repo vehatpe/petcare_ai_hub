@@ -169,6 +169,38 @@ module.exports = (db) => ({
     };
   },
 
+  async getRevenue(providerId, { fromDate, toDate }, runner = db) {
+    const rows = await runner.query(
+      `SELECT CONVERT(CHAR(10), BookingDate, 23) AS RevenueDate,
+              COUNT(*) AS CompletedCount,
+              COALESCE(SUM(CAST(PriceVnd AS BIGINT)), 0) AS RevenueVnd
+       FROM dbo.Bookings
+       WHERE ProviderId = @id
+         AND Status = 'completed'
+         AND BookingDate >= CAST(@fromDate AS DATE)
+         AND BookingDate <= CAST(@toDate AS DATE)
+       GROUP BY BookingDate
+       ORDER BY BookingDate`,
+      { id: [T.vstr(50), providerId], fromDate: [T.ymd, fromDate], toDate: [T.ymd, toDate] }
+    );
+    const [all] = await runner.query(
+      `SELECT COUNT(*) AS CompletedCount,
+              COALESCE(SUM(CAST(PriceVnd AS BIGINT)), 0) AS RevenueVnd
+       FROM dbo.Bookings
+       WHERE ProviderId = @id AND Status = 'completed'`,
+      { id: [T.vstr(50), providerId] }
+    );
+    return {
+      daily: rows.map((r) => ({
+        date: r.RevenueDate,
+        completedCount: Number(r.CompletedCount || 0),
+        revenueVnd: Number(r.RevenueVnd || 0)
+      })),
+      allTimeCompletedCount: Number(all?.CompletedCount || 0),
+      allTimeRevenueVnd: Number(all?.RevenueVnd || 0)
+    };
+  },
+
   async listServiceCategories(providerId, runner = db) {
     const rows = await runner.query(
       `SELECT Category, MAX(CategoryLabel) AS CategoryLabel, COUNT(*) AS Cnt

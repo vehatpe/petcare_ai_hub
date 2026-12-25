@@ -4,7 +4,7 @@ const { TIME_SLOTS } = require('../utils/time-slots');
 const { isValidYmd, nowInTz } = require('../utils/time');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability');
-const { validateStay } = require('../utils/booking-stay');
+const { validateStay, validateStayHours, isHourlyHotel, hourlyEndTime, hourlyStayFits } = require('../utils/booking-stay');
 const { chooseVet } = require('../utils/booking-allocation');
 const { slotBudget, remaining, fits } = require('../utils/slot-budget');
 
@@ -38,7 +38,7 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
       return publicService(s);
     },
 
-    async slots(serviceId, date, checkoutDate = null, excludeId = null) {
+    async slots(serviceId, date, checkoutDate = null, excludeId = null, stayHoursRaw = null) {
       const s = await models.catalog.getService(String(serviceId));
       if (!s) throw notFound('Không tìm thấy dịch vụ này.');
       const now = nowInTz(clock(), config.timezone);
@@ -52,11 +52,18 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
       const isDayOff = sched.daysOffSet.has(date);
       const note = sched.overridesMap.get(date)?.reason ?? null;
       const isHotel = s.category === 'hotel';
-      const checkout = validateStay(s.category,date,checkoutDate,config?.booking?.requireStayDates === true);
+      const hourlyHotel = isHourlyHotel(s.category, s.unit);
+      const checkout = validateStay(s.category, date, checkoutDate, config?.booking?.requireStayDates === true, s.unit);
+      const requestedHours = hourlyHotel
+        ? (validateStayHours(s.category, s.unit, null, stayHoursRaw, false) || 1)
+        : validateStayHours(s.category, s.unit, null, stayHoursRaw, false);
       let stayAvailable = true;
-      if (checkout) {
-        const outSchedule = toScheduleCheck(await models.schedule.getForProvider(s.providerId,checkout));
-        stayAvailable = TIME_SLOTS.some(t=>isSlotOpen(outSchedule,checkout,t)) && await models.bookings.stayAvailable({serviceId:s.id,date,checkoutDate:checkout,capacity:s.slotCapacity,excludeId});
+      let hourlyRows = [];
+      if (hourlyHotel) {
+        hourlyRows = await models.bookings.hourlyStayRows({ serviceId: s.id, date, excludeId });
+      } else if (checkout) {
+        const outSchedule = toScheduleCheck(await models.schedule.getForProvider(s.providerId, checkout));
+        stayAvailable = TIME_SLOTS.some((t) => isSlotOpen(outSchedule, checkout, t)) && await models.bookings.stayAvailable({ serviceId: s.id, date, checkoutDate: checkout, capacity: s.slotCapacity, excludeId });
       }
       const budget = slotBudget({ slotMinutes, capacity: s.slotCapacity });
       const strict = autoAllocate && s.category === 'medical' && !s.providerIsSample;
@@ -66,16 +73,20 @@ function createCatalogService({ models, config, clock = () => new Date() }) {
         const u = used[time] || { minutes: 0, count: 0 };
         // SLOT-B: còn bao nhiêu phút trong làn dịch vụ (hotel không tính phút: đếm theo SlotCapacity, remainingMinutes = null).
         const remainingMinutes = isHotel ? null : remaining({ usedMinutes: u.minutes, budgetMinutes: budget });
-        const isFull = isHotel ? (checkout ? !stayAvailable : u.count >= s.slotCapacity) : !fits({ usedMinutes: u.minutes, durationMinutes: s.durationMinutes, budgetMinutes: budget });
+        const hourlyOverflow = hourlyHotel && !hourlyEndTime(time, requestedHours);
+        const isFull = hourlyHotel
+          ? (!hourlyOverflow && !hourlyStayFits(hourlyRows, time, requestedHours, s.slotCapacity))
+          : (isHotel ? (checkout ? !stayAvailable : u.count >= s.slotCapacity) : !fits({ usedMinutes: u.minutes, durationMinutes: s.durationMinutes, budgetMinutes: budget }));
         const open = isSlotOpen(sched, date, time);
         let reason = null;
         if (isDayOff) reason = 'day_off';
         else if (!open) reason = 'closed';
         else if (isPast) reason = 'past';
+        else if (hourlyOverflow) reason = 'stay_overflow';
         else if (isFull) reason = 'full';
         else if (strict) {
-          const pool = await models.bookings.allocationPool({providerId:s.providerId,date,time,eligibleVetIds:eligible(activeVets,sched,date,time),slotMinutes,travelMinutes,excludeId});
-          if (!chooseVet(pool,s.durationMinutes,slotMinutes)) reason = 'full';
+          const pool = await models.bookings.allocationPool({ providerId: s.providerId, date, time, eligibleVetIds: eligible(activeVets, sched, date, time), slotMinutes, travelMinutes, excludeId });
+          if (!chooseVet(pool, s.durationMinutes, slotMinutes)) reason = 'full';
         }
         return { time, available: reason === null, reason, note, remainingMinutes };
       }));

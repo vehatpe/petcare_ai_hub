@@ -14,6 +14,12 @@ module.exports = ({ providerService }) => ({
     ok(res, data);
   }),
 
+  getRevenue: wrap(async (req, res) => {
+    const data = await providerService.getRevenue(req.user, req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    ok(res, data);
+  }),
+
   updateProfile: wrap(async (req, res) => {
     const data = await providerService.updateProfile(req.user, req.body);
     res.setHeader('Cache-Control', 'no-store');

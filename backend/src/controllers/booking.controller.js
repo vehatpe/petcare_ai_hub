@@ -12,7 +12,7 @@ module.exports = ({ bookingService, catalogService }) => ({
   rescheduleSlots: wrap(async (req,res) => {
     const options=await bookingService.rescheduleOptions(req.user.id,req.params.id);
     if (!options.transferable) throw require('../utils/errors').conflict('Lịch không còn đổi được.',undefined,'not_transferable');
-    return ok(res,await catalogService.slots(options.branches[0].services[0].id,req.query.date,req.query.checkoutDate,req.params.id));
+    return ok(res,await catalogService.slots(options.branches[0].services[0].id,req.query.date,req.query.checkoutDate,req.params.id,req.query.stayHours));
   }),
   rescheduleVets: wrap(async (req,res) => {
     const options=await bookingService.rescheduleOptions(req.user.id,req.params.id);
@@ -23,10 +23,6 @@ module.exports = ({ bookingService, catalogService }) => ({
   reschedule: wrap(async (req, res) => ok(res, await bookingService.reschedule(req.user.id, req.params.id, req.body), 'Đã đổi lịch hẹn. Cơ sở sẽ xác nhận lại.')),
   transferOptions: wrap(async (req, res) => ok(res, await bookingService.transferOptions(req.user.id, req.params.id), 'Thành công.')),
   transferBranch: wrap(async (req, res) => ok(res, await bookingService.transferBranch(req.user.id, req.params.id, req.body), 'Đã chuyển lịch hẹn sang chi nhánh mới. Chi nhánh sẽ xác nhận lại.')),
-  providerRevenue: wrap(async (req, res) => {
-    if (!req.user.providerId) throw notFound('Không tìm thấy cơ sở.');
-    return ok(res, await bookingService.revenue(req.user.providerId, req.query));
-  }),
   adminRevenue: wrap(async (req, res) => ok(res, await bookingService.revenue(null, req.query))),
   listForProvider: wrap(async (req, res) => {
     const { items, summary, meta } = await bookingService.listForProvider(req.user.providerId, req.query);

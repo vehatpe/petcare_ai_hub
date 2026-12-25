@@ -486,11 +486,11 @@ const DEFINITIONS = Object.freeze({
   [NOTIFICATION_TYPES.BOOKING_REMINDER]: BOOKING_REMINDER_DEF,
   [NOTIFICATION_TYPES.HEALTH_VACCINE_DUE]: {testOnly:false,allowed:['petId','petName','whenText'],build: p => ({
     title:'Nhắc lịch tiêm chủng',body:`${reqName(p,'petName')} · Ngày đến hạn: ${reqWhen(p,'whenText')}`,
-    linkUrl:`/pages/health-records.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
+    linkUrl:`health-records.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
   })},
   [NOTIFICATION_TYPES.HEALTH_FOLLOWUP_DUE]: {testOnly:false,allowed:['petId','petName','whenText'],build: p => ({
     title:'Nhắc lịch tái khám',body:`${reqName(p,'petName')} · Ngày tái khám: ${reqWhen(p,'whenText')}`,
-    linkUrl:`/pages/booking.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
+    linkUrl:`booking.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
   })},
   ...F6C_DEFINITIONS
 });

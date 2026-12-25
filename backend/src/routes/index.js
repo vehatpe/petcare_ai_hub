@@ -113,7 +113,6 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
   r.get('/bookings/:id/assignable-vets', provider, uuidParam('id'), c.booking.assignableVets);
 
-  r.get('/provider/revenue', provider, c.booking.providerRevenue);
   r.get('/admin/revenue', admin, c.booking.adminRevenue);
   r.get('/provider/bookings', provider, c.booking.listForProvider);
   r.get('/provider/bookings/:id/health-screening', provider, uuidParam('id'), c.booking.healthScreening);
@@ -138,6 +137,7 @@ function createRouter({ services, mw, config, models }) {
   r.delete('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.removeAbsence);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
   r.post('/vet/bookings/:id/medical-record/addenda', vet, uuidParam('id'), c.health.addAddendumForBooking);
+  r.post('/vet/bookings/:id/vitals', vet, uuidParam('id'), c.health.addVitalsForBooking);
   r.post('/vet/bookings/:id/vaccinations', vet, uuidParam('id'), c.health.addVaccinationForBooking);
 
   r.get('/dashboard/customer', customer, c.dashboard.customer);
@@ -173,6 +173,7 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/provider/profile', provider, c.provider.getProfile);
   r.get('/provider/overview', provider, c.provider.getOverview);
+  r.get('/provider/revenue', provider, c.provider.getRevenue);
   r.put('/provider/profile', provider, c.provider.updateProfile);
   r.put('/provider/profile/license-document', provider, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy phép' }), c.provider.setLicenseDocument);
   r.delete('/provider/profile/license-document', provider, c.provider.clearLicenseDocument);

@@ -232,16 +232,19 @@ function loadConfig(env = process.env) {
     },
     gemini: {
       apiKey: env.GEMINI_API_KEY || '',
-      model: env.GEMINI_MODEL || 'gemini-2.5-flash',
+      model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
       embedModel: env.GEMINI_EMBED_MODEL || 'gemini-embedding-001',
       embedDim: int(env.GEMINI_EMBED_DIM, 768),
-      timeoutMs: int(env.GEMINI_TIMEOUT_MS, 25000)
+      maxOutputTokens: int(env.GEMINI_MAX_OUTPUT_TOKENS, 32768),
+      timeoutMs: int(env.GEMINI_TIMEOUT_MS, 90000)
     },
     rag: {
       topK: int(env.RAG_TOP_K, 4),
       minScore: Number(env.RAG_MIN_SCORE || 0.6),
       cacheTtlMs: int(env.RAG_CACHE_TTL_MS, 60000),
-      requireApproved: bool(env.RAG_REQUIRE_APPROVED, false)
+      requireApproved: bool(env.RAG_REQUIRE_APPROVED, false),
+      // Hybrid: không có tài liệu khớp thì vẫn để Gemini trả lời kiến thức chung (có rào chắn). false = chỉ trả lời theo tài liệu.
+      generalFallback: bool(env.RAG_GENERAL_FALLBACK, true)
     },
     chat,
     mail,

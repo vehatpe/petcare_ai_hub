@@ -2,7 +2,7 @@
 const { T, lc, iso, isUniqueViolation, acquireVetLock } = require('./db');
 const { HELD_VET_EQ_SQL, ETA_APPLY_SQL, ETA_COLUMNS_SQL, AWAITING_VET_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
 const { decideBooking, etaFromAhead, fits } = require('../utils/slot-budget');
-const { stayFits, nightsBetween } = require('../utils/booking-stay');
+const { stayFits, hourlyStayFits, hasHourlyPetOverlap, nightsBetween } = require('../utils/booking-stay');
 const { laneUsed, chooseVet, vetUsageByTime } = require('../utils/booking-allocation');
 
 // Bản ghi chuyển MỚI NHẤT + số lần chuyển của lịch (alias bảng: bt / tcnt / lt / fp để tránh cột mơ hồ).
@@ -25,7 +25,7 @@ const mapTransferredFrom = (r) => (r.TransferFromProviderId && r.TransferToProvi
 const SELECT = `
   SELECT b.BookingId, b.BookingCode, b.UserId, b.PetId, b.ServiceId, b.ProviderId, b.VetId, b.PreferredVetId,
          b.PetName, b.ServiceName, b.ProviderLabel, b.PriceVnd,
-         CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate,
+         CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate, b.StayHours,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CancelReason,
          b.CreatedAt, p.IsSample AS ProviderIsSample, p.IsActive AS ProviderIsActive, p.Phone AS ProviderPhone,
          b.HealthDeclaration, b.HealthNotes, b.DurationMinutes,${ETA_COLUMNS_SQL},
@@ -65,6 +65,7 @@ const mapCustomer = (r) => r && ({
   date: r.BookingDate,
   time: r.BookingTime,
   ...(r.StayCheckoutDate ? {checkoutDate:r.StayCheckoutDate} : {}),
+  ...(r.StayHours ? { stayHours: Number(r.StayHours) } : {}),
   // SLOT-B: thời lượng đã chụp lúc đặt + thứ tự trong làn + giờ dự kiến có mặt (ước tính, tính khi đọc, không lưu).
   durationMinutes: Number(r.DurationMinutes) || null,
   ...etaFromAhead(r.BookingTime, r.QueueAhead, r.QueueMinutes),
@@ -103,6 +104,7 @@ const mapAdminBooking = (r) => r && ({
   date: r.BookingDate,
   time: r.BookingTime,
   ...(r.StayCheckoutDate ? {checkoutDate:r.StayCheckoutDate} : {}),
+  ...(r.StayHours ? { stayHours: Number(r.StayHours) } : {}),
   serviceName: r.ServiceName,
   priceVnd: r.PriceVnd,
   petName: r.PetName,
@@ -125,7 +127,7 @@ const mapAdminBooking = (r) => r && ({
 
 const ADMIN_SELECT = `
   SELECT b.BookingId, b.BookingCode, b.ProviderId, b.PetName, b.ServiceName, b.ProviderLabel, b.PriceVnd,
-         CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate,
+         CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate, b.StayHours,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledAt, b.CancelledBy, b.CreatedAt, b.VetId,
          CASE WHEN b.CancelledBy = 'system' THEN b.CancelReason ELSE NULL END AS SystemCancelReason,
          p.Name AS ProviderName, p.IsActive AS ProviderIsActive,
@@ -147,6 +149,7 @@ const mapProvider = (r) => r && ({
   date: r.BookingDate,
   time: r.BookingTime,
   ...(r.StayCheckoutDate ? {checkoutDate:r.StayCheckoutDate} : {}),
+  ...(r.StayHours ? { stayHours: Number(r.StayHours) } : {}),
   durationMinutes: Number(r.DurationMinutes) || null,
   ...etaFromAhead(r.BookingTime, r.QueueAhead, r.QueueMinutes),
   status: r.Status,
@@ -183,6 +186,7 @@ const mapVet = (r) => r && ({
   date: r.BookingDate,
   time: r.BookingTime,
   ...(r.StayCheckoutDate ? {checkoutDate:r.StayCheckoutDate} : {}),
+  ...(r.StayHours ? { stayHours: Number(r.StayHours) } : {}),
   durationMinutes: Number(r.DurationMinutes) || null,
   ...etaFromAhead(r.BookingTime, r.QueueAhead, r.QueueMinutes),
   status: r.Status,
@@ -198,7 +202,7 @@ const mapVet = (r) => r && ({
 const PROVIDER_SELECT = `
   SELECT b.BookingId, b.BookingCode, b.ProviderId, b.VetId, b.PreferredVetId,
          b.PetName, b.ServiceName, b.PriceVnd,
-         CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate,
+         CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate, b.StayHours,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledBy, b.CancelReason, b.CreatedAt,
          pt.Species AS PetSpecies, sv.Category AS ServiceCategory,
          b.HealthDeclaration, b.HealthNotes, b.DurationMinutes,${ETA_COLUMNS_SQL},
@@ -289,6 +293,33 @@ async function readStayRows(q, {serviceId, date, checkoutDate, excludeId = null,
        ${excludeId ? 'AND BookingId <> @self' : ''}`,
     {svc:[T.vstr(50),serviceId], start:[T.ymd,date], end:[T.ymd,checkoutDate], ...(excludeId?{self:[T.guid,excludeId]}:{})});
   return rows.map(r=>({date:r.StartDate, checkoutDate:r.EndDate}));
+}
+async function readHourlyStayRows(q, { serviceId, date, excludeId = null, lock = true }) {
+  const rows = await q.query(
+    `SELECT BookingTime, StayHours
+     FROM dbo.Bookings ${lock ? LOCK_HINT : ''}
+     WHERE ServiceId = @svc AND ${ACTIVE_STATUS_SQL()}
+       AND BookingDate = CAST(@d AS DATE)
+       ${excludeId ? 'AND BookingId <> @self' : ''}`,
+    { svc: [T.vstr(50), serviceId], d: [T.ymd, date], ...(excludeId ? { self: [T.guid, excludeId] } : {}) }
+  );
+  return rows.map((r) => ({ time: r.BookingTime, stayHours: r.StayHours ? Number(r.StayHours) : null }));
+}
+async function hasHourlyPetClash(q, { petId, date, time, stayHours = null, excludeId = null, providerId, category }) {
+  if (!petId) return false;
+  const rows = await q.query(
+    `SELECT b.BookingTime, b.StayHours
+     FROM dbo.Bookings b ${LOCK_HINT}
+     JOIN dbo.Services sv ON sv.ServiceId = b.ServiceId
+     WHERE b.PetId = @pet AND b.BookingDate = CAST(@d AS DATE) AND ${ACTIVE_STATUS_SQL('b')}${excludeId ? ' AND b.BookingId <> @self' : ''}
+       AND NOT (b.ProviderId = @prov AND ((@stay = 1 AND sv.Category <> 'hotel') OR (@stay = 0 AND sv.Category = 'hotel')))`,
+    { prov: [T.vstr(50), providerId], stay: [T.int, category === 'hotel' ? 1 : 0], pet: [T.guid, petId], d: [T.ymd, date], ...(excludeId ? { self: [T.guid, excludeId] } : {}) }
+  );
+  return hasHourlyPetOverlap(
+    rows.map((r) => ({ time: r.BookingTime, stayHours: r.StayHours ? Number(r.StayHours) : null })),
+    time,
+    stayHours
+  );
 }
 /** A pet cannot have concurrent appointments during a booked stay.
  * Legacy stays are treated as single-night for new bookings. */
@@ -399,6 +430,9 @@ module.exports = (db) => {
     async stayAvailable({serviceId,date,checkoutDate,capacity,excludeId=null}) {
       return stayFits(await readStayRows(db,{serviceId,date,checkoutDate,excludeId,lock:false}),date,checkoutDate,capacity);
     },
+    async hourlyStayRows({ serviceId, date, excludeId = null }) {
+      return readHourlyStayRows(db, { serviceId, date, excludeId, lock: false });
+    },
     async usedBySlot(serviceId, date, excludeId = null) {
       const rows = await db.query(
         `SELECT BookingTime,
@@ -486,6 +520,7 @@ module.exports = (db) => {
         date: r.BookingDate,
         time: r.BookingTime,
   ...(r.StayCheckoutDate ? {checkoutDate:r.StayCheckoutDate} : {}),
+  ...(r.StayHours ? { stayHours: Number(r.StayHours) } : {}),
         status: r.Status,
         // R4: số điện thoại CÔNG KHAI của cơ sở (chỉ loại thông báo/email nhắc lịch gửi khách mới đưa vào nội dung) và
         // số lần chuyển chi nhánh (khóa chống trùng nhắc lịch sau khi lịch được chuyển rồi xác nhận lại).
@@ -531,16 +566,19 @@ module.exports = (db) => {
           const [clash] = await tx.query(
             `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
              WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'`, p);
-          if (clash.n > 0 || await hasStayPetClash(tx,{petId:b.petId,date:b.date,checkoutDate:b.checkoutDate,providerId:b.providerId,category})) return { ok: false, reason: 'pet_clash' };
+          if (clash.n > 0 || await hasStayPetClash(tx,{petId:b.petId,date:b.date,checkoutDate:b.checkoutDate,providerId:b.providerId,category}) || await hasHourlyPetClash(tx,{petId:b.petId,date:b.date,time:b.time,stayHours:b.stayHours||null,providerId:b.providerId,category})) return { ok: false, reason: 'pet_clash' };
 
           const durationMinutes = Number(svc.DurationMinutes);
-          if (b.checkoutDate && Number(svc.PriceVnd)*nightsBetween(b.date,b.checkoutDate)>2147483647) return {ok:false,reason:'invalid_stay_price'};
+          const stayMultiplier = b.checkoutDate ? nightsBetween(b.date, b.checkoutDate) : (b.stayHours || 1);
+          if ((b.checkoutDate || b.stayHours) && Number(svc.PriceVnd) * stayMultiplier > 2147483647) return { ok: false, reason: 'invalid_stay_price' };
           const slot = { date: b.date, time: b.time, slotMinutes, travelMinutes };
           let assignedVetId = null;
           const input = { category, durationMinutes, slotMinutes, capacity: Number(svc.SlotCapacity) };
           if (category === 'hotel') {
             if (b.checkoutDate) {
               if (!stayFits(await readStayRows(tx,{serviceId:b.serviceId,date:b.date,checkoutDate:b.checkoutDate}),b.date,b.checkoutDate,input.capacity)) return {ok:false,reason:'full'};
+            } else if (b.stayHours) {
+              if (!hourlyStayFits(await readHourlyStayRows(tx,{serviceId:b.serviceId,date:b.date}),b.time,b.stayHours,input.capacity)) return {ok:false,reason:'full'};
             } else input.serviceCount = await readServiceCount(tx, { serviceId: b.serviceId, ...slot });
           } else {
             input.serviceUsedMinutes = await readServiceUsed(tx, { serviceId: b.serviceId, providerId: b.providerId, ...slot });
@@ -561,17 +599,17 @@ module.exports = (db) => {
 
           await tx.query(
             `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PreferredVetId, PetName, ServiceName, ProviderLabel,
-                                       PriceVnd, BookingDate, BookingTime, StayCheckoutDate, Notes, Status, DurationMinutes,
+                                       PriceVnd, BookingDate, BookingTime, StayCheckoutDate, StayHours, Notes, Status, DurationMinutes,
                                        HealthDeclaration, HealthNotes, HealthDeclaredAt)
-             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @assignedVetId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, CAST(@checkout AS DATE), @notes, 'pending', @dur,
+             VALUES (@id, @code, @owner, @pet, @svc, @providerId, @assignedVetId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, CAST(@checkout AS DATE), @stayHours, @notes, 'pending', @dur,
                      @healthDecl, @healthNotes, @healthAt)`,
             {
               ...p, id: [T.guid, b.id], code: [T.vstr(11), b.code], owner: [T.guid, b.ownerId],
               providerId: [T.vstr(50), b.providerId],
               preferredVetId: [T.guid, b.preferredVetId || null], assignedVetId: [T.guid, assignedVetId],
               petName: [T.str(40), b.petName],
-              svcName: [T.str(200), b.serviceName], provider: [T.str(260), b.providerName], price: [T.int, Number(svc.PriceVnd) * (b.checkoutDate ? nightsBetween(b.date,b.checkoutDate) : 1)],
-              notes: [T.str(500), b.notes], checkout: [T.ymd, b.checkoutDate || null],
+              svcName: [T.str(200), b.serviceName], provider: [T.str(260), b.providerName], price: [T.int, Number(svc.PriceVnd) * stayMultiplier],
+              notes: [T.str(500), b.notes], checkout: [T.ymd, b.checkoutDate || null], stayHours: [T.int, b.stayHours || null],
               dur: [T.int, durationMinutes],
               healthDecl: [T.bit, b.healthDeclaration ? 1 : 0],
               healthNotes: [T.str(500), b.healthDeclaration ? (b.healthNotes || null) : null],
@@ -959,11 +997,11 @@ module.exports = (db) => {
         `SELECT b.BookingId AS BookingId, b.BookingCode AS BookingCode, b.UserId AS UserId, b.PetId AS PetId,
                 b.PetName AS PetName, b.ServiceId AS ServiceId, b.ProviderId AS ProviderId, b.VetId AS VetId,
                 b.PreferredVetId AS PreferredVetId, b.PriceVnd AS PriceVnd,
-                CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime AS BookingTime, b.Status AS Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate,
+                CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime AS BookingTime, b.Status AS Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate, b.StayHours AS StayHours,
                 s.Category AS Category, cp.Name AS ProviderName, cp.IsActive AS ProviderIsActive, cp.Phone AS ProviderPhone,
                 COALESCE(cp.ParentProviderId, cp.ProviderId) AS RootId,
                 (SELECT COUNT(*) FROM dbo.Booking_Transfers bt WHERE bt.BookingId = b.BookingId) AS TransferCount,
-                CASE WHEN EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId) OR EXISTS(SELECT 1 FROM dbo.Vaccinations vc WHERE vc.BookingId=b.BookingId) THEN 1 ELSE 0 END AS HasMedicalRecord
+                CASE WHEN EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId) OR EXISTS(SELECT 1 FROM dbo.Vaccinations vc WHERE vc.BookingId=b.BookingId) OR EXISTS(SELECT 1 FROM dbo.Health_Metrics hm WHERE hm.BookingId=b.BookingId) THEN 1 ELSE 0 END AS HasMedicalRecord
          FROM dbo.Bookings b ${lock ? 'WITH (UPDLOCK, HOLDLOCK)' : ''}
          JOIN dbo.Services s ON s.ServiceId = b.ServiceId
          JOIN dbo.Providers cp ON cp.ProviderId = b.ProviderId
@@ -976,7 +1014,7 @@ module.exports = (db) => {
         id: lc(r.BookingId), code: r.BookingCode, ownerId: lc(r.UserId), petId: lc(r.PetId) || null, petName: r.PetName,
         serviceId: r.ServiceId, providerId: r.ProviderId, vetId: lc(r.VetId) || null, preferredVetId: lc(r.PreferredVetId) || null,
         priceVnd: r.PriceVnd, date: r.BookingDate, time: r.BookingTime, status: r.Status, category: r.Category,
-        checkoutDate: r.StayCheckoutDate || null, providerName: r.ProviderName, providerIsActive: Boolean(r.ProviderIsActive), rootId: r.RootId,
+        checkoutDate: r.StayCheckoutDate || null, stayHours: r.StayHours ? Number(r.StayHours) : null, providerName: r.ProviderName, providerIsActive: Boolean(r.ProviderIsActive), rootId: r.RootId,
         providerPhone: r.ProviderPhone ? String(r.ProviderPhone).trim() || null : null,
         transferCount: Number(r.TransferCount) || 0, hasMedicalRecord: Boolean(r.HasMedicalRecord)
       };
@@ -1033,7 +1071,7 @@ module.exports = (db) => {
      * cùng thứ tự với xác nhận/gán bác sĩ). Kiểm phút theo thời lượng dịch vụ ĐÍCH (loại chính lịch này); cập nhật
      * `DurationMinutes` theo dịch vụ đích. `eligibleVetIdsFor({target, tx})`: bác sĩ đủ điều kiện của cơ sở đích (khi không chọn bác sĩ).
      */
-    async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
+    async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
       try {
         return await db.transaction(async (tx) => {
           if (!(await acquireVetLock(tx, 'schedule-integrity'))) return { ok: false, reason: 'busy' };
@@ -1057,7 +1095,7 @@ module.exports = (db) => {
             const [clash] = await tx.query(
               `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
                WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled' AND BookingId <> @self`, p);
-            if (clash.n > 0 || await hasStayPetClash(tx,{petId:ctx.petId,date,checkoutDate,excludeId:bookingId,providerId:target.providerId,category:target.category})) return { ok: false, reason: 'pet_clash' };
+            if (clash.n > 0 || await hasStayPetClash(tx,{petId:ctx.petId,date,checkoutDate,excludeId:bookingId,providerId:target.providerId,category:target.category}) || await hasHourlyPetClash(tx,{petId:ctx.petId,date,time,stayHours,excludeId:bookingId,providerId:target.providerId,category:target.category})) return { ok: false, reason: 'pet_clash' };
           }
           const slot = { date, time, excludeId: bookingId, slotMinutes, travelMinutes };
           let assignedVetId = null;
@@ -1065,6 +1103,8 @@ module.exports = (db) => {
           if (target.category === 'hotel') {
             if (checkoutDate) {
               if (!stayFits(await readStayRows(tx,{serviceId:target.serviceId,date,checkoutDate,excludeId:bookingId}),date,checkoutDate,input.capacity)) return {ok:false,reason:'full'};
+            } else if (stayHours) {
+              if (!hourlyStayFits(await readHourlyStayRows(tx,{serviceId:target.serviceId,date,excludeId:bookingId}),time,stayHours,input.capacity)) return {ok:false,reason:'full'};
             } else input.serviceCount = await readServiceCount(tx, { serviceId: target.serviceId, ...slot });
           } else {
             input.serviceUsedMinutes = await readServiceUsed(tx, { serviceId: target.serviceId, providerId: target.providerId, ...slot });
@@ -1084,21 +1124,21 @@ module.exports = (db) => {
             if (!chosen) return {ok:false, reason:'no_vet_capacity'};
             if (!preferredVetId) assignedVetId = chosen;
           }
-          // Same service = reschedule: keep the booked unit price. Another branch: use its price.
+          // Same service = reschedule: keep the booked unit price (night/hour). Another branch: its price.
           const unitPrice = target.serviceId === ctx.serviceId
-            ? Math.round(ctx.priceVnd / (ctx.checkoutDate ? nightsBetween(ctx.date,ctx.checkoutDate) : 1))
+            ? Math.round(ctx.priceVnd / (ctx.checkoutDate ? nightsBetween(ctx.date, ctx.checkoutDate) : (ctx.stayHours || 1)))
             : target.priceVnd;
-          const newPrice = unitPrice * (checkoutDate ? nightsBetween(date,checkoutDate) : 1);
+          const transferPrice = unitPrice * (checkoutDate ? nightsBetween(date, checkoutDate) : (stayHours || 1));
           await tx.exec(
             `UPDATE dbo.Bookings
              SET ProviderId = @toProvider, ServiceId = @svc, ServiceName = @svcName, ProviderLabel = @label, PriceVnd = @price,
                  DurationMinutes = @dur,
-                 BookingDate = CAST(@d AS DATE), BookingTime = @t, StayCheckoutDate=CAST(@checkout AS DATE), Status = 'pending', VetId = @assignedVet, PreferredVetId = @pref,
+                 BookingDate = CAST(@d AS DATE), BookingTime = @t, StayCheckoutDate=CAST(@checkout AS DATE), StayHours=@stayHours, Status = 'pending', VetId = @assignedVet, PreferredVetId = @pref,
                  ConfirmedAt = NULL, ReminderSentAt = NULL, QueueEnteredAt=SYSUTCDATETIME(), UpdatedAt = SYSUTCDATETIME()
              WHERE BookingId = @self`,
             {
               ...p, toProvider: [T.vstr(50), target.providerId], svcName: [T.str(200), target.serviceName],
-              label: [T.str(260), `${target.providerName} (${target.providerArea})`], price: [T.int, newPrice], checkout: [T.ymd,checkoutDate],
+              label: [T.str(260), `${target.providerName} (${target.providerArea})`], price: [T.int, transferPrice], checkout: [T.ymd, checkoutDate], stayHours: [T.int, stayHours || null],
               dur: [T.int, target.durationMinutes],
               pref: [T.guid, preferredVetId || null], assignedVet: [T.guid, assignedVetId]
             }
@@ -1110,7 +1150,7 @@ module.exports = (db) => {
             {
               ...p, fromProvider: [T.vstr(50), ctx.providerId], toProvider: [T.vstr(50), target.providerId],
               fromSvc: [T.vstr(50), ctx.serviceId], fromD: [T.ymd, ctx.date], fromT: [T.vstr(5), ctx.time],
-              fromPrice: [T.int, ctx.priceVnd], price: [T.int, newPrice], checkout: [T.ymd,checkoutDate], actor: [T.guid, ownerId]
+              fromPrice: [T.int, ctx.priceVnd], price: [T.int, transferPrice], actor: [T.guid, ownerId]
             }
           );
           await audit.log({
@@ -1352,6 +1392,7 @@ module.exports = (db) => {
           date: r.BookingDate,
           time: r.BookingTime,
   ...(r.StayCheckoutDate ? {checkoutDate:r.StayCheckoutDate} : {}),
+  ...(r.StayHours ? { stayHours: Number(r.StayHours) } : {}),
           status: r.Status,
           serviceName: r.ServiceName,
           petName: r.PetName,
