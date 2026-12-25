@@ -12,18 +12,47 @@ const VACC_COLS = `v.VaccinationId, v.PetId, v.VaccineName, CONVERT(CHAR(10), v.
 module.exports = (db) => ({
   async listWeights(petId) {
     const rows = await db.query(
-      `SELECT MetricId, Value, CONVERT(CHAR(10), MeasuredOn, 23) AS MeasuredOn FROM dbo.Health_Metrics
+      `SELECT MetricId, Value, CONVERT(CHAR(10), MeasuredOn, 23) AS MeasuredOn, Source FROM dbo.Health_Metrics
        WHERE PetId = @petId AND MetricType = 'weight' ORDER BY MeasuredOn, CreatedAt`, { petId: [T.guid, petId] });
-    return rows.map((r) => ({ id: lc(r.MetricId), weightKg: Number(r.Value), measuredOn: r.MeasuredOn }));
+    return rows.map((r) => ({ id: lc(r.MetricId), weightKg: Number(r.Value), measuredOn: r.MeasuredOn, source: r.Source || 'owner' }));
   },
-  async addWeight(w) {
-    await db.query(
-      `INSERT INTO dbo.Health_Metrics (MetricId, PetId, MetricType, Value, MeasuredOn) VALUES (@id, @petId, 'weight', @v, CAST(@on AS DATE))`,
-      { id: [T.guid, w.id], petId: [T.guid, w.petId], v: [T.dec, w.weightKg], on: [T.ymd, w.measuredOn] });
+  async addWeight(w, executor = db) {
+    await executor.query(
+      `INSERT INTO dbo.Health_Metrics (MetricId, PetId, MetricType, Value, MeasuredOn, BookingId, Source)
+       VALUES (@id, @petId, 'weight', @v, CAST(@on AS DATE), @bookingId, @source)`,
+      {
+        id: [T.guid, w.id], petId: [T.guid, w.petId], v: [T.dec, w.weightKg], on: [T.ymd, w.measuredOn],
+        bookingId: [T.guid, w.bookingId || null], source: [T.vstr(6), w.source || 'owner']
+      });
     return { id: w.id, weightKg: w.weightKg, measuredOn: w.measuredOn };
   },
+  async listTemperatures(petId) {
+    const rows = await db.query(
+      `SELECT MetricId, Value, CONVERT(CHAR(10), MeasuredOn, 23) AS MeasuredOn, Source FROM dbo.Health_Metrics
+       WHERE PetId = @petId AND MetricType = 'temperature' ORDER BY MeasuredOn, CreatedAt`, { petId: [T.guid, petId] });
+    return rows.map((r) => ({ id: lc(r.MetricId), temperatureC: Number(r.Value), measuredOn: r.MeasuredOn, source: r.Source || 'clinic' }));
+  },
+  async addTemperature(t, executor = db) {
+    await executor.query(
+      `INSERT INTO dbo.Health_Metrics (MetricId, PetId, MetricType, Value, MeasuredOn, BookingId, Source)
+       VALUES (@id, @petId, 'temperature', @v, CAST(@on AS DATE), @bookingId, @source)`,
+      {
+        id: [T.guid, t.id], petId: [T.guid, t.petId], v: [T.dec, t.temperatureC], on: [T.ymd, t.measuredOn],
+        bookingId: [T.guid, t.bookingId || null], source: [T.vstr(6), t.source || 'clinic']
+      });
+    return { id: t.id, temperatureC: t.temperatureC, measuredOn: t.measuredOn };
+  },
+  async getWeight(petId, id) {
+    const r = (await db.query(
+      `SELECT MetricId, Value, CONVERT(CHAR(10), MeasuredOn, 23) AS MeasuredOn, Source, BookingId
+       FROM dbo.Health_Metrics
+       WHERE MetricId = @id AND PetId = @petId AND MetricType = 'weight'`,
+      { id: [T.guid, id], petId: [T.guid, petId] }
+    ))[0];
+    return r ? { id: lc(r.MetricId), weightKg: Number(r.Value), measuredOn: r.MeasuredOn, source: r.Source || 'owner', bookingId: lc(r.BookingId) || null } : null;
+  },
   async deleteWeight(petId, id) {
-    const r = await db.exec(`DELETE FROM dbo.Health_Metrics WHERE MetricId = @id AND PetId = @petId AND MetricType = 'weight'`,
+    const r = await db.exec(`DELETE FROM dbo.Health_Metrics WHERE MetricId = @id AND PetId = @petId AND MetricType = 'weight' AND Source = 'owner'`,
       { id: [T.guid, id], petId: [T.guid, petId] });
     return r.rowsAffected[0] > 0;
   },
@@ -58,10 +87,11 @@ module.exports = (db) => ({
     return r.rowsAffected[0] > 0;
   },
 
-  /** Both SOAP and clinic doses are clinical records; no reassignment/cancel/transfer after either. */
+  /** Both SOAP, clinic doses, and clinic vitals are clinical records; no reassignment/cancel/transfer after any. */
   async hasClinicalRecord(bookingId, tx = db) {
     const rows=await tx.query(`SELECT TOP(1) BookingId FROM dbo.Medical_Records WHERE BookingId=@id
-      UNION ALL SELECT TOP(1) BookingId FROM dbo.Vaccinations WHERE BookingId=@id`,{id:[T.guid,bookingId]});
+      UNION ALL SELECT TOP(1) BookingId FROM dbo.Vaccinations WHERE BookingId=@id
+      UNION ALL SELECT TOP(1) BookingId FROM dbo.Health_Metrics WHERE BookingId=@id`,{id:[T.guid,bookingId]});
     return rows.length>0;
   },
   /** Latest dose per pet/vaccine and latest visit per pet. Only active owners, upcoming seven days.
