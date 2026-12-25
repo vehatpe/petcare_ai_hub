@@ -222,6 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
           ${slotLineHtml(b)}
           ${b.checkoutDate?`<p class="pet-summary">Trả: ${esc(Fmt.dateLong(b.checkoutDate))} · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
+          ${b.stayHours?`<p class="pet-summary">Lưu trú trong ngày: ${esc(String(b.stayHours))} giờ · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
           ${b.needsReassign ? `<p class="pet-summary reas-note ${b.reassignReason === 'license_expired' ? 'reas-note--license-expired' : 'reas-note--absence'}">${esc(b.reassignNote || (b.reassignReason === 'license_expired' ? 'Chứng chỉ hành nghề của bác sĩ đã hết hạn' : 'Bác sĩ đã báo vắng vào thời gian này'))}</p>` : ''}
           ${transferHtml}

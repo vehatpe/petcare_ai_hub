@@ -147,7 +147,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const rows = d.weights.slice().reverse().map((w) => `
       <li><span>${esc(Fmt.dateShort(w.measuredOn))}</span><strong>${esc(Fmt.kg(w.weightKg))}</strong>
-        <button type="button" class="btn btn-ghost btn-sm" data-del-weight="${esc(w.id)}" aria-label="Xóa số đo ${esc(Fmt.kg(w.weightKg))} ngày ${esc(Fmt.dateShort(w.measuredOn))}">Xóa</button></li>`).join('');
+        ${w.source === 'clinic'
+          ? '<span class="badge badge-info">Cơ sở ghi</span>'
+          : `<button type="button" class="btn btn-ghost btn-sm" data-del-weight="${esc(w.id)}" aria-label="Xóa số đo ${esc(Fmt.kg(w.weightKg))} ngày ${esc(Fmt.dateShort(w.measuredOn))}">Xóa</button>`}</li>`).join('');
 
     return `
       <section class="health-card" aria-labelledby="hWeight">
@@ -249,9 +251,32 @@ document.addEventListener('DOMContentLoaded', () => {
     visit: { icon: '🩺', cls: 'tl-visit' }
   };
 
+  function formatTempC(c) {
+    const n = Number(c);
+    return Number.isFinite(n) ? `${n.toFixed(1).replace('.', ',')} °C` : '';
+  }
+
+  function temperatureSection(d) {
+    const temps = Array.isArray(d.temperatures) ? d.temperatures : [];
+    const latest = temps[temps.length - 1];
+    const rows = temps.slice().reverse().map((t) => `
+      <li><span>${esc(Fmt.dateShort(t.measuredOn))}</span><strong>${esc(formatTempC(t.temperatureC))}</strong>
+        <span class="badge badge-info">Cơ sở ghi</span></li>`).join('');
+    return `
+      <section class="health-card" aria-labelledby="hTemp">
+        <h2 id="hTemp">Nhiệt độ cơ thể</h2>
+        ${latest
+          ? `<p class="weight-trend-line">Lần đo gần nhất: <strong>${esc(formatTempC(latest.temperatureC))}</strong> (${esc(Fmt.dateShort(latest.measuredOn))})</p>`
+          : '<div class="empty-state"><h3>Chưa có số đo nhiệt độ</h3><p>Nhiệt độ cơ thể do bác sĩ thú y ghi nhận trong quá trình khám.</p></div>'}
+        ${rows ? `<ul class="record-list weight-list">${rows}</ul>` : ''}
+      </section>`;
+  }
+
   function timelineSection(d) {
+    const temps = Array.isArray(d.temperatures) ? d.temperatures : [];
     const events = [
       ...d.weights.map((w) => ({ date: w.measuredOn, type: 'weight', label: `Cân nặng: ${Fmt.kg(w.weightKg)}` })),
+      ...temps.map((t) => ({ date: t.measuredOn, type: 'weight', label: `Nhiệt độ: ${formatTempC(t.temperatureC)}` })),
       ...d.vaccinations.map((v) => ({ date: v.administeredOn, type: 'vax', label: `Tiêm: ${v.vaccineName}` })),
       ...d.medicalRecords.map((r) => ({ date: r.visitDate, type: 'visit', label: `Khám bệnh${r.vetName ? ` · ${r.vetName}` : ''}` }))
     ].filter((e) => e.date).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -280,7 +305,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function render(d) {
-    body.innerHTML = overviewSection(d) + timelineSection(d) + weightSection(d) + vaccineSection(d) + recordsSection(d);
+    body.innerHTML = overviewSection(d) + timelineSection(d) + weightSection(d) + temperatureSection(d) + vaccineSection(d) + recordsSection(d);
 
     body.querySelectorAll('[data-offset]').forEach((el) => el.style.setProperty('--ring-offset', el.dataset.offset));
     body.querySelector('[data-focus-weight]')?.addEventListener('click', () => document.getElementById('wKg').focus());

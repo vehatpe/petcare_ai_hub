@@ -50,7 +50,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const nextVisits = Array.isArray(d.nextVisits) ? d.nextVisits : [];
     const nextVisitFact = nextVisits.length
-      ? `<div class="today-fact nvis-fact"><h2 class="today-label">Lịch tái khám</h2><ul class="nvis-list">${nextVisits.map((nv) => `<li><a class="nvis-link" href="booking.html?pet=${encodeURIComponent(nv.petId)}">Tái khám: ${esc(nv.petName)} — ${esc(Fmt.date(nv.date))}</a></li>`).join('')}</ul></div>`
+      ? `<div class="today-fact nvis-fact"><h2 class="today-label">Lịch tái khám</h2><ul class="nvis-list">${nextVisits.map((nv) => `<li><a class="nvis-link" href="booking.html?pet=${encodeURIComponent(nv.petId)}">Tái khám: ${esc(nv.petName)} — ${esc(Fmt.dateShort(nv.date))}</a></li>`).join('')}</ul></div>`
       : '';
 
     todayEl.innerHTML = `
@@ -284,6 +284,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <p class="booking-meta">${esc(b.petName)} · ${esc(Fmt.dateLong(b.date))} lúc ${esc(b.time)}</p>
           ${etaNote(b)}
           ${b.checkoutDate?`<p class="booking-meta">Trả thú cưng: ${esc(Fmt.dateLong(b.checkoutDate))} · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
+          ${b.stayHours?`<p class="booking-meta">Lưu trú trong ngày: ${esc(String(b.stayHours))} giờ · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
           <p class="booking-meta">${esc(b.providerName)}</p>
           ${transferredNote}
           ${prefVetNote}

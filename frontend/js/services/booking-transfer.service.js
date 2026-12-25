@@ -11,7 +11,13 @@
 
   const BookingTransferService = {
     /** { transferable, reason, transferCount, maxTransfers, branches:[{providerId,name,area,services[]}] } */
-    slots(bookingId,date,checkoutDate) {return Api.get(base(bookingId)+'/reschedule-slots',{date,...(checkoutDate?{checkoutDate}:{})});},
+    slots(bookingId, date, checkoutDate = null, stayHours = null) {
+      return Api.get(base(bookingId) + '/reschedule-slots', {
+        date,
+        ...(checkoutDate ? { checkoutDate } : {}),
+        ...(stayHours ? { stayHours } : {})
+      });
+    },
     vets(bookingId,date) {return Api.get(base(bookingId)+'/reschedule-vets',{date});},
     options(bookingId, sameFacility = false) {
       return Api.get(base(bookingId) + (sameFacility ? '/reschedule-options' : '/transfer-options'));
@@ -22,9 +28,10 @@
      * Trả DTO lịch của khách (đã đổi cơ sở/dịch vụ/giá/giờ, status 'pending', kèm `transfer`).
      * Throws ApiError: err.status, err.code, err.errors.
      */
-    transfer(bookingId, { serviceId, date, time, preferredVetId, checkoutDate }, sameFacility = false) {
+    transfer(bookingId, { serviceId, date, time, preferredVetId, checkoutDate, stayHours }, sameFacility = false) {
       const body = { serviceId, date, time };
       if (checkoutDate) body.checkoutDate = checkoutDate;
+      if (stayHours) body.stayHours = Number(stayHours);
       if (preferredVetId) body.preferredVetId = preferredVetId;
       return Api.post(base(bookingId) + (sameFacility ? '/reschedule' : '/transfer-branch'), body);
     }

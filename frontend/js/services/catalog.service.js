@@ -49,8 +49,12 @@
     },
 
     /** [{ time, available }] for one service on one day (YYYY-MM-DD). Never cached: availability changes. */
-    slots(serviceId, date, checkoutDate = null) {
-      return Api.get('/services/' + encodeURIComponent(serviceId) + '/slots', { date, ...(checkoutDate ? {checkoutDate} : {}) }, { auth: false });
+    slots(serviceId, date, checkoutDate = null, stayHours = null) {
+      return Api.get('/services/' + encodeURIComponent(serviceId) + '/slots', {
+        date,
+        ...(checkoutDate ? { checkoutDate } : {}),
+        ...(stayHours ? { stayHours } : {})
+      }, { auth: false });
     },
 
     /** { vets: [{ vetId, fullName, slots: [{ time, available, reason }] }] } for one service on one day. Never cached. */

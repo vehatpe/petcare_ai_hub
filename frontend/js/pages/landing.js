@@ -189,16 +189,17 @@ document.addEventListener('DOMContentLoaded', () => {
           <a href="pages/admin-dashboard.html" class="btn btn-primary btn-sm">Tổng quan quản trị</a>
           <a href="pages/admin-partners.html" class="btn btn-outline btn-sm">Duyệt đối tác</a>`;
       } else if (user.role === 'provider') {
+        const isNonClinic = user.orgType === 'spa' || user.orgType === 'hotel';
         roleSpecificLink = `
           <a href="pages/provider-dashboard.html" class="btn btn-primary btn-lg">Tổng quan</a>
           <a href="pages/provider-services.html" class="btn btn-outline btn-lg">Dịch vụ của tôi</a>
-          <a href="pages/provider-profile.html" class="btn btn-outline btn-lg">Hồ sơ cơ sở</a>
-          <a href="pages/provider-vet-links.html" class="btn btn-outline btn-lg">Liên kết bác sĩ</a>`;
+          <a href="pages/provider-profile.html" class="btn btn-outline btn-lg">Hồ sơ cơ sở</a>${isNonClinic ? '' : `
+          <a href="pages/provider-vet-links.html" class="btn btn-outline btn-lg">Liên kết bác sĩ</a>`}`;
         pcardActionLink = `
           <a href="pages/provider-dashboard.html" class="btn btn-primary btn-sm">Tổng quan</a>
           <a href="pages/provider-services.html" class="btn btn-outline btn-sm">Dịch vụ của tôi</a>
-          <a href="pages/provider-profile.html" class="btn btn-outline btn-sm">Hồ sơ cơ sở</a>
-          <a href="pages/provider-vet-links.html" class="btn btn-outline btn-sm">Liên kết bác sĩ</a>`;
+          <a href="pages/provider-profile.html" class="btn btn-outline btn-sm">Hồ sơ cơ sở</a>${isNonClinic ? '' : `
+          <a href="pages/provider-vet-links.html" class="btn btn-outline btn-sm">Liên kết bác sĩ</a>`}`;
       } else if (user.role === 'vet' && !user.mustChangePassword) {
         roleSpecificLink = `
           <a href="pages/vet-dashboard.html" class="btn btn-primary btn-lg">Tổng quan</a>

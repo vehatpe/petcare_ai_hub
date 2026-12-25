@@ -33,6 +33,10 @@
       return `${dd}/${mm}/${d.getFullYear()}`;
     },
 
+    date(isoDate) {
+      return Fmt.dateShort(isoDate);
+    },
+
     /** ISO timestamp or YYYY-MM-DD -> "dd/mm/yyyy" (local time); invalid -> "". */
     dateOnly(value) {
       if (!value) return '';
