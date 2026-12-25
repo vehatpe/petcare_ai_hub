@@ -1457,7 +1457,7 @@ function createFakeModels() {
       async revenueRows({ providerId = null, from, to }) {
         return s.bookings.filter((b) => b.status === 'completed' && (!providerId || b.providerId === providerId)).map((b) => {
           const pr = s.providers.find((p) => p.id === b.providerId) || {};
-          const day = b.completedAt ? new Date(Date.parse(b.completedAt) + 7 * 3600000).toISOString().slice(0, 10) : b.date;
+          const day = b.date;
           return { day, providerId: b.providerId, providerName: pr.name, serviceName: b.serviceName, count: 1, total: b.priceVnd, sample: pr.isSample };
         }).filter((r) => !r.sample && r.day >= from && r.day <= to);
       },
