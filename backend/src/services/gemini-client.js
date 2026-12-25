@@ -4,7 +4,7 @@ const { aiUnavailable } = require('../utils/errors');
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
-function createGeminiClient({ apiKey, model, embedModel, embedDim, timeoutMs = 25000 }, fetchImpl = (...a) => fetch(...a)) {
+function createGeminiClient({ apiKey, model, embedModel, embedDim, maxOutputTokens = 32768, timeoutMs = 90000 }, fetchImpl = (...a) => fetch(...a)) {
   async function call(path, body) {
     if (!apiKey) throw aiUnavailable('Trợ lý AI chưa được cấu hình (thiếu GEMINI_API_KEY).');
     let res;
@@ -39,10 +39,10 @@ function createGeminiClient({ apiKey, model, embedModel, embedDim, timeoutMs = 2
       const data = await call(`models/${model}:generateContent`, {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
+        generationConfig: { temperature: 0.2, maxOutputTokens }
       });
       const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
-      const text = Array.isArray(parts) ? parts.map((p) => p.text || '').join('').trim() : '';
+      const text = Array.isArray(parts) ? parts.filter((p) => !p.thought).map((p) => p.text || '').join('').trim() : '';
       if (!text) throw aiUnavailable('Dịch vụ AI không tạo được câu trả lời (có thể bị chặn bởi bộ lọc an toàn). Vui lòng thử lại.');
       return text;
     }
