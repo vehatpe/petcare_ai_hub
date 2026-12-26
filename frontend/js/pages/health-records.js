@@ -46,7 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function ring(sum) {
     const frac = sum.total ? sum.upToDate / sum.total : 0;
     return `
-      <div class="ring" role="img" aria-label="${sum.upToDate} trên ${sum.total} loại vắc-xin còn hạn hoặc đã ghi nhận">
+      <div class="ring" role="img" aria-label="${sum.upToDate} trên ${sum.total} loại vắc-xin chưa quá hạn">
         <svg viewBox="0 0 44 44" aria-hidden="true">
           <circle class="ring-track" cx="22" cy="22" r="18"/>
           <circle class="ring-value" cx="22" cy="22" r="18" pathLength="1" data-offset="${(1 - frac).toFixed(3)}"/>
@@ -176,7 +176,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const sum = d.vaccineSummary;
     const items = d.vaccinations.map((v) => {
       const st = HealthService.VACCINE_STATUS[v.status] || HealthService.VACCINE_STATUS.recorded;
-      const origin = v.source === 'clinic' ? 'Do cơ sở ghi nhận' : 'Do bạn tự nhập, chưa được cơ sở xác nhận';
+      const origin = v.source === 'clinic' ? 'Do cơ sở ghi nhận'
+        : v.reference ? 'Do bạn tự nhập, chỉ để tham khảo. Lịch nhắc tính theo mũi cơ sở ghi nhận'
+          : 'Do bạn tự nhập, chưa được cơ sở xác nhận';
       return `
         <li class="vax-item">
           <div>
@@ -194,7 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const attention = sum.overdue + sum.dueSoon;
     const summary = sum.total
       ? `<div class="vax-summary">${ring(sum)}<div>
-           <p><strong>${sum.upToDate}</strong> trên <strong>${sum.total}</strong> loại vắc-xin còn hạn hoặc đã ghi nhận.</p>
+           <p><strong>${sum.upToDate}</strong> trên <strong>${sum.total}</strong> loại vắc-xin chưa quá hạn.</p>
            ${attention ? `<p class="vax-attn">${sum.overdue ? `${sum.overdue} quá hạn` : ''}${sum.overdue && sum.dueSoon ? ', ' : ''}${sum.dueSoon ? `${sum.dueSoon} sắp đến hạn` : ''}${sum.nextDue ? `. Gần nhất: ${esc(sum.nextDue.vaccineName)}, hạn ${esc(Fmt.dateShort(sum.nextDue.dueOn))}` : ''}.</p>` : ''}
          </div></div>`
       : '';
