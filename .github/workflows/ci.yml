@@ -16,6 +16,10 @@ jobs:
       BOOKING_REQUIRE_STAY_DATES: 'false'
       BOOKING_PROTECT_ACTIVE_PETS: 'false'
       BOOKING_DURABLE_NOTIFICATIONS: 'false'
+      BOOKING_MAX_PENDING: '100'
+      BOOKING_RATE_LIMIT_MAX: '1000'
+      RAG_REQUIRE_APPROVED: 'false'
+      RAG_GENERAL_FALLBACK: 'true'
 
     services:
       mssql:
