@@ -230,6 +230,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <div><dt>Đánh giá</dt><dd>${esc(r.assessment || '')}</dd></div>
           <div><dt>Hướng xử trí</dt><dd>${esc(r.plan || '')}</dd></div>
           ${r.nextVisitDate ? `<div><dt>Ngày tái khám</dt><dd>${esc(Fmt.dateLong(r.nextVisitDate))}</dd></div>` : ''}
+          ${r.bookingId ? `<div><dt>Đơn thuốc, xét nghiệm, tệp</dt><dd><button type="button" class="btn btn-outline btn-sm" data-visit-records="${esc(r.bookingId)}">Xem hồ sơ khám</button></dd></div>` : ''}
           ${(r.addenda || []).map((a) => `<div><dt>Đính chính (${esc(a.reason)})</dt><dd>${esc(a.content)}</dd></div>`).join('')}
         </dl>
       </li>`).join('');
@@ -402,4 +403,10 @@ document.addEventListener('DOMContentLoaded', () => {
     renderToolbar();
     load();
   }, { loading: 'Đang tải…' });
+});
+
+// Mở đơn thuốc, xét nghiệm và tệp của đúng lần khám trong bệnh án.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-visit-records]');
+  if (btn) window.BookingDocs.openRecords(btn.dataset.visitRecords);
 });

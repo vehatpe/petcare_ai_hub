@@ -294,9 +294,19 @@ document.addEventListener('DOMContentLoaded', () => {
               <span class="rev-kpi-sub">${esc(String(rev.completedCount || 0))} lịch hoàn tất</span>
             </div>
             <div class="rev-kpi">
+              <span class="rev-kpi-label">Tiền thực thu trong kỳ</span>
+              <strong class="rev-kpi-value">${esc(Fmt.vnd(rev.collectedVnd || 0))}</strong>
+              <span class="rev-kpi-sub">Theo ngày nhận tiền, đã trừ hoàn</span>
+            </div>
+            <div class="rev-kpi">
+              <span class="rev-kpi-label">Còn phải thu trong kỳ</span>
+              <strong class="rev-kpi-value">${esc(Fmt.vnd(rev.outstandingVnd || 0))}</strong>
+              <span class="rev-kpi-sub"><a href="provider-bookings.html?unpaid=1">Xem lịch chưa thu đủ</a></span>
+            </div>
+            <div class="rev-kpi">
               <span class="rev-kpi-label">Tổng doanh thu tích lũy</span>
               <strong class="rev-kpi-value" id="revAllTimeTotal">${esc(Fmt.vnd(rev.allTimeRevenueVnd || 0))}</strong>
-              <span class="rev-kpi-sub">${esc(String(rev.allTimeCompletedCount || 0))} lịch hoàn tất</span>
+              <span class="rev-kpi-sub">${esc(String(rev.allTimeCompletedCount || 0))} lịch hoàn tất · thực thu ${esc(Fmt.vnd(rev.allTimeCollectedVnd || 0))} · còn thu ${esc(Fmt.vnd(rev.allTimeOutstandingVnd || 0))}</span>
             </div>
           </div>
 

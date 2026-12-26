@@ -41,6 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (q.get('awaitingClose') === '1') { out.awaitingClose = true; out.any = true; }
     if (q.get('needsReassign') === '1') { out.needsReassign = true; out.any = true; }
     if (q.get('awaitingVet') === '1') { out.awaitingVet = true; out.any = true; }
+    if (q.get('unpaid') === '1') out.any = true;
     const date = q.get('date');
     if (isRealYmd(date)) { out.from = date; out.to = date; out.any = true; return out; }
     if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
@@ -60,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeStatus = urlFilters.status;
   let awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
   let needsReassignFilter = Boolean(urlFilters.needsReassign);
+  let unpaidFilter = new URLSearchParams(window.location.search).get('unpaid') === '1';
   let awaitingVetFilter = Boolean(urlFilters.awaitingVet);
   let screeningToken = 0;
   let activeVets = [];
@@ -99,6 +101,12 @@ document.addEventListener('DOMContentLoaded', () => {
       quickNeedsReassignBtn.textContent = `Cần điều phối (${cnt})`;
       quickNeedsReassignBtn.classList.toggle('is-active', needsReassignFilter);
       quickNeedsReassignBtn.setAttribute('aria-pressed', String(needsReassignFilter));
+    }
+    const unpaidBtn = document.getElementById('quickUnpaidBtn');
+    if (unpaidBtn) {
+      unpaidBtn.textContent = `Chưa thu đủ (${Number(s.unpaid || 0)})`;
+      unpaidBtn.classList.toggle('is-active', unpaidFilter);
+      unpaidBtn.setAttribute('aria-pressed', String(unpaidFilter));
     }
     if (quickAwaitingVetBtn) {
       // Số thật từ máy chủ (summary.awaitingVet): lịch đã xác nhận, dịch vụ y tế, chưa gắn bác sĩ.
@@ -215,6 +223,8 @@ document.addEventListener('DOMContentLoaded', () => {
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
             ${b.awaitingVet ? '<span class="badge badge-warning">Chưa có bác sĩ</span>' : ''}
+            ${b.status === 'completed' && b.priceVnd > (b.paidVnd || 0) ? '<span class="badge badge-danger">Chưa thu đủ</span>' : ''}
+            ${b.status === 'completed' && !b.invoiceIssued && b.paidVnd > 0 && b.paidVnd >= b.priceVnd ? '<span class="badge badge-warning">Chờ gửi hóa đơn</span>' : ''}
             ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : b.reassignReason === 'vet_disabled' ? 'Bác sĩ bị khóa' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
             ${b.healthDeclaration ? '<span class="badge badge-mint">Đã cam kết sức khỏe</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
@@ -282,6 +292,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const quickUnpaidBtn = document.getElementById('quickUnpaidBtn');
+  if (quickUnpaidBtn) {
+    quickUnpaidBtn.addEventListener('click', () => {
+      unpaidFilter = !unpaidFilter;
+      if (unpaidFilter) {
+        if (fromInput) fromInput.value = '';
+        if (toInput) toInput.value = '';
+      }
+      const u = new URL(window.location.href);
+      if (unpaidFilter) u.searchParams.set('unpaid', '1');
+      else u.searchParams.delete('unpaid');
+      if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
+      loadBookings(1);
+    });
+  }
+
   const quickAwaitingCloseBtn = document.getElementById('quickAwaitingCloseBtn');
   if (quickAwaitingCloseBtn) {
     quickAwaitingCloseBtn.addEventListener('click', () => {
@@ -307,6 +333,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (activeStatus) params.set('status', activeStatus);
     if (awaitingCloseFilter) params.set('awaitingClose', '1');
     if (needsReassignFilter) params.set('needsReassign', '1');
+    if (unpaidFilter) params.set('unpaid', '1');
     if (awaitingVetFilter) params.set('awaitingVet', '1');
     if (fromInput && fromInput.value) params.set('from', fromInput.value);
     if (toInput && toInput.value) params.set('to', toInput.value);
