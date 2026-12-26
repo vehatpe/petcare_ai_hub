@@ -511,6 +511,11 @@
         ${renderVitalsSection(booking, petDeleted)}
         ${renderVaccinationSection(booking, petDeleted)}
 
+        <section class="panel" aria-label="Đơn thuốc, xét nghiệm và tệp">
+          <div class="panel-header"><h2>Đơn thuốc, xét nghiệm và tệp gửi chủ nuôi</h2></div>
+          <div class="panel-body" id="bookingDocsBody"></div>
+        </section>
+
         <section class="panel" aria-label="Lịch sử tiêm chủng">
           <div class="panel-header"><h2>Lịch sử tiêm chủng</h2></div>
           <div class="panel-body" id="vaccinationHistoryBody">${renderVaccinationHistory(vaccinations)}</div>
@@ -530,6 +535,9 @@
           <div class="panel-header"><h2>Lịch sử nhiệt độ</h2></div>
           <div class="panel-body" id="temperatureHistoryBody">${renderTemperatureHistory(temperatures)}</div>
         </section>`;
+
+      const docsBody = document.getElementById("bookingDocsBody");
+      if (docsBody && window.BookingDocs) window.BookingDocs.mountRecords(docsBody, booking.id);
 
       const completeBtn = document.getElementById("completeBookingBtn");
       if (completeBtn) {

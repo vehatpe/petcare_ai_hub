@@ -710,6 +710,7 @@ document.addEventListener('DOMContentLoaded', () => {
       parts.push(`<p>Lưu trú trong ngày: <strong>${esc(String(b.stayHours))} giờ</strong>${end ? ` (dự kiến đón <strong>${esc(end)}</strong>)` : ''} · Tổng tiền: <strong>${esc(Fmt.vnd(b.priceVnd))}</strong>.</p>`);
     }
     const dur = Number(b.durationMinutes);
+    if (service && service.depositPercent > 0) parts.push(`<p>Cần đặt cọc <strong>${esc(String(service.depositPercent))}%</strong> để cơ sở xác nhận. Vào Tổng quan, chọn <strong>Thanh toán</strong> ở lịch này.</p>`);
     if (service && service.category !== 'hotel' && Number.isFinite(dur) && dur > 0) parts.push(`<p>Thời lượng: <strong>${esc(String(dur))} phút</strong>.</p>`);
     const live = b.status === 'pending' || b.status === 'confirmed';
     if (live && typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) {

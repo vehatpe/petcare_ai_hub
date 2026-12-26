@@ -279,6 +279,14 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
           </div>
 
+          <div class="form-group">
+            <label class="form-label" for="svcDeposit">Đặt cọc (% giá dịch vụ)</label>
+            <input class="form-control" id="svcDeposit" name="depositPercent" type="number" inputmode="numeric" min="0" max="100" step="1"
+              value="${esc(service?.depositPercent ?? 0)}" aria-describedby="svcDeposit-hint svcDeposit-error">
+            <p class="form-hint" id="svcDeposit-hint">0 là không cần cọc. Nếu lớn hơn 0, bạn chỉ xác nhận được lịch sau khi khách đã cọc.</p>
+            <p class="field-error" id="svcDeposit-error" hidden></p>
+          </div>
+
           <div class="form-group" id="svcDurationGroup"${currentCatId === 'hotel' ? ' hidden' : ''}>
             <label class="form-label" for="svcDuration">Thời lượng (phút) <span>*</span></label>
             <input class="form-control" id="svcDuration" name="durationMinutes" type="number" inputmode="numeric" min="${DURATION.min}" max="${DURATION.max}" step="${DURATION.step}"
@@ -345,6 +353,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    const depositInput = dlg.querySelector('#svcDeposit');
+
     // Initial snapshot to check dirty state on cancel
     const initialValues = {
       name: nameInput.value,
@@ -354,6 +364,7 @@ document.addEventListener('DOMContentLoaded', () => {
       unit: unitInput.value,
       slotCapacity: capInput.value,
       durationMinutes: durInput.value,
+      depositPercent: depositInput.value,
       description: descTextarea.value
     };
 
@@ -365,6 +376,7 @@ document.addEventListener('DOMContentLoaded', () => {
              unitInput.value !== initialValues.unit ||
              capInput.value !== initialValues.slotCapacity ||
              durInput.value !== initialValues.durationMinutes ||
+             depositInput.value !== initialValues.depositPercent ||
              descTextarea.value !== initialValues.description;
     }
 
@@ -433,6 +445,7 @@ document.addEventListener('DOMContentLoaded', () => {
         priceVnd: Number(priceInput.value),
         unit: unitInput.value.trim(),
         slotCapacity: Number(capInput.value),
+        depositPercent: Number(depositInput.value || 0),
         description: descTextarea.value.trim()
       };
 
@@ -491,6 +504,7 @@ document.addEventListener('DOMContentLoaded', () => {
             unit: 'svcUnit',
             slotCapacity: 'svcCapacity',
             durationMinutes: 'svcDuration',
+            depositPercent: 'svcDeposit',
             description: 'svcDescription'
           };
           Object.keys(err.errors).forEach((k) => {

@@ -276,6 +276,11 @@ document.addEventListener('DOMContentLoaded', () => {
       actionHtml = `<button type="button" class="btn btn-primary btn-sm" data-action="open-review" data-booking-id="${esc(b.id)}">Đánh giá dịch vụ</button>`;
     }
 
+    actionHtml += `<button type="button" class="btn btn-outline btn-sm" data-booking-payments="${esc(b.id)}">Thanh toán</button>`;
+    if (b.status === 'confirmed' || b.status === 'completed') {
+      actionHtml += `<button type="button" class="btn btn-outline btn-sm" data-booking-records="${esc(b.id)}">Hồ sơ khám</button>`;
+    }
+
     return `
       <li class="booking-item${cancelled ? ' is-cancelled' : ''}" data-booking-id="${esc(b.id)}"${skipReveal ? ' data-no-reveal' : ''}>
         <div class="booking-date" aria-hidden="true"><strong>${day}</strong><span>${month}</span></div>
@@ -525,6 +530,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   bookingListEl.addEventListener('click', async (e) => {
+    const payBtn = e.target.closest('[data-booking-payments]');
+    if (payBtn) { window.BookingDocs.openPayments(payBtn.dataset.bookingPayments, 'customer'); return; }
+    const recordsBtn = e.target.closest('[data-booking-records]');
+    if (recordsBtn) { window.BookingDocs.openRecords(recordsBtn.dataset.bookingRecords); return; }
     const moreBtn = e.target.closest('[data-action="load-more-bookings"]');
     if (moreBtn) {
       if (bookingState.loadingMore) return;

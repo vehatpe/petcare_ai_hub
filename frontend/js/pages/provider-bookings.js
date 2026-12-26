@@ -133,6 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
       btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="no-show" data-id="${esc(b.id)}">Vắng mặt</button>`);
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-action="cancel" data-id="${esc(b.id)}">Hủy lịch</button>`);
     }
+    btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="payments" data-id="${esc(b.id)}">Thanh toán</button>`);
     return btns.join(' ');
   }
 
@@ -594,7 +595,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const action = btn.dataset.action;
     const booking = bookings.find((b) => b.id === id);
 
-    if (action === 'confirm') {
+    if (action === 'payments') {
+      window.BookingDocs.openPayments(id, 'provider');
+    } else if (action === 'confirm') {
       await runAction(btn, async () => {
         const confirmed = await Api.patch(`/bookings/${encodeURIComponent(id)}/confirm`, {});
         const autoVet = confirmed && confirmed.vet && confirmed.vet.name && !(booking && booking.vet) ? confirmed.vet.name : '';
