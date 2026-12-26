@@ -210,6 +210,9 @@ async function run() {
       .input('id', sql.UniqueIdentifier, bk1.id)
       .input('d', sql.VarChar(10), yesterdayYmd)
       .query(`UPDATE dbo.Bookings SET BookingDate = CAST(@d AS DATE) WHERE BookingId = @id`);
+    // Lịch khám cần có ghi nhận khám trước khi hoàn tất (dùng mũi tiêm để bước 15 vẫn ghi được bệnh án).
+    const step6Vet = (await api('POST', '/auth/login', { body: { identifier: vetAEmail, password: 'SmokePass123!' } })).data.token;
+    await api('POST', `/vet/bookings/${bk1.id}/vaccinations`, { token: step6Vet, body: { vaccineName: 'Smoke Step 6', administeredOn: yesterdayYmd } });
     const compRes = await api('PATCH', `/bookings/${bk1.id}/complete`, { token: tokenPA });
     record('6. Complete past-slot booking', compRes.status === 200 && compRes.data.status === 'completed');
 

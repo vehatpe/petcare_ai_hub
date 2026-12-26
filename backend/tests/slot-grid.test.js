@@ -224,6 +224,7 @@ test('SLOT-0 lịch cũ ở giờ cũ vẫn xác nhận / hủy / hoàn tất / 
   const d = await mkLegacy('2026-06-25', '18:00');
   assert.equal((await w.call('PATCH', `/bookings/${d}/confirm`, { token: w.prov.token })).status, 200);
   w.row(d).date = '2026-06-09';
+  w.app.testHelpers.addClinicalRecord(d);
   const done = await w.call('PATCH', `/bookings/${d}/complete`, { token: w.prov.token });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.equal(w.row(d).status, 'completed');

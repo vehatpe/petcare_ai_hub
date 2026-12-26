@@ -245,6 +245,7 @@ function createFakeModels() {
     const held = b.vetId || b.preferredVetId || null;
     if (!held) return null;
     const vet = s.users.find((u) => u.id === held);
+    if (vet && vet.status === 'disabled') return 'vet_disabled';
     if (vet && isExpiredAt(vet.orgLicenseExpiresOn, b.date)) return 'license_expired';
     const absences = s.vetAbsences.filter((a) => a.vetId === held).map((a) => ({ from: a.from, to: a.to, mode: a.mode, slots: a.slots || [] }));
     return isVetAbsentAt(absences, b.date, b.time) ? 'absence' : null;
@@ -1411,6 +1412,10 @@ function createFakeModels() {
         };
       },
       async acquireVetLock(tx, vetId) { return fakeAcquireVetLock(tx, vetId); },
+      async countPendingByOwner(ownerId) {
+        return s.bookings.filter((b) => b.ownerId === ownerId && b.status === 'pending').length;
+      },
+
       async create(b, { vetGuard = null, scheduleGuard = null, eligibleVetIds = [], slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null } = {}) {
         // Mô phỏng CK_Bookings_HealthNotes: ghi chú chỉ tồn tại khi đã cam kết (và ≤ 500 ký tự như NVARCHAR(500)).
         if (b.healthNotes && !b.healthDeclaration) throw new Error('CHECK constraint CK_Bookings_HealthNotes violated');
@@ -2305,6 +2310,10 @@ function createFakeModels() {
 
   // ---- test-only helpers (not part of the model interface) ----
   const testHelpers = {
+    /** Ghi một bản ghi khám tối thiểu cho lịch (lịch khám phải có bệnh án mới hoàn tất được). */
+    addClinicalRecord(bookingId) {
+      s.metrics.push({ id: `clinical-${bookingId}`, bookingId: String(bookingId).toLowerCase() });
+    },
     /** R1: điều khiển/quan sát khóa bác sĩ giả (thứ tự acquire/locked/release, thời gian chờ). */
     vetLock: {
       log: vetLockLog,

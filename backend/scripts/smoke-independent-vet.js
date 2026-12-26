@@ -300,6 +300,7 @@ async function run() {
         id: [sql.UniqueIdentifier, id], code: [sql.VarChar(11), `BK-I${suffix}`.slice(0, 11)], u: [sql.UniqueIdentifier, users.cust.id], pet: [sql.UniqueIdentifier, pet1],
         sid: [sql.VarChar(50), svcB], pid: [sql.VarChar(50), pB], v: [sql.UniqueIdentifier, indep.id], d: [sql.Date, day(-2)]
       });
+      await api('POST', `/vet/bookings/${id}/medical-record`, { token: indep.token, body: { subjective: 'Smoke', objective: 'o', assessment: 'a', plan: 'p' } });
       const r = await api('PATCH', `/vet/bookings/${id}/complete`, { token: indep.token, body: {} });
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal((await q('SELECT Status FROM dbo.Bookings WHERE BookingId = @b', { b: [sql.UniqueIdentifier, id] })).recordset[0].Status, 'completed');
@@ -365,6 +366,7 @@ async function run() {
         await q('DELETE FROM dbo.AuditLog WHERE ActorUserId = @u OR TargetId = @t', { u: [sql.UniqueIdentifier, uid], t: [sql.VarChar(50), uid] });
       }
       for (const uid of [users.cust.id, users.cust2.id]) {
+        await q('DELETE FROM dbo.Medical_Records WHERE BookingId IN (SELECT BookingId FROM dbo.Bookings WHERE UserId = @u)', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Bookings WHERE UserId = @u', { u: [sql.UniqueIdentifier, uid] });
         await q('DELETE FROM dbo.Pets WHERE OwnerId = @u', { u: [sql.UniqueIdentifier, uid] });
       }

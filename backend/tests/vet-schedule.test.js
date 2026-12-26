@@ -38,7 +38,7 @@ test('utils/vet-availability: isVetSlotOpen & isBookingHoldingVet', () => {
 
 test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, confirm, assignVet, completeByVet', async () => {
   const fixedNow = new Date('2026-06-01T01:00:00.000Z'); // 08:00 giờ VN
-  const { app, state, config } = createTestApp({ clock: () => fixedNow });
+  const { app, state, config, testHelpers } = createTestApp({ clock: () => fixedNow });
   const api = (method, path, body, token) => request(app, method, `/api/v1${path}`, body, token);
   const mkProvider = (id, name, isSample = false) => ({ id, name, area: 'Quận 1', type: 'clinic', isActive: true, isSample });
   const mkService = (id, providerId, name) => ({ id, providerId, category: 'medical', categoryLabel: 'Khám & điều trị', name, priceVnd: 100000, unit: 'lượt', slotCapacity: 3, durationMinutes: 90, isSample: false, active: true });
@@ -146,6 +146,7 @@ test('B2: vet schedule, absences, public /services/:id/vets, preferredVetId, con
     serviceId: 's-b2-2', providerId: 'p-b2-2', serviceName: 'Kham 2', providerName: 'Clinic 2', priceVnd: 100000,
     date: '2026-05-31', time: '07:00', notes: null, status: 'confirmed', vetId: vet1.id, createdAt: '2026-05-30T00:00:00.000Z'
   });
+  testHelpers.addClinicalRecord(bP2.id);
   const comp = await api('PATCH', `/vet/bookings/${bP2.id}/complete`, null, tok(vet1));
   assert.equal(comp.status, 200);
   assert.equal(comp.body.data.status, 'completed');

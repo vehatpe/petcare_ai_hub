@@ -199,6 +199,7 @@ test('booking.completed (provider): khách nhận, provider không tự nhận; 
   await w.call('PATCH', `/bookings/${id2}/confirm`, w.provB1a);
   w.app.clock.current = new Date('2026-06-15T09:00:00.000Z'); // 16:00 VN, sau giờ hẹn
   const before = w.state.notifications.length;
+  w.app.testHelpers.addClinicalRecord(id);
   assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provB1a)).status, 200);
   const n = w.inbox(w.c1.user).filter((x) => x.type === 'booking.completed');
   assert.equal(n.length, 1);
@@ -221,6 +222,7 @@ test('booking.completed (bác sĩ): khách nhận, bác sĩ thực hiện không
   assert.equal((await w.call('PATCH', `/vet/bookings/${id}/complete`, w.vet1)).status, 409, 'chưa đến giờ');
   assert.equal(w.state.notifications.length, before);
   w.app.clock.current = new Date('2026-06-15T09:00:00.000Z');
+  w.app.testHelpers.addClinicalRecord(id);
   assert.equal((await w.call('PATCH', `/vet/bookings/${id}/complete`, w.vet1)).status, 200);
   assert.equal(w.inbox(w.c1.user).filter((n) => n.type === 'booking.completed').length, 1);
   assert.ok(!w.types(w.vet1).includes('booking.completed'));
