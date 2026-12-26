@@ -582,7 +582,7 @@
       const dateBlock = st.serviceId ? `
         <div class="form-group xfer-date-group">
           <label for="xferDate-${id}">${isAnyStay() ? 'Ngày đến mới' : 'Ngày hẹn mới'}</label>
-          <input type="date" id="xferDate-${id}" name="xfer-date" class="form-control xfer-date" min="${esc(Fmt.todayIso())}" value="${esc(st.date)}" data-xfer-key="date"${st.busy ? ' disabled' : ''}>
+          <input type="date" id="xferDate-${id}" name="xfer-date" class="form-control xfer-date" min="${esc(Fmt.todayIso())}" max="${esc(new Date(Date.parse(Fmt.todayIso() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10))}" value="${esc(st.date)}" data-xfer-key="date"${st.busy ? ' disabled' : ''}>
           ${fieldError(st.fieldErrors.date)}
         </div>${isStay() ? `<div class="form-group"><label for="xferCheckout-${id}">Ngày trả thú cưng (1–30 đêm)</label><input type="date" id="xferCheckout-${id}" name="xfer-checkout" class="form-control" min="${esc(nextDay())}" value="${esc(st.checkoutDate)}"${st.busy ? ' disabled' : ''}>${fieldError(st.fieldErrors.checkoutDate)}</div>` : ''}${isHourlyStay() ? `<div class="form-group"><label for="xferStayHours-${id}">Số giờ gửi trong ngày (1–12 giờ)</label><select id="xferStayHours-${id}" name="xfer-stay-hours" class="form-control"${st.busy ? ' disabled' : ''}>${stayHoursOptions}</select>${fieldError(st.fieldErrors.stayHours)}</div>` : ''}` : '';
       const ready = isReady();

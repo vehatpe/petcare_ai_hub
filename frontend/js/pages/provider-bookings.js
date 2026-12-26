@@ -214,7 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
             ${b.awaitingVet ? '<span class="badge badge-warning">Chưa có bác sĩ</span>' : ''}
-            ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
+            ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : b.reassignReason === 'vet_disabled' ? 'Bác sĩ bị khóa' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
             ${b.healthDeclaration ? '<span class="badge badge-mint">Đã cam kết sức khỏe</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>

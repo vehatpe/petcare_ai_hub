@@ -503,6 +503,7 @@
           <div class="panel-body">${renderPetProfile(pet, petDeleted, { weights, temperatures })}</div>
         </section>
 
+        ${data.historyRestricted ? '<div class="form-alert" role="status">Lịch này đã đóng quá thời hạn xem hồ sơ, nên lịch sử sức khỏe của thú cưng không còn hiển thị.</div>' : ""}
         ${renderOwnerHealthSnapshot(pet, petDeleted, { weights, temperatures, vaccinations })}
 
         ${isBookingInFuture(booking) ? '<div class="form-alert" role="status" id="vetTooEarlyNotice">Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; Ghi bệnh án và tiêm chủng sẽ mở sau giờ hẹn.</div>' : ""}

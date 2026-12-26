@@ -137,6 +137,7 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ---------- Step 3: date & time ---------- */
   const dateInput = document.getElementById('bookingDateInput');
   dateInput.min = Fmt.todayIso();
+  dateInput.max = new Date(Date.parse(Fmt.todayIso() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10);
   dateInput.value = state.date;
   const checkoutInput = document.getElementById('checkoutDateInput');
   const checkoutWrap = document.getElementById('checkoutDateWrap');
