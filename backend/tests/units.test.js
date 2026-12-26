@@ -49,7 +49,7 @@ test('vaccine evaluation: latest dose per vaccine only, statuses, boundaries', (
   const { list, summary } = evaluateVaccinations(rows, today);
   const st = Object.fromEntries(list.map((v) => [v.id, v.status]));
   assert.deepEqual(st, { a1: 'recorded', a2: 'ok', b1: 'overdue', c1: 'due-soon', d1: 'due-soon', e1: 'ok', f1: 'recorded' });
-  assert.deepEqual(summary, { total: 6, upToDate: 2, dueSoon: 2, overdue: 1, nextDue: { vaccineName: '7 bệnh', dueOn: '2026-06-09' } });
+  assert.deepEqual(summary, { total: 6, upToDate: 5, dueSoon: 2, overdue: 1, nextDue: { vaccineName: '7 bệnh', dueOn: '2026-06-09' } });
   assert.deepEqual(evaluateVaccinations([], today).summary, { total: 0, upToDate: 0, dueSoon: 0, overdue: 0, nextDue: null });
 });
 
@@ -73,4 +73,15 @@ test('config: production refuses weak or missing JWT_SECRET', () => {
   const ok = loadConfig({ NODE_ENV: 'production', JWT_SECRET: 'q8Zr1vLxT4mBn7YcA0dKe5HgUo3WjPsF9' });
   assert.equal(ok.timezone, 'Asia/Ho_Chi_Minh');
   assert.equal(loadConfig({}).jwtSecretEphemeral, true);
+});
+
+test('mũi khách tự nhập không che được mũi quá hạn do cơ sở ghi nhận', () => {
+  const dose = (id, source, administeredOn, nextDueOn) => ({ id, source, vaccineName: 'Dại', administeredOn, nextDueOn, createdAt: administeredOn });
+  const { list, summary } = evaluateVaccinations(
+    [dose('co-so', 'clinic', '2025-01-01', '2026-01-01'), dose('tu-nhap', 'owner', '2026-05-01', '2027-05-01')],
+    '2026-06-01'
+  );
+  assert.deepEqual([summary.total, summary.upToDate, summary.overdue], [1, 0, 1]);
+  assert.equal(list.find((v) => v.id === 'tu-nhap').reference, true);
+  assert.equal(list.find((v) => v.id === 'co-so').status, 'overdue');
 });

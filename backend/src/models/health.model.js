@@ -100,7 +100,7 @@ module.exports = (db) => ({
     const rows=await db.query(`
       WITH V AS (
         SELECT v.VaccinationId AS Id, v.PetId, v.NextDueOn AS DueOn,
-          ROW_NUMBER() OVER(PARTITION BY v.PetId, LOWER(LTRIM(RTRIM(v.VaccineName))) ORDER BY v.AdministeredOn DESC,v.CreatedAt DESC,v.VaccinationId DESC) rn
+          ROW_NUMBER() OVER(PARTITION BY v.PetId, LOWER(LTRIM(RTRIM(v.VaccineName))) ORDER BY CASE WHEN v.Source = 'clinic' THEN 0 ELSE 1 END,v.AdministeredOn DESC,v.CreatedAt DESC,v.VaccinationId DESC) rn
         FROM dbo.Vaccinations v
       ), M AS (
         SELECT r.RecordId AS Id,r.PetId,r.NextVisitDate AS DueOn,

@@ -1282,7 +1282,7 @@ function createFakeModels() {
       async hasClinicalRecord(id){return s.records.some(r=>r.bookingId===id)||(s.medicalRecords||[]).some(r=>r.bookingId===id)||s.vaccs.some(v=>v.bookingId===id)||s.metrics.some(m=>m.bookingId===id);},
       async listDueHealthReminders({today,through,limit}) {
         const latest=new Map();
-        for(const v of s.vaccs.slice().sort((a,b)=>b.administeredOn.localeCompare(a.administeredOn)||String(b.createdAt).localeCompare(String(a.createdAt)))){
+        for(const v of s.vaccs.slice().sort((a,b)=>(a.source==='clinic'?0:1)-(b.source==='clinic'?0:1)||b.administeredOn.localeCompare(a.administeredOn)||String(b.createdAt).localeCompare(String(a.createdAt)))){
           const key=v.petId+'|'+v.vaccineName.trim().toLowerCase();
           if (!latest.has(key)) latest.set(key,{...v,kind:'vaccine',date:v.nextDueOn});
         }

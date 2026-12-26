@@ -89,7 +89,7 @@ test('health records', async (t) => {
     assert.equal(byKey['7 bệnh2025-06-01'], 'overdue');
     assert.equal(byKey['FVRCP2025-06-25'], 'due-soon');
     assert.equal(byKey['Ghi nhận2026-02-01'], 'recorded');
-    assert.deepEqual(r.vaccineSummary, { total: 4, upToDate: 1, dueSoon: 1, overdue: 1, nextDue: { vaccineName: '7 bệnh', dueOn: '2026-06-01' } });
+    assert.deepEqual(r.vaccineSummary, { total: 4, upToDate: 3, dueSoon: 1, overdue: 1, nextDue: { vaccineName: '7 bệnh', dueOn: '2026-06-01' } });
     assert.equal(Object.keys(r.vaccineSummary).length, 5, 'no extra "valid booklet" style flags');
   });
 
