@@ -31,6 +31,8 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_RESCHEDULED: 'booking.rescheduled',
   BOOKING_VET_ASSIGNED: 'booking.vet_assigned',
   BOOKING_VET_UNASSIGNED: 'booking.vet_unassigned',
+  // Bác sĩ vừa gửi đơn thuốc / kết quả xét nghiệm / tệp cho chủ nuôi
+  BOOKING_RECORD_UPDATED: 'booking.record_updated',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
@@ -475,6 +477,10 @@ const DEFINITIONS = Object.freeze({
   [NOTIFICATION_TYPES.BOOKING_VET_UNASSIGNED]: bookingDef({
     title: 'Lịch hẹn không còn giao cho bạn',
     link: () => ({ list: true })
+  }),
+  [NOTIFICATION_TYPES.BOOKING_RECORD_UPDATED]: bookingDef({
+    title: 'Bác sĩ đã gửi hồ sơ khám',
+    link: () => ({})
   }),
   [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,
   [NOTIFICATION_TYPES.BOOKING_EXPIRED]: bookingDef({

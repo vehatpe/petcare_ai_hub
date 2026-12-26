@@ -35,7 +35,9 @@ function createRouter({ services, mw, config, models }) {
     vetLink: require('../controllers/vet-link.controller')(services.vetLinkService),
     knowledgeReview: mk('knowledge-review', services),
     vetDocument: mk('vet-document', services),
-    notification: mk('notification', services)
+    notification: mk('notification', services),
+    payment: mk('payment', services),
+    clinical: mk('clinical', services)
   };
   const { authenticate, requireRole } = mw;
   const customer = [authenticate, requireRole('customer')];
@@ -84,6 +86,16 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/pets', customer, c.pet.list);
   r.post('/pets', customer, c.pet.create);
+  // Hồ sơ khám gửi chủ nuôi: chủ lịch và bác sĩ được gắn xem; chỉ bác sĩ được gắn ghi.
+  const recordParty = [authenticate, requireRole('customer', 'vet')];
+  const vetOnly = [authenticate, requireRole('vet')];
+  r.get('/bookings/:id/records', recordParty, uuidParam('id'), c.clinical.get);
+  r.put('/bookings/:id/records/prescription', vetOnly, uuidParam('id'), c.clinical.savePrescription);
+  r.put('/bookings/:id/records/lab-results', vetOnly, uuidParam('id'), c.clinical.saveLabResults);
+  r.post('/bookings/:id/records/attachments', vetOnly, uuidParam('id'), uploadLimiter, uploadSingle('document', config, { label: 'Tệp' }), c.clinical.upload);
+  r.delete('/bookings/:id/records/attachments/:attachmentId', vetOnly, uuidParam('id'), uuidParam('attachmentId'), c.clinical.removeAttachment);
+  r.get('/bookings/:id/records/attachments/:attachmentId', recordParty, uuidParam('id'), uuidParam('attachmentId'), documentViewLimiter, c.clinical.download);
+
   r.get('/pets/:id', customer, uuidParam('id'), c.pet.get);
   r.put('/pets/:id', customer, uuidParam('id'), c.pet.update);
   r.post('/pets/:id/photo', customer, uuidParam('id'), uploadLimiter, uploadSingle('photo', config), c.pet.setPhoto);
@@ -99,6 +111,10 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/bookings', customer, c.booking.list);
   r.post('/bookings', customer, bookingLimiter, c.booking.create);
+  const bookingParty = [authenticate, requireRole('customer', 'provider')];
+  r.get('/bookings/:id/payments', bookingParty, uuidParam('id'), c.payment.summary);
+  r.post('/bookings/:id/payments', customer, uuidParam('id'), c.payment.payOnline);
+  r.post('/bookings/:id/payments/cash', provider, uuidParam('id'), c.payment.recordCash);
   r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
   r.get('/bookings/:id/reschedule-slots', customer, uuidParam('id'), c.booking.rescheduleSlots);
   r.get('/bookings/:id/reschedule-vets', customer, uuidParam('id'), c.booking.rescheduleVets);

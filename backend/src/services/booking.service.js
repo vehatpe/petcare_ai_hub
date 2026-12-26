@@ -60,7 +60,7 @@ function newCode() {
   return s;
 }
 
-function createBookingService({ models, config, clock = () => new Date(), notificationService, logger = null, mailer = null }) {
+function createBookingService({ paymentService = null, models, config, clock = () => new Date(), notificationService, logger = null, mailer = null }) {
   // F6-B: thông báo là ghi nhận phụ. Thiếu service (test cũ không truyền) -> no-op, không làm vỡ gì.
   const notifier = notificationService && typeof notificationService.notify === 'function' ? notificationService : null;
   const safeMail = createSafeMail({ mailer, logger });
@@ -226,6 +226,12 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
     },
 
     async cancel(actor, id, input = {}) {
+      const result = await this._cancel(actor, id, input);
+      await paymentService?.settleQuietly(id);
+      return result;
+    },
+
+    async _cancel(actor, id, input = {}) {
       if (actor && typeof actor === 'object' && actor.role === 'provider') {
         return this.cancelByProvider(actor.providerId, actor.id, id, input);
       }
@@ -852,6 +858,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         actorUserId,
         id,
         to: 'confirmed',
+        checkRecord: async (_b, tx) => { await paymentService?.assertDepositPaid(id, tx); },
         action: 'booking_confirm',
         checkTiming: async (b, tx) => {
           if (expiryReason(b, clock(), expiryPolicy)) throw conflict('Lịch đã quá hạn xác nhận.', undefined, 'booking_expired');
@@ -919,6 +926,12 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
     },
 
     async completeByProvider(providerId, actorUserId, id) {
+      const result = await this._completeByProvider(providerId, actorUserId, id);
+      await paymentService?.settleQuietly(id);
+      return result;
+    },
+
+    async _completeByProvider(providerId, actorUserId, id) {
       return this._transitionProvider({
         providerId,
         actorUserId,
@@ -994,6 +1007,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         }
       }
       if (!durableNotifications) for (const id of expiredIds) await this._emitExpired(id);
+      for (const id of expiredIds) await paymentService?.settleQuietly(id);
       return result;
     },
 
@@ -1035,6 +1049,12 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
     },
 
     async completeByVet(vetUser, id) {
+      const result = await this._completeByVet(vetUser, id);
+      await paymentService?.settleQuietly(id);
+      return result;
+    },
+
+    async _completeByVet(vetUser, id) {
       const completedAt = clock().toISOString();
       await models.transaction(async (tx) => {
         if (!(await models.schedule.acquireIntegrityLock(tx))) throw busyRetry();
@@ -1070,6 +1090,12 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
     },
 
     async noShowByProvider(providerId, actorUserId, id) {
+      const result = await this._noShowByProvider(providerId, actorUserId, id);
+      await paymentService?.settleQuietly(id);
+      return result;
+    },
+
+    async _noShowByProvider(providerId, actorUserId, id) {
       return this._transitionProvider({
         providerId,
         actorUserId,
@@ -1087,6 +1113,12 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
     },
 
     async cancelByProvider(providerId, actorUserId, id, input = {}) {
+      const result = await this._cancelByProvider(providerId, actorUserId, id, input);
+      await paymentService?.settleQuietly(id);
+      return result;
+    },
+
+    async _cancelByProvider(providerId, actorUserId, id, input = {}) {
       if (!input || typeof input.reason !== 'string') {
         throw validation('Vui lòng nhập lý do hủy (3–300 ký tự).', { reason: 'Vui lòng nhập lý do hủy (3–300 ký tự).' });
       }

@@ -607,9 +607,9 @@ module.exports = (db) => {
           await tx.query(
             `INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PreferredVetId, PetName, ServiceName, ProviderLabel,
                                        PriceVnd, BookingDate, BookingTime, StayCheckoutDate, StayHours, Notes, Status, DurationMinutes,
-                                       HealthDeclaration, HealthNotes, HealthDeclaredAt)
+                                       HealthDeclaration, HealthNotes, HealthDeclaredAt, DepositVnd)
              VALUES (@id, @code, @owner, @pet, @svc, @providerId, @assignedVetId, @preferredVetId, @petName, @svcName, @provider, @price, CAST(@d AS DATE), @t, CAST(@checkout AS DATE), @stayHours, @notes, 'pending', @dur,
-                     @healthDecl, @healthNotes, @healthAt)`,
+                     @healthDecl, @healthNotes, @healthAt, ISNULL((SELECT CAST(ROUND(@price * sd.DepositPercent / 100.0, 0) AS INT) FROM dbo.Services sd WHERE sd.ServiceId = @svc AND sd.IsSample = 0), 0))`,
             {
               ...p, id: [T.guid, b.id], code: [T.vstr(11), b.code], owner: [T.guid, b.ownerId],
               providerId: [T.vstr(50), b.providerId],
@@ -1141,6 +1141,7 @@ module.exports = (db) => {
              SET ProviderId = @toProvider, ServiceId = @svc, ServiceName = @svcName, ProviderLabel = @label, PriceVnd = @price,
                  DurationMinutes = @dur,
                  BookingDate = CAST(@d AS DATE), BookingTime = @t, StayCheckoutDate=CAST(@checkout AS DATE), StayHours=@stayHours, Status = 'pending', VetId = @assignedVet, PreferredVetId = @pref,
+                 DepositVnd = ISNULL((SELECT CAST(ROUND(@price * sd.DepositPercent / 100.0, 0) AS INT) FROM dbo.Services sd WHERE sd.ServiceId = @svc AND sd.IsSample = 0), 0),
                  ConfirmedAt = NULL, ReminderSentAt = NULL, QueueEnteredAt=SYSUTCDATETIME(), UpdatedAt = SYSUTCDATETIME()
              WHERE BookingId = @self`,
             {

@@ -26,7 +26,9 @@ async function createSqlModels(dbConfig) {
     knowledge: require('./knowledge.model')(db),
     chat: require('./chat.model')(db),
     audit: require('./audit.model')(db),
+    payments: require('./payment.model')(db),
     notifications: require('./notification.model')(db),
+    clinical: require('./clinical.model')(db),
     passwordResets: require('./password-reset.model')(db),
     transaction: db.transaction,
     async ping() {

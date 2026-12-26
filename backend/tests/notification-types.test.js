@@ -110,13 +110,14 @@ test("NOTIFICATION_TYPES và DEFINITIONS bị đóng băng; mỗi loại đều 
   }
 });
 
-test("2 loại system.* là testOnly; đúng 9 loại booking.* (gồm đổi lịch) và không loại nào là testOnly", () => {
+test("2 loại system.* là testOnly; đúng 10 loại booking.* (gồm đổi lịch) và không loại nào là testOnly", () => {
   assert.deepEqual(BOOKING_TYPES.sort(), [
     "booking.cancelled_by_customer",
     "booking.cancelled_by_provider",
     "booking.completed",
     "booking.confirmed",
     "booking.created",
+    "booking.record_updated",
     "booking.rescheduled",
     "booking.transferred",
     "booking.vet_assigned",
@@ -178,6 +179,7 @@ test("booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ �
   const titles = {
     "booking.created": "Có lịch hẹn mới",
     "booking.confirmed": "Lịch hẹn đã được xác nhận",
+    "booking.record_updated": "Bác sĩ đã gửi hồ sơ khám",
     "booking.cancelled_by_customer": "Khách đã hủy lịch hẹn",
     "booking.cancelled_by_provider": "Cơ sở đã hủy lịch hẹn",
     "booking.completed": "Lịch hẹn đã hoàn tất — đánh giá dịch vụ",

@@ -599,6 +599,14 @@ function validateServiceInput(input = {}, isUpdate = false) {
     value.slotCapacity = 3;
   }
 
+  // depositPercent: % đặt cọc, số nguyên 0-100 (thiếu khi tạo → 0).
+  if (input.depositPercent !== undefined) {
+    const pct = Number(input.depositPercent);
+    if (!Number.isInteger(pct) || pct < 0 || pct > 100 || input.depositPercent === null || input.depositPercent === '') {
+      errors.depositPercent = 'Tỷ lệ đặt cọc phải là số nguyên từ 0 đến 100.';
+    } else value.depositPercent = pct;
+  }
+
   // durationMinutes (SLOT-A): số nguyên 5-90, bội của 5; thiếu khi tạo → 30. Hotel không dùng nhưng vẫn lưu.
   if (input.durationMinutes !== undefined) {
     const rawDur = typeof input.durationMinutes === 'string' ? Number(input.durationMinutes.trim() === '' ? NaN : input.durationMinutes) : Number(input.durationMinutes);

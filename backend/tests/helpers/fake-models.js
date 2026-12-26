@@ -23,7 +23,7 @@ const {addDays: stayAddDays} = require('../../src/utils/time');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], payments: [], clinical: {}, attachments: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -527,6 +527,9 @@ function createFakeModels() {
           metrics: clone(s.metrics),
           vaccs: clone(s.vaccs),
           records: clone(s.records),
+          payments: clone(s.payments),
+          clinical: clone(s.clinical),
+          attachments: clone(s.attachments),
           bookings: clone(s.bookings),
           transfers: clone(s.transfers),
           reviews: clone(s.reviews),
@@ -571,6 +574,9 @@ function createFakeModels() {
           s.chatSessions.length = 0; s.chatSessions.push(...snapshot.chatSessions);
           s.chatMessages.length = 0; s.chatMessages.push(...snapshot.chatMessages);
           s.auditLogs.length = 0; s.auditLogs.push(...snapshot.auditLogs);
+          s.payments.length = 0; s.payments.push(...snapshot.payments);
+          s.clinical = snapshot.clinical;
+          s.attachments.length = 0; s.attachments.push(...snapshot.attachments);
           // Các model giả có thể gán lại mảng (vd. saveVetSchedule) nên khôi phục bằng phép gán.
           s.vetFacilities = snapshot.vetFacilities;
           s.vetSchedules = snapshot.vetSchedules;
@@ -1042,6 +1048,7 @@ function createFakeModels() {
           unit: x.unit,
           slotCapacity: x.slotCapacity,
           durationMinutes: x.durationMinutes || 30,
+          depositPercent: x.depositPercent || 0,
           isActive: x.active !== false,
           isSample: Boolean(x.isSample),
           createdAt: x.createdAt
@@ -1069,6 +1076,7 @@ function createFakeModels() {
           unit: x.unit,
           slotCapacity: x.slotCapacity,
           durationMinutes: x.durationMinutes || 30,
+          depositPercent: x.depositPercent || 0,
           isActive: x.active !== false,
           isSample: Boolean(x.isSample),
           createdAt: x.createdAt
@@ -1098,6 +1106,7 @@ function createFakeModels() {
           unit: service.unit,
           slotCapacity: service.slotCapacity,
           durationMinutes: service.durationMinutes || 30,
+          depositPercent: service.depositPercent || 0,
           active: Boolean(service.isActive),
           isSample: Boolean(service.isSample),
           createdAt: service.createdAt instanceof Date ? service.createdAt.toISOString() : service.createdAt || tick()
@@ -1114,6 +1123,7 @@ function createFakeModels() {
           x.unit = fields.unit;
           x.slotCapacity = fields.slotCapacity;
           if (fields.durationMinutes !== undefined) x.durationMinutes = fields.durationMinutes;
+          if (fields.depositPercent !== undefined) x.depositPercent = fields.depositPercent;
         }
       },
       async setServiceActive(tx, serviceId, isActive) {
@@ -1345,6 +1355,38 @@ function createFakeModels() {
         return { summary: { avg, count: total }, items, total };
       }
     },
+    clinical: {
+      async listPrescription(id) { return clone((s.clinical[id] || {}).prescription || []); },
+      async listLabResults(id) { return clone((s.clinical[id] || {}).labResults || []); },
+      async replacePrescription(_tx, id, _vetId, items) { (s.clinical[id] ||= {}).prescription = clone(items); },
+      async replaceLabResults(_tx, id, _vetId, results) { (s.clinical[id] ||= {}).labResults = clone(results); },
+      async listAttachments(id) { return clone(s.attachments.filter((a) => a.bookingId === id)); },
+      async getAttachment(id, aid) { return clone(s.attachments.find((a) => a.bookingId === id && a.id === aid) || null); },
+      async addAttachment(_tx, a) { s.attachments.push(clone(a)); },
+      async removeAttachment(_tx, aid) { const i = s.attachments.findIndex((a) => a.id === aid); if (i >= 0) s.attachments.splice(i, 1); }
+    },
+    payments: {
+      async context(bookingId) {
+        const b = s.bookings.find((x) => x.id === String(bookingId).toLowerCase());
+        if (!b) return null;
+        const u = s.users.find((x) => x.id === b.ownerId);
+        return {
+          id: b.id, code: b.code, ownerId: b.ownerId, providerId: b.providerId, status: b.status,
+          priceVnd: b.priceVnd, depositVnd: b.depositVnd || 0, date: b.date, time: b.time,
+          cancelledBy: b.cancelledBy || null, cancelledAt: b.cancelledAt || null, confirmedAt: b.confirmedAt || null,
+          serviceName: b.serviceName, providerName: b.providerName, petName: b.petName, customerName: u?.fullName || null
+        };
+      },
+      async list(bookingId) {
+        return clone(s.payments.filter((p) => p.bookingId === String(bookingId).toLowerCase())).map(({ bookingId: _b, ...p }) => p);
+      },
+      async insert(p) {
+        const bookingId = String(p.bookingId).toLowerCase();
+        if (p.kind === 'refund' && s.payments.some((x) => x.bookingId === bookingId && x.kind === 'refund')) throw new Error('UX_Payments_OneRefund');
+        s.payments.push({ id: `pay-${s.payments.length + 1}`, bookingId, kind: p.kind, method: p.method, amountVnd: p.amountVnd, createdAt: p.createdAt });
+      }
+    },
+
     bookings: {
       async listByOwner(o, { scope = 'all', petId = null, today = '0000-00-00', time = '00:00', offset = 0, limit = 20 } = {}) {
         const isUp = (b) => (b.status === 'pending' || b.status === 'confirmed') && ((b.checkoutDate && b.checkoutDate >= today) || b.date > today || (b.date === today && b.time >= time));
@@ -1441,6 +1483,8 @@ function createFakeModels() {
           }
           const stayMultiplier = b.checkoutDate ? nightsBetween(b.date, b.checkoutDate) : (b.stayHours || 1);
           s.bookings.push({ ...clone(b), ...(vetId ? { vetId } : {}), ...(b.checkoutDate || b.stayHours ? { priceVnd: svc.priceVnd * stayMultiplier } : {}), durationMinutes: svc.durationMinutes || 30 });
+          const added = s.bookings[s.bookings.length - 1];
+          added.depositVnd = svc.isSample ? 0 : Math.round((added.priceVnd || 0) * (svc.depositPercent || 0) / 100);
           const result = { ok: true, booking: bookingOut(s.bookings[s.bookings.length - 1]) };
           if (afterWrite) {
             try { await afterWrite(result, models.admin); }
@@ -1684,7 +1728,7 @@ function createFakeModels() {
         if (!p) return null;
         return {
           serviceId: sv.id, serviceName: sv.name, category: sv.category, priceVnd: sv.priceVnd, unit:sv.unit,
-          slotCapacity: sv.slotCapacity, durationMinutes: sv.durationMinutes || 30, serviceIsActive: sv.isActive !== false, serviceIsSample: Boolean(sv.isSample),
+          slotCapacity: sv.slotCapacity, durationMinutes: sv.durationMinutes || 30, depositPercent: sv.depositPercent || 0, serviceIsActive: sv.isActive !== false, serviceIsSample: Boolean(sv.isSample),
           providerId: p.id, providerName: p.name, providerArea: p.area || '',
           providerIsActive: p.isActive !== false, providerIsSample: Boolean(p.isSample), rootId: p.parentProviderId || p.id
         };
@@ -1731,6 +1775,7 @@ function createFakeModels() {
           const nextPrice = (target.serviceId === ctx.serviceId ? Math.round(ctx.priceVnd / (ctx.checkoutDate ? nightsBetween(ctx.date, ctx.checkoutDate) : (ctx.stayHours || 1))) : target.priceVnd) * (checkoutDate ? nightsBetween(date, checkoutDate) : (stayHours || 1));
           delete b.checkoutDate;
           delete b.stayHours;
+          b.depositVnd = Math.round(nextPrice * ((s.services.find((x) => x.id === target.serviceId) || {}).depositPercent || 0) / 100);
           Object.assign(b, {
             providerId: target.providerId, serviceId: target.serviceId, serviceName: target.serviceName,
             providerName: `${target.providerName} (${target.providerArea})`, priceVnd: nextPrice,
