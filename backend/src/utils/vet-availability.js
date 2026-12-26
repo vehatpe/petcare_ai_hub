@@ -76,6 +76,7 @@ const isAwaitingVet = ({ status, category, vetId }) => status === 'confirmed' &&
 const REASSIGN_NOTE = 'Bác sĩ đã báo vắng vào thời gian này';
 const REASSIGN_NOTES = {
   absence: REASSIGN_NOTE,
+  vet_disabled: 'Tài khoản bác sĩ đã bị khóa',
   license_expired: 'Chứng chỉ hành nghề của bác sĩ đã hết hạn vào thời điểm này'
 };
 
@@ -105,12 +106,21 @@ function LICENSE_EXPIRED_EXISTS_SQL(alias = 'b') {
  * SQL fragment (alias bảng lịch, tham số `@today`): lịch còn hiệu lực mà bác sĩ giữ chỗ đã báo vắng đúng ngày/giờ
  * HOẶC có CCHN hết hạn trước ngày hẹn. Tính động trong MỘT câu truy vấn (EXISTS), không N+1. `@today` NULL => luôn false.
  */
+/** Bác sĩ đang giữ chỗ đã bị khóa tài khoản. */
+function VET_DISABLED_EXISTS_SQL(alias = 'b') {
+  return `EXISTS (
+      SELECT 1 FROM dbo.Users vd
+      WHERE vd.UserId = ${HELD_VET_SQL(alias)}
+        AND vd.Status = 'disabled'
+    )`;
+}
+
 function NEEDS_REASSIGN_SQL(alias = 'b') {
   const p = alias ? `${alias}.` : '';
   return `(${p}Status IN ('pending','confirmed')
     AND ${p}BookingDate >= CAST(@today AS DATE)
     AND ${HELD_VET_SQL(alias)} IS NOT NULL
-    AND (${LICENSE_EXPIRED_EXISTS_SQL(alias)} OR ${ABSENCE_EXISTS_SQL(alias)}))`;
+    AND (${VET_DISABLED_EXISTS_SQL(alias)} OR ${LICENSE_EXPIRED_EXISTS_SQL(alias)} OR ${ABSENCE_EXISTS_SQL(alias)}))`;
 }
 
 function NEEDS_REASSIGN_REASON_SQL(alias = 'b') {
@@ -118,6 +128,7 @@ function NEEDS_REASSIGN_REASON_SQL(alias = 'b') {
   return `CASE
     WHEN ${p}Status IN ('pending','confirmed') AND ${p}BookingDate >= CAST(@today AS DATE) AND ${HELD_VET_SQL(alias)} IS NOT NULL THEN
       CASE
+        WHEN ${VET_DISABLED_EXISTS_SQL(alias)} THEN 'vet_disabled'
         WHEN ${LICENSE_EXPIRED_EXISTS_SQL(alias)} THEN 'license_expired'
         WHEN ${ABSENCE_EXISTS_SQL(alias)} THEN 'absence'
         ELSE NULL

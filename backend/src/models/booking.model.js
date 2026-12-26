@@ -542,6 +542,13 @@ module.exports = (db) => {
      * `eligibleVetIds`: bác sĩ đủ điều kiện của khung (service tính; chỉ dùng cho lịch khám KHÔNG chọn bác sĩ).
      * Callback có thể chạy lại khi deadlock (1205): không ghi trạng thái ngoài `tx`.
      */
+    async countPendingByOwner(ownerId, runner = db) {
+      const [r] = await runner.query(
+        "SELECT COUNT(*) AS n FROM dbo.Bookings WHERE UserId = @owner AND Status = 'pending'",
+        { owner: [T.guid, ownerId] });
+      return Number(r && r.n) || 0;
+    },
+
     async create(b, { vetGuard = null, scheduleGuard = null, eligibleVetIds = [], slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null } = {}) {
       try {
         return await db.transaction(async (tx) => {

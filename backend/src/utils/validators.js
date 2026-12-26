@@ -457,7 +457,7 @@ function validateHealthDeclaration(input, category) {
   return { errors, value: { healthDeclaration: true, healthNotes } };
 }
 
-function validateBooking(input, now) {
+function validateBooking(input, now, maxAdvanceDays = 90) {
   const errors = {};
   const petId = str(input.petId);
   if (!isUuid(petId)) errors.petId = 'Vui lòng chọn thú cưng.';
@@ -466,6 +466,7 @@ function validateBooking(input, now) {
   const date = str(input.date);
   if (!isValidYmd(date)) errors.date = 'Vui lòng chọn ngày hẹn hợp lệ.';
   else if (date < now.date) errors.date = 'Không thể đặt lịch cho ngày đã qua.';
+  else if (date > addDays(now.date, maxAdvanceDays)) errors.date = `Chỉ được đặt lịch trước tối đa ${maxAdvanceDays} ngày.`;
   const time = str(input.time);
   if (!TIME_SLOTS.includes(time)) errors.time = 'Vui lòng chọn một khung giờ có sẵn.';
   else if (!errors.date && date === now.date && time <= now.time) errors.time = 'Khung giờ này đã qua. Vui lòng chọn giờ khác.';

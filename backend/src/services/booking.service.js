@@ -3,10 +3,10 @@ const crypto = require('node:crypto');
 const { validation, notFound, conflict, AppError } = require('../utils/errors');
 const { validateBooking, validateHealthDeclaration, isUuid } = require('../utils/validators');
 const { TIME_SLOTS } = require('../utils/time-slots');
-const { validateStay, validateStayHours, nightsBetween } = require('../utils/booking-stay');
+const { hourlyEndTime, validateStay, validateStayHours, nightsBetween } = require('../utils/booking-stay');
 const { chooseVet } = require('../utils/booking-allocation');
 const { evaluateVaccinations } = require('../utils/health');
-const { nowInTz, isValidYmd } = require('../utils/time');
+const { addDays, nowInTz, isValidYmd } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
 const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability');
@@ -113,7 +113,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
 
     async create(ownerId, input) {
       const now = nowInTz(clock(), config.timezone);
-      const { errors, value } = validateBooking(input || {}, now);
+      const { errors, value } = validateBooking(input || {}, now, config.booking?.maxAdvanceDays || 90);
       let preferredVetId = null;
       if (input && input.preferredVetId !== undefined && input.preferredVetId !== null && input.preferredVetId !== '') {
         if (typeof input.preferredVetId !== 'string' || !isUuid(input.preferredVetId)) {
@@ -191,6 +191,10 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       };
       // SLOT-B: lịch khám KHÔNG chọn bác sĩ ("cơ sở tự sắp xếp") được kiểm theo quỹ phút chung của các bác sĩ đủ điều kiện.
       const scheduleGuard = async (tx) => {
+        const maxPending = config.booking?.maxPendingPerCustomer || 10;
+        if (await models.bookings.countPendingByOwner(ownerId, tx) >= maxPending) {
+          throw conflict(`Bạn đang có ${maxPending} lịch chờ xác nhận. Vui lòng chờ cơ sở xác nhận hoặc hủy bớt trước khi đặt thêm.`, undefined, 'pending_limit');
+        }
         const fresh = toScheduleCheck(await models.schedule.getForProvider(service.providerId, value.date, tx));
         if (!isSlotOpen(fresh, value.date, value.time)) throw conflict('Cơ sở không còn mở cửa vào khung giờ này.', { time: 'Khung giờ đã đóng.' }, 'slot_closed');
         if (checkoutDate) {
@@ -206,7 +210,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         if (res.reason === 'busy') throw busyRetry();
         if (res.reason === 'pet_not_found') throw notFound('Không tìm thấy hồ sơ thú cưng đã chọn.');
         if (res.reason === 'invalid_stay_price') throw validation('Tổng tiền vượt giới hạn hệ thống.', {checkoutDate:'Chọn kỳ lưu trú ngắn hơn.'});
-        if (res.reason === 'no_vet_capacity') throw conflict('Không còn bác sĩ đủ điều kiện cho khung giờ này.', {time: 'Vui lòng chọn khung giờ khác.'}, 'no_vet_capacity');
+        if (res.reason === 'no_vet_capacity') throw conflict('Cơ sở không có bác sĩ nhận lịch khám vào khung giờ này.', {time: 'Vui lòng chọn khung giờ, ngày hoặc cơ sở khác.'}, 'no_vet_capacity');
         if (res.reason === 'vet_slot_taken') {
           throw conflict(VET_SLOT_FULL_MSG, { preferredVetId: 'Bác sĩ đã bận.' }, 'vet_slot_taken');
         }
@@ -359,6 +363,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       const date = typeof body.date === 'string' ? body.date : '';
       if (!isValidYmd(date)) errors.date = 'Vui lòng chọn ngày hẹn hợp lệ.';
       else if (date < now.date) errors.date = 'Không thể chuyển lịch sang ngày đã qua.';
+      else if (date > addDays(now.date, config.booking?.maxAdvanceDays || 90)) errors.date = `Chỉ được đặt lịch trước tối đa ${config.booking?.maxAdvanceDays || 90} ngày.`;
       const time = typeof body.time === 'string' ? body.time : '';
       const checkoutDate = body.checkoutDate || null;
       const stayHoursRaw = body.stayHours;
@@ -455,7 +460,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
       if (!res.ok) {
         if (res.reason === 'busy') throw busyRetry();
         if (res.reason === 'invalid_stay_price') throw validation('Tổng tiền vượt giới hạn hệ thống.', {checkoutDate:'Chọn kỳ lưu trú ngắn hơn.'});
-        if (res.reason === 'no_vet_capacity') throw conflict('Không còn bác sĩ đủ điều kiện cho khung giờ này.', {time: 'Vui lòng chọn khung giờ khác.'}, 'no_vet_capacity');
+        if (res.reason === 'no_vet_capacity') throw conflict('Cơ sở không có bác sĩ nhận lịch khám vào khung giờ này.', {time: 'Vui lòng chọn khung giờ, ngày hoặc cơ sở khác.'}, 'no_vet_capacity');
         if (res.reason === 'not_found' || res.reason === 'target_not_found') throw notFound('Không tìm thấy lịch hẹn này.');
         if (res.reason === 'vet_slot_taken') {
           throw conflict(VET_SLOT_FULL_MSG, { preferredVetId: 'Bác sĩ đã bận.' }, 'vet_slot_taken');
@@ -782,7 +787,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
      * chạy trong MỘT transaction: khóa bác sĩ TRƯỚC (rồi mới UPDLOCK hàng lịch trong `transition`), `buildFields(b, {tx, locked})`
      * đọc lại lịch bác sĩ bằng `tx`, ghi audit cùng transaction. Không có `lockVetOf`: đường cũ, không đổi.
      */
-    async _transitionProvider({ providerId, actorUserId, id, to, checkTiming, buildFields, action, lockVetOf }) {
+    async _transitionProvider({ providerId, actorUserId, id, to, checkTiming, checkRecord, buildFields, action, lockVetOf }) {
       await this._requireActiveFacility(providerId);
       const updated = await models.transaction(async (tx) => {
         if (!(await models.schedule.acquireIntegrityLock(tx))) throw busyRetry();
@@ -791,6 +796,7 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         if (!current) throw notFound('Không tìm thấy lịch hẹn này.');
         assertTransition(current.status, to);
         if (checkTiming) await checkTiming(current, tx);
+        if (checkRecord) await checkRecord(current, tx);
         if (to === 'cancelled' && await models.health.hasClinicalRecord(id,tx)) throw conflict('Lịch đã có bệnh án, không thể hủy.', undefined, 'already_recorded');
         const vetLockId = lockVetOf ? lockVetOf(current) : null;
         const locked = vetLockId ? await models.bookings.acquireVetLock(tx, vetLockId) : false;
@@ -924,6 +930,17 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
           if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) {
             throw conflict('Chưa đến giờ hẹn, chưa thể hoàn tất.', undefined, 'too_early');
           }
+          // Lưu trú theo giờ: chỉ hoàn tất khi đã tới giờ trả thú cưng.
+          const endTime = b.stayHours ? hourlyEndTime(b.time, b.stayHours) : null;
+          if (endTime && minutesUntil(b.date, endTime, clock, config.timezone) > 0) {
+            throw conflict(`Chưa đến giờ trả thú cưng (${endTime}).`, undefined, 'too_early');
+          }
+        },
+        // Lịch khám phải có bệnh án trước khi hoàn tất.
+        checkRecord: async (b, tx) => {
+          if (b.serviceCategory === 'medical' && !(await models.health.hasClinicalRecord(b.id, tx))) {
+            throw conflict('Lịch khám chưa có bệnh án. Bác sĩ cần ghi bệnh án trước khi hoàn tất.', undefined, 'record_required');
+          }
         },
         buildFields: () => ({ completedAt: clock().toISOString() })
       });
@@ -1027,6 +1044,9 @@ function createBookingService({ models, config, clock = () => new Date(), notifi
         if (b.status === 'pending') throw conflict('Lịch chưa được cơ sở xác nhận.', undefined, 'invalid_transition');
         assertTransition(b.status, 'completed');
         if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) throw conflict('Chưa đến giờ dự kiến, chưa thể hoàn tất.', undefined, 'too_early');
+        if (!(await models.health.hasClinicalRecord(id, tx))) {
+          throw conflict('Vui lòng ghi bệnh án trước khi hoàn tất lịch khám.', undefined, 'record_required');
+        }
         const transitioned = await models.bookings.transition(tx, id, {
           from: 'confirmed',
           to: 'completed',

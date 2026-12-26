@@ -43,7 +43,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter, forgotPasswordLimiter, resetPasswordLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter, forgotPasswordLimiter, resetPasswordLimiter, bookingLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -98,7 +98,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/pets/:id/medical-records', customer, uuidParam('id'), c.health.listMedicalRecords);
 
   r.get('/bookings', customer, c.booking.list);
-  r.post('/bookings', customer, c.booking.create);
+  r.post('/bookings', customer, bookingLimiter, c.booking.create);
   r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
   r.get('/bookings/:id/reschedule-slots', customer, uuidParam('id'), c.booking.rescheduleSlots);
   r.get('/bookings/:id/reschedule-vets', customer, uuidParam('id'), c.booking.rescheduleVets);

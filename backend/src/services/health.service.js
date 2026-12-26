@@ -192,6 +192,25 @@ function createHealthService({ models, config, clock = () => new Date(), notific
           bookingMedicalRecord: null
         };
       }
+      // Bác sĩ chỉ xem toàn bộ lịch sử khi lịch còn hiệu lực hoặc vừa hoàn tất; sau đó chỉ còn bệnh án của chính lịch này.
+      const historyDays = config.vetHistoryDays || 90;
+      const historyOpen = b.status === 'pending' || b.status === 'confirmed'
+        || (b.status === 'completed' && (b.checkoutDate || b.date) >= addDaysYmd(today(), -historyDays));
+      if (!historyOpen) {
+        const own = await models.health.getMedicalRecordByBooking(b.id);
+        const { photo: _restrictedPhoto, ...restrictedPet } = pet;
+        return {
+          booking: bookingWithFlag,
+          pet: restrictedPet,
+          petDeleted: false,
+          historyRestricted: true,
+          weights: [],
+          temperatures: [],
+          vaccinations: [],
+          medicalRecords: [],
+          bookingMedicalRecord: own ? (await withAddenda([own]))[0] : null
+        };
+      }
       const [weights, temperatures, vacc, records, bookingMedicalRecord] = await Promise.all([
         models.health.listWeights(pet.id),
         models.health.listTemperatures ? models.health.listTemperatures(pet.id) : [],
