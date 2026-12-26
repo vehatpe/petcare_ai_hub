@@ -32,7 +32,7 @@
 
   function invoice(data) {
     const b = data.booking;
-    if (!data.invoice) return message('Hóa đơn được phát hành khi dịch vụ đã hoàn tất và thu đủ tiền.');
+    if (!data.invoice) return message('Cơ sở chưa gửi hóa đơn. Hóa đơn có sau khi dịch vụ hoàn tất, thu đủ tiền và cơ sở xác nhận.');
     root.innerHTML = `
       <p>PetCare AI Hub</p>
       <h1>Hóa đơn dịch vụ</h1>

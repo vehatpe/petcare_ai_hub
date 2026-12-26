@@ -67,6 +67,7 @@
     if (role === 'provider' && (b.status === 'confirmed' || b.status === 'completed') && data.outstandingVnd > 0) {
       actions.push(`<button type="button" class="btn btn-primary" data-pay="cash">Đã thu tại quầy ${esc(Fmt.vnd(data.outstandingVnd))}</button>`);
     }
+    if (role === 'provider' && data.canIssueInvoice) actions.push('<button type="button" class="btn btn-primary" data-issue-invoice>Xác nhận và gửi hóa đơn</button>');
     if (data.invoice) actions.push(`<a class="btn btn-outline" href="${PRINT('invoice', id)}">Xem và in hóa đơn</a>`);
 
     const rows = data.payments.map((p) => `
@@ -88,7 +89,16 @@
       ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><thead><tr><th>Ngày</th><th>Loại</th><th>Cách trả</th><th class="bdocs-num">Số tiền</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="text-muted">Chưa có giao dịch nào.</p>'}
       ${b.depositVnd ? '<p class="form-hint">Hủy trước giờ hẹn từ 24 giờ được hoàn đủ. Hủy muộn hơn hoặc vắng mặt sẽ mất tiền cọc. Cơ sở hủy thì hoàn đủ.</p>' : ''}
       ${role === 'customer' && payable && data.outstandingVnd > 0 ? '<p class="form-hint">Thanh toán trên web là mô phỏng, không trừ tiền thật.</p>' : ''}
+      ${!data.invoice && !data.canIssueInvoice && data.outstandingVnd === 0 && data.paidVnd > 0 ? `<p class="form-hint">${role === 'provider' ? 'Bấm Hoàn tất lịch rồi quay lại đây để gửi hóa đơn.' : 'Cơ sở sẽ gửi hóa đơn sau khi dịch vụ hoàn tất.'}</p>` : ''}
+      ${role === 'customer' && data.canIssueInvoice ? '<p class="form-hint">Đang chờ cơ sở xác nhận và gửi hóa đơn.</p>' : ''}
       <div class="bdocs-actions">${actions.join('')}</div>`;
+
+    const issue = el.querySelector('[data-issue-invoice]');
+    if (issue) issue.addEventListener('click', () => busy(issue, async () => {
+      const next = await Api.post(`${base(id)}/invoice`);
+      Toast.show({ title: 'Thành công', message: 'Đã gửi hóa đơn cho khách.', type: 'success' });
+      renderPayments(el, id, role, next);
+    }));
 
     el.querySelectorAll('[data-pay]').forEach((btn) => btn.addEventListener('click', () => busy(btn, async () => {
       const purpose = btn.dataset.pay;

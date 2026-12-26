@@ -35,7 +35,7 @@
   function renderControls() {
     const years = [0, 1, 2, 3].map((i) => now.getFullYear() - i);
     controls.innerHTML = `<div class="dash-section-head rev-head"><div><h2>Doanh thu dịch vụ hoàn tất</h2>
-      <p class="pet-summary">Theo ngày hẹn và giá đã chốt; chưa phải tiền thực thu.</p></div><div class="rev-controls">
+      <p class="pet-summary">Doanh thu tính theo ngày hẹn và giá đã chốt; tiền thực thu tính riêng.</p></div><div class="rev-controls">
       <div class="rev-period-group" role="group" aria-label="Chọn kỳ thống kê">${Object.keys(LABELS).map((p) =>
         `<button type="button" class="btn btn-sm rev-period-btn${state.period === p ? ' btn-primary is-active' : ' btn-outline'}" data-period="${p}" aria-pressed="${state.period === p}">${LABELS[p]}</button>`).join('')}</div>
       <select class="form-control rev-select" data-field="year" aria-label="Chọn năm">${years.map((y) => option(y, `Năm ${y}`, state.year)).join('')}</select>
@@ -54,6 +54,8 @@
       if (ticket !== latest) return;
       out.innerHTML = `<div class="rev-summary-grid">
         <div class="rev-kpi"><span class="rev-kpi-label">Doanh thu kỳ đang chọn</span><strong class="rev-kpi-value">${esc(money(d.total))}</strong><span class="rev-kpi-sub">${d.count} lịch hoàn tất</span></div>
+        <div class="rev-kpi"><span class="rev-kpi-label">Tiền thực thu trong kỳ</span><strong class="rev-kpi-value">${esc(money(d.collectedVnd))}</strong><span class="rev-kpi-sub">Theo ngày nhận tiền, đã trừ hoàn</span></div>
+        <div class="rev-kpi"><span class="rev-kpi-label">Còn phải thu trong kỳ</span><strong class="rev-kpi-value">${esc(money(d.outstandingVnd))}</strong><span class="rev-kpi-sub">Lịch đã hoàn tất chưa thu đủ</span></div>
         </div>${chart(d.buckets)}
         ${d.count ? list('Theo cơ sở', d.byProvider) + list('Theo dịch vụ', d.byService) : '<p class="admin-empty-note">Chưa có lịch hoàn tất trong kỳ này.</p>'}`;
     } catch (err) {
