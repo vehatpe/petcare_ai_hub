@@ -144,6 +144,8 @@ const upcomingExpr = (a = '') => {
 };
 
 const mapProvider = (r) => r && ({
+  paidVnd: Number(r.PaidVnd) || 0,
+  invoiceIssued: Boolean(r.InvoiceIssuedAt),
   id: lc(r.BookingId),
   code: r.BookingCode,
   date: r.BookingDate,
@@ -199,9 +201,14 @@ const mapVet = (r) => r && ({
   hasMedicalRecord: Boolean(r.HasMedicalRecord)
 });
 
+/** Số tiền đã thu (trừ hoàn) của một lịch. */
+const PAID_SQL = (alias = 'b') => `ISNULL((SELECT SUM(CASE WHEN py.Kind = 'refund' THEN -py.AmountVnd ELSE py.AmountVnd END)
+  FROM dbo.Booking_Payments py WHERE py.BookingId = ${alias}.BookingId), 0)`;
+const UNPAID_SQL = (alias = 'b') => `(${alias}.Status = 'completed' AND ${alias}.PriceVnd > ${PAID_SQL(alias)})`;
+
 const PROVIDER_SELECT = `
   SELECT b.BookingId, b.BookingCode, b.ProviderId, b.VetId, b.PreferredVetId,
-         b.PetName, b.ServiceName, b.PriceVnd,
+         b.PetName, b.ServiceName, b.PriceVnd, b.InvoiceIssuedAt, ${PAID_SQL('b')} AS PaidVnd,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate, b.StayHours,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledBy, b.CancelReason, b.CreatedAt,
          pt.Species AS PetSpecies, sv.Category AS ServiceCategory,
@@ -930,6 +937,7 @@ module.exports = (db) => {
 
       params.today = [T.ymd, filters.today || null];
       const itemWhere = [...dateWhere];
+      if (filters.unpaid) itemWhere.push(UNPAID_SQL('b'));
       if (filters.needsReassign) {
         itemWhere.push(NEEDS_REASSIGN_SQL('b'));
       }
@@ -984,14 +992,16 @@ module.exports = (db) => {
       // Số lịch cần điều phối: TOÀN BỘ lịch còn hiệu lực của cơ sở (không theo bộ lọc/trang hiện tại).
       // R1: cùng câu truy vấn đếm thêm số lịch "đã xác nhận nhưng chưa có bác sĩ" (nguồn: Bookings + Services.Category).
       const [reassignRow] = await db.query(
-        `SELECT COALESCE(SUM(x.nr), 0) AS n, COALESCE(SUM(x.aw), 0) AS awaiting
+        `SELECT COALESCE(SUM(x.nr), 0) AS n, COALESCE(SUM(x.aw), 0) AS awaiting, COALESCE(SUM(x.up), 0) AS unpaid
          FROM (SELECT CASE WHEN ${NEEDS_REASSIGN_SQL('b')} THEN 1 ELSE 0 END AS nr,
-                      CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS aw
+                      CASE WHEN ${AWAITING_VET_SQL('b')} THEN 1 ELSE 0 END AS aw,
+                      CASE WHEN ${UNPAID_SQL('b')} THEN 1 ELSE 0 END AS up
                FROM dbo.Bookings b WHERE b.ProviderId = @providerId) x`,
         { providerId: params.providerId, today: params.today }
       );
       summary.needsReassign = Number(reassignRow?.n) || 0;
       summary.awaitingVet = Number(reassignRow?.awaiting) || 0;
+      summary.unpaid = Number(reassignRow?.unpaid) || 0;
 
       return { items: rows.map(mapProvider), summary, total: Number(countRow?.total) || 0 };
     },

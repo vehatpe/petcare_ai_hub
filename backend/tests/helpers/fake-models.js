@@ -326,6 +326,9 @@ function createFakeModels() {
     }
   };
 
+  const paidOf = (b) => s.payments.filter((p) => p.bookingId === b.id).reduce((n, p) => n + (p.kind === 'refund' ? -p.amountVnd : p.amountVnd), 0);
+  const unpaidOf = (b) => b.status === 'completed' && b.priceVnd > paidOf(b);
+
   const models = {
     users: {
       async create(u, runner) { // eslint-disable-line no-unused-vars
@@ -1250,7 +1253,7 @@ function createFakeModels() {
       async deleteVaccination(petId, id) { const n = s.vaccs.length; s.vaccs = s.vaccs.filter((v) => !(v.id === id && v.petId === petId)); return s.vaccs.length < n; },
       async listMedicalRecords(petId) {
         return s.records.filter((r) => r.petId === petId).sort((a, b) => b.visitDate.localeCompare(a.visitDate) || b.id.localeCompare(a.id))
-          .map((r) => { const vet = s.users.find((u) => u.id === r.vetId); return { id: r.id, visitDate: r.visitDate, vetName: vet ? vet.fullName : null, subjective: r.subjective, objective: r.objective, assessment: r.assessment, plan: r.plan, nextVisitDate: r.nextVisitDate || null }; });
+          .map((r) => { const vet = s.users.find((u) => u.id === r.vetId); return { id: r.id, visitDate: r.visitDate, vetName: vet ? vet.fullName : null, subjective: r.subjective, objective: r.objective, assessment: r.assessment, plan: r.plan, nextVisitDate: r.nextVisitDate || null, bookingId: r.bookingId || null }; });
       },
       async listMedicalRecordsPaginated(petId, { offset = 0, limit = 10 } = {}) {
         const all = await this.listMedicalRecords(petId);
@@ -1366,6 +1369,17 @@ function createFakeModels() {
       async removeAttachment(_tx, aid) { const i = s.attachments.findIndex((a) => a.id === aid); if (i >= 0) s.attachments.splice(i, 1); }
     },
     payments: {
+      async markInvoiceIssued(id, at) { const b = s.bookings.find((x) => x.id === id); if (b && !b.invoiceIssuedAt) b.invoiceIssuedAt = at; },
+      async money({ providerId = null, offsetMinutes }) {
+        const mine = (b) => b && (providerId ? b.providerId === providerId : !s.providers.find((p) => p.id === b.providerId)?.isSample);
+        const signed = (p) => (p.kind === 'refund' ? -p.amountVnd : p.amountVnd);
+        const collected = s.payments.filter((p) => mine(s.bookings.find((b) => b.id === p.bookingId)))
+          .map((p) => ({ day: new Date(Date.parse(p.createdAt) + offsetMinutes * 60000).toISOString().slice(0, 10), total: signed(p) }));
+        const outstanding = s.bookings.filter((b) => b.status === 'completed' && mine(b))
+          .map((b) => ({ day: b.date, total: b.priceVnd - s.payments.filter((p) => p.bookingId === b.id).reduce((n, p) => n + signed(p), 0) }))
+          .filter((r) => r.total > 0);
+        return { collected, outstanding };
+      },
       async context(bookingId) {
         const b = s.bookings.find((x) => x.id === String(bookingId).toLowerCase());
         if (!b) return null;
@@ -1374,7 +1388,7 @@ function createFakeModels() {
           id: b.id, code: b.code, ownerId: b.ownerId, providerId: b.providerId, status: b.status,
           priceVnd: b.priceVnd, depositVnd: b.depositVnd || 0, date: b.date, time: b.time,
           cancelledBy: b.cancelledBy || null, cancelledAt: b.cancelledAt || null, confirmedAt: b.confirmedAt || null,
-          serviceName: b.serviceName, providerName: b.providerName, petName: b.petName, customerName: u?.fullName || null
+          serviceName: b.serviceName, providerName: b.providerName, petName: b.petName, customerName: u?.fullName || null, invoiceIssuedAt: b.invoiceIssuedAt || null
         };
       },
       async list(bookingId) {
@@ -1673,6 +1687,7 @@ function createFakeModels() {
         const filtered = dateFiltered.filter((b) => {
           if (filters.status && b.status !== filters.status) return false;
           if (filters.vetId && b.vetId !== filters.vetId) return false;
+          if (filters.unpaid && !unpaidOf(b)) return false;
           if (filters.needsReassign && !needsReassignOf(b, filters.today)) return false;
           if (filters.awaitingVet && !awaitingVetOf(b)) return false;
           if (filters.awaitingClose && !(b.status === 'confirmed' && (b.checkoutDate ? b.checkoutDate <= filters.today : (b.date < filters.today || (b.date === filters.today && b.time <= filters.nowTime))))) return false;
@@ -1686,8 +1701,12 @@ function createFakeModels() {
         // Như SQL thật: tổng needsReassign tính trên TOÀN BỘ lịch của cơ sở (không theo bộ lọc/trang).
         summary.needsReassign = s.bookings.filter((b) => b.providerId === providerId && needsReassignOf(b, filters.today)).length;
         summary.awaitingVet = s.bookings.filter((b) => b.providerId === providerId && awaitingVetOf(b)).length;
+        summary.unpaid = s.bookings.filter((b) => b.providerId === providerId && unpaidOf(b)).length;
         filtered.sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id));
-        const items = await Promise.all(filtered.slice(offset, offset + limit).map((b) => this.getByIdForProvider(b.id, providerId, filters.today)));
+        const items = await Promise.all(filtered.slice(offset, offset + limit).map(async (b) => ({
+          ...(await this.getByIdForProvider(b.id, providerId, filters.today)),
+          paidVnd: paidOf(b), invoiceIssued: Boolean(b.invoiceIssuedAt)
+        })));
         return { items, summary, total: filtered.length };
       },
       // ---------- B3c: chuyển lịch sang chi nhánh khác trong cùng chuỗi ----------

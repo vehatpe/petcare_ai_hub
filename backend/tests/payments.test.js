@@ -48,8 +48,17 @@ test('đặt cọc → xác nhận → thu tại quầy → hóa đơn', async (
     assert.equal(cash.data.outstandingVnd, 0);
     assert.equal(cash.data.invoice, null);
     w.state.bookings.find((x) => x.id === b.id).status = 'completed';
-    const done = await w.call('GET', `/bookings/${b.id}/payments`, w.cust);
+    const waiting = await w.call('GET', `/bookings/${b.id}/payments`, w.cust);
+    assert.equal(waiting.data.invoice, null);
+    assert.equal(waiting.data.canIssueInvoice, true);
+    assert.equal((await w.call('POST', `/bookings/${b.id}/invoice`, w.cust)).status, 403);
+    const done = await w.call('POST', `/bookings/${b.id}/invoice`, w.provider);
+    assert.equal(done.status, 200);
     assert.match(done.data.invoice.number, /^HD-/);
+    assert.equal((await w.call('POST', `/bookings/${b.id}/invoice`, w.provider)).status, 200);
+    const notes = w.state.notifications.filter((n) => n.type === 'booking.invoice_issued');
+    assert.equal(notes.length, 1);
+    assert.match(notes[0].linkUrl, /^print\.html\?type=invoice&booking=/);
     const other = await w.app.registerCustomer({ email: 'k@pay.test', phone: '0952222222' });
     assert.equal((await w.call('GET', `/bookings/${b.id}/payments`, other.token)).status, 404);
   } finally {
@@ -68,6 +77,27 @@ test('cơ sở hủy thì hoàn đủ tiền cọc, đúng một lần', async (
       assert.equal(r.data.paidVnd, 0);
       assert.equal(r.data.payments.filter((p) => p.kind === 'refund').length, 1);
     }
+  } finally {
+    await w.app.close();
+  }
+});
+
+test('doanh thu tách 3 số và lọc lịch chưa thu đủ', async () => {
+  const w = await world();
+  try {
+    const b = await w.book('10:00');
+    await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' });
+    assert.equal((await w.call('POST', `/bookings/${b.id}/invoice`, w.provider)).status, 409);
+    // Giao dịch bị hủy đã thay bản ghi trong kho giả nên phải tìm lại.
+    w.state.bookings.find((x) => x.id === b.id).status = 'completed';
+    assert.equal((await w.call('POST', `/bookings/${b.id}/invoice`, w.provider)).status, 409);
+    const rev = (await w.call('GET', '/provider/revenue?period=day&year=2026&month=6', w.provider)).data;
+    assert.equal(rev.totalRevenueVnd, 200000);
+    assert.equal(rev.collectedVnd, 60000);
+    assert.equal(rev.outstandingVnd, 140000);
+    const list = (await w.call('GET', '/provider/bookings?unpaid=1', w.provider)).data;
+    assert.equal(list.summary.unpaid, 1);
+    assert.equal((list.bookings || list.items)[0].paidVnd, 60000);
   } finally {
     await w.app.close();
   }

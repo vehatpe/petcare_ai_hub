@@ -115,6 +115,7 @@ function createRouter({ services, mw, config, models }) {
   r.get('/bookings/:id/payments', bookingParty, uuidParam('id'), c.payment.summary);
   r.post('/bookings/:id/payments', customer, uuidParam('id'), c.payment.payOnline);
   r.post('/bookings/:id/payments/cash', provider, uuidParam('id'), c.payment.recordCash);
+  r.post('/bookings/:id/invoice', provider, uuidParam('id'), c.payment.issueInvoice);
   r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
   r.get('/bookings/:id/reschedule-slots', customer, uuidParam('id'), c.booking.rescheduleSlots);
   r.get('/bookings/:id/reschedule-vets', customer, uuidParam('id'), c.booking.rescheduleVets);

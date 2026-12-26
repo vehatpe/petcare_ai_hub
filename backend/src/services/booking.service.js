@@ -1,4 +1,5 @@
 'use strict';
+const { moneyTotals, offsetMinutes } = require('../utils/payments');
 const crypto = require('node:crypto');
 const { validation, notFound, conflict, AppError } = require('../utils/errors');
 const { validateBooking, validateHealthDeclaration, isUuid } = require('../utils/validators');
@@ -536,7 +537,11 @@ function createBookingService({ paymentService = null, models, config, clock = (
           buckets[i].count += r.count;
         }
       }
+      const money = models.payments
+        ? moneyTotals(await models.payments.money({ providerId, offsetMinutes: offsetMinutes(config.timezone, clock()) }), from, to)
+        : {};
       return {
+        ...money,
         period, ...(range ? { year: range.year, month: range.month } : {}), buckets,
         from, to,
         total: rows.reduce((n, r) => n + r.total, 0),
@@ -608,6 +613,14 @@ function createBookingService({ paymentService = null, models, config, clock = (
           errors.needsReassign = 'Giá trị lọc cần điều phối không hợp lệ (chỉ nhận 1).';
         } else {
           filters.needsReassign = true;
+        }
+      }
+
+      if (query.unpaid !== undefined && query.unpaid !== '') {
+        if (String(query.unpaid) !== '1') {
+          errors.unpaid = 'Giá trị lọc chưa thu đủ không hợp lệ (chỉ nhận 1).';
+        } else {
+          filters.unpaid = true;
         }
       }
 
@@ -928,6 +941,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
     async completeByProvider(providerId, actorUserId, id) {
       const result = await this._completeByProvider(providerId, actorUserId, id);
       await paymentService?.settleQuietly(id);
+      await paymentService?.remindDue(id);
       return result;
     },
 
@@ -1051,6 +1065,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
     async completeByVet(vetUser, id) {
       const result = await this._completeByVet(vetUser, id);
       await paymentService?.settleQuietly(id);
+      await paymentService?.remindDue(id);
       return result;
     },
 

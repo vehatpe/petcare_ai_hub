@@ -1,11 +1,14 @@
 'use strict';
 const { notFound, conflict, validation, forbidden } = require('../utils/errors');
 const { netPaid, refundDue } = require('../utils/payments');
+const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
+const { createSafeNotifier } = require('../utils/safe-notifier');
 
 const NOT_FOUND = 'Không tìm thấy lịch hẹn này.';
 
 /** Đặt cọc, thanh toán (online mô phỏng / tiền mặt tại quầy), hoàn tiền tự động và hóa đơn. */
-function createPaymentService({ models, config, clock = () => new Date(), logger = null }) {
+function createPaymentService({ models, config, clock = () => new Date(), logger = null, notificationService = null }) {
+  const notifier = createSafeNotifier({ models, notificationService });
   const model = () => models.payments;
 
   function owns(user, b) {
@@ -19,12 +22,11 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
     const open = b.status === 'pending' || b.status === 'confirmed' || b.status === 'completed';
     const outstandingVnd = open ? Math.max(0, b.priceVnd - paidVnd) : 0;
     const depositDueVnd = b.status === 'pending' ? Math.max(0, b.depositVnd - paidVnd) : 0;
-    // Hóa đơn chỉ phát hành khi dịch vụ đã hoàn tất và thu đủ tiền.
-    const invoice = b.status === 'completed' && payments.length && outstandingVnd === 0
-      ? { number: `HD-${b.code}`, issuedAt: payments[payments.length - 1].createdAt, totalVnd: b.priceVnd }
-      : null;
+    // Hóa đơn do cơ sở xác nhận phát hành, sau khi dịch vụ hoàn tất và thu đủ tiền.
+    const invoice = b.invoiceIssuedAt ? { number: `HD-${b.code}`, issuedAt: b.invoiceIssuedAt, totalVnd: b.priceVnd } : null;
+    const canIssueInvoice = !invoice && b.status === 'completed' && payments.length > 0 && outstandingVnd === 0;
     const { ownerId: _owner, providerId: _provider, ...booking } = b;
-    return { booking, payments, paidVnd, outstandingVnd, depositDueVnd, invoice };
+    return { booking, payments, paidVnd, outstandingVnd, depositDueVnd, invoice, canIssueInvoice };
   }
 
   async function loadOwned(user, bookingId, tx, lock) {
@@ -68,9 +70,56 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
     });
   }
 
+  /** Thông báo cho khách; lỗi thông báo không làm đổi kết quả nghiệp vụ. */
+  async function notifyCustomer(type, bookingId, actorUserId) {
+    await notifier.guard(async () => {
+      const ctx = await models.bookings.getNotificationContext(bookingId);
+      if (!ctx) return;
+      await notifier.send([ctx.ownerId], {
+        type,
+        params: {
+          audience: 'customer', bookingId: ctx.id, serviceName: ctx.serviceName,
+          providerName: ctx.providerName || '', whenText: formatWhen(ctx.date, ctx.time),
+          ...(ctx.petName ? { petName: ctx.petName } : {})
+        },
+        dedupeKey: `booking:${bookingId}:${type}`
+      }, { actorUserId });
+    });
+  }
+
   return {
     settle,
     settleQuietly,
+
+    /** Sau khi lịch hoàn tất mà còn thiếu tiền thì nhắc khách. */
+    async remindDue(bookingId) {
+      if (!model()) return;
+      try {
+        const b = await model().context(bookingId);
+        if (b && b.status === 'completed' && netPaid(await model().list(bookingId)) < b.priceVnd) {
+          await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, null);
+        }
+      } catch (_) {
+        logger?.warn?.('payment_reminder_failed');
+      }
+    },
+
+    /** Cơ sở xác nhận đã thu đủ: phát hành hóa đơn và gửi thông báo cho khách. Gọi lại không tạo thêm. */
+    async issueInvoice(user, bookingId) {
+      if (user.role !== 'provider') throw forbidden();
+      const issued = await models.transaction(async (tx) => {
+        const b = await loadOwned(user, bookingId, tx, true);
+        if (b.invoiceIssuedAt) return false;
+        const payments = await model().list(bookingId, tx);
+        if (b.status !== 'completed') throw conflict('Hãy bấm Hoàn tất lịch trước khi xuất hóa đơn.', undefined, 'not_completed');
+        if (!payments.length || netPaid(payments) < b.priceVnd) throw conflict('Khách chưa thanh toán đủ nên chưa thể xuất hóa đơn.', undefined, 'not_fully_paid');
+        await model().markInvoiceIssued(bookingId, clock().toISOString(), tx);
+        await models.audit.log({ actorUserId: user.id, action: 'invoice_issue', targetType: 'booking', targetId: bookingId, detail: JSON.stringify({ totalVnd: b.priceVnd }) }, tx);
+        return true;
+      });
+      if (issued) await notifyCustomer(NT.BOOKING_INVOICE_ISSUED, bookingId, user.id);
+      return this.summary(user, bookingId);
+    },
 
     async summary(user, bookingId) {
       await loadOwned(user, bookingId);

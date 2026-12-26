@@ -1,4 +1,5 @@
 'use strict';
+const { moneyTotals, offsetMinutes } = require('../utils/payments');
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const { notFound, conflict, validation, forbidden, AppError, DuplicateError } = require('../utils/errors');
@@ -277,6 +278,9 @@ function createProviderService({ models, config, storageService, clock = () => n
         range: { from: fromDate, to: toDate },
         totalRevenueVnd,
         completedCount,
+        ...(models.payments
+          ? moneyTotals(await models.payments.money({ providerId: actorUser.providerId, offsetMinutes: offsetMinutes(config.timezone, clock()) }), fromDate, toDate)
+          : {}),
         allTimeRevenueVnd: raw.allTimeRevenueVnd,
         allTimeCompletedCount: raw.allTimeCompletedCount,
         buckets

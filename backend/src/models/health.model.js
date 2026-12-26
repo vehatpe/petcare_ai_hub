@@ -120,7 +120,7 @@ module.exports = (db) => ({
   },
   async listMedicalRecords(petId) {
     const rows = await db.query(
-      `SELECT r.RecordId, CONVERT(CHAR(10), r.VisitDate, 23) AS VisitDate, u.FullName AS VetName,
+      `SELECT r.RecordId, r.BookingId, CONVERT(CHAR(10), r.VisitDate, 23) AS VisitDate, u.FullName AS VetName,
               r.Subjective, r.Objective, r.Assessment, r.PlanText,
               CONVERT(CHAR(10), r.NextVisitDate, 23) AS NextVisitDate
        FROM dbo.Medical_Records r LEFT JOIN dbo.Users u ON u.UserId = r.VetId
@@ -128,7 +128,7 @@ module.exports = (db) => ({
     return rows.map((r) => ({
       id: lc(r.RecordId), visitDate: r.VisitDate, vetName: r.VetName || null,
       subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText,
-      nextVisitDate: r.NextVisitDate || null
+      nextVisitDate: r.NextVisitDate || null, bookingId: lc(r.BookingId) || null
     }));
   },
   async listMedicalRecordsPaginated(petId, { offset = 0, limit = 10 } = {}) {
@@ -137,7 +137,7 @@ module.exports = (db) => ({
       { petId: [T.guid, petId] }
     );
     const rows = await db.query(
-      `SELECT r.RecordId, CONVERT(CHAR(10), r.VisitDate, 23) AS VisitDate, u.FullName AS VetName,
+      `SELECT r.RecordId, r.BookingId, CONVERT(CHAR(10), r.VisitDate, 23) AS VisitDate, u.FullName AS VetName,
               r.Subjective, r.Objective, r.Assessment, r.PlanText,
               CONVERT(CHAR(10), r.NextVisitDate, 23) AS NextVisitDate
        FROM dbo.Medical_Records r LEFT JOIN dbo.Users u ON u.UserId = r.VetId
@@ -150,7 +150,7 @@ module.exports = (db) => ({
       rows: rows.map((r) => ({
         id: lc(r.RecordId), visitDate: r.VisitDate, vetName: r.VetName || null,
         subjective: r.Subjective, objective: r.Objective, assessment: r.Assessment, plan: r.PlanText,
-        nextVisitDate: r.NextVisitDate || null
+        nextVisitDate: r.NextVisitDate || null, bookingId: lc(r.BookingId) || null
       })),
       total: Number(countRow?.total) || 0
     };
