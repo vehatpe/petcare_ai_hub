@@ -1,0 +1,31 @@
+/* Thanh toán và hồ sơ khám */
+.bdocs-dialog { width: min(880px, calc(100vw - 32px)); max-width: none; }
+.bdocs-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); margin-bottom: var(--space-4); }
+.bdocs-head h2 { margin: 0; }
+
+.bdocs-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: var(--space-4) 0; border-top: var(--border-hairline); }
+.bdocs-sum div { padding: 12px 0; border-bottom: var(--border-hairline); }
+.bdocs-sum dt { font-size: 13px; opacity: 0.65; }
+.bdocs-sum dd { margin: 4px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.bdocs-scroll { overflow-x: auto; }
+.bdocs-table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
+.bdocs-table th, .bdocs-table td { padding: 10px 12px 10px 0; border-bottom: var(--border-hairline); vertical-align: top; text-align: left; }
+.bdocs-table th { font-size: 12px; font-weight: 600; opacity: 0.65; }
+.bdocs-table .bdocs-num { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.bdocs-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: var(--space-4); }
+.bdocs-section + .bdocs-section { margin-top: 28px; padding-top: 24px; border-top: var(--border-hairline); }
+.bdocs-section h3 { margin: 0 0 12px; font-size: 17px; }
+
+.bdocs-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; align-items: end; padding: 12px 0; border-bottom: var(--border-hairline); }
+.bdocs-row > .btn { justify-self: start; }
+.bdocs-cell { display: grid; gap: 4px; font-size: 12px; font-weight: 600; min-width: 0; }
+.bdocs-cell .form-control { width: 100%; font-weight: 400; }
+
+.bdocs-files { list-style: none; margin: 0; padding: 0; }
+.bdocs-file { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-bottom: var(--border-hairline); overflow-wrap: anywhere; }
+.bdocs-upload { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: end; margin-top: var(--space-4); }
+.bdocs-upload > .btn { justify-self: start; }
+
+.bdocs-section > p { margin-top: 12px; }

@@ -1,0 +1,80 @@
+/**
+ * PetCare AI Hub - Bản in hóa đơn và đơn thuốc (?type=invoice|prescription&booking=id).
+ * Quyền xem do API quyết định.
+ */
+(function () {
+  'use strict';
+
+  const root = document.getElementById('printRoot');
+  const printBtn = document.getElementById('printBtn');
+  const esc = (v) => Fmt.esc(v);
+  const params = new URLSearchParams(window.location.search);
+  const type = params.get('type');
+  const id = params.get('booking');
+
+  document.getElementById('backBtn').addEventListener('click', () => {
+    if (window.history.length > 1) window.history.back();
+    else window.location.href = '../index.html';
+  });
+  printBtn.addEventListener('click', () => window.print());
+
+  const message = (text) => { root.innerHTML = `<p role="status">${esc(text)}</p>`; };
+
+  const meta = (pairs) => `<dl class="sheet-meta">${pairs.filter(([, v]) => v).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
+
+  /** Khách tự xem thì tên chủ nuôi là tên đang đăng nhập. */
+  const ownName = () => {
+    const user = Api.session.get()?.user;
+    return user && user.role === 'customer' ? user.fullName : '';
+  };
+
+  const visit = (b) => `${Fmt.dateLong(b.date)} lúc ${b.time}`;
+
+  function invoice(data) {
+    const b = data.booking;
+    if (!data.invoice) return message('Hóa đơn được phát hành khi dịch vụ đã hoàn tất và thu đủ tiền.');
+    root.innerHTML = `
+      <p>PetCare AI Hub</p>
+      <h1>Hóa đơn dịch vụ</h1>
+      <p>Số ${esc(data.invoice.number)} · ngày ${esc(Fmt.dateLong(String(data.invoice.issuedAt).slice(0, 10)))}</p>
+      ${meta([['Cơ sở', b.providerName], ['Khách hàng', b.customerName], ['Thú cưng', b.petName], ['Ngày sử dụng', visit(b)], ['Mã lịch hẹn', b.code]])}
+      <div class="sheet-scroll"><table>
+        <thead><tr><th>Nội dung</th><th class="num">Thành tiền</th></tr></thead>
+        <tbody><tr><td>${esc(b.serviceName)}</td><td class="num">${esc(Fmt.vnd(data.invoice.totalVnd))}</td></tr></tbody>
+      </table></div>
+      <p class="sheet-total">Tổng cộng: ${esc(Fmt.vnd(data.invoice.totalVnd))}</p>
+      <p class="sheet-note">Chứng từ nội bộ của đồ án, không phải hóa đơn điện tử theo quy định thuế.</p>`;
+    printBtn.disabled = false;
+  }
+
+  function prescription(data) {
+    const b = data.booking;
+    if (!data.prescription.length) return message('Lịch hẹn này chưa có đơn thuốc.');
+    root.innerHTML = `
+      <p>PetCare AI Hub</p>
+      <h1>Đơn thuốc thú y</h1>
+      ${meta([['Cơ sở', b.providerName], ['Chủ nuôi', b.customerName || ownName()], ['Thú cưng', b.petName], ['Ngày khám', visit(b)], ['Mã lịch hẹn', b.code]])}
+      <div class="sheet-scroll"><table>
+        <thead><tr><th>#</th><th>Thuốc</th><th>Liều dùng</th><th>Số lần</th><th>Số ngày</th><th>Dặn dò</th></tr></thead>
+        <tbody>${data.prescription.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.drugName)}</td><td>${esc(r.dosage)}</td><td>${esc(r.frequency)}</td><td>${esc(r.days ?? '—')}</td><td>${esc(r.note || '—')}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="sheet-note">Chỉ dùng cho thú cưng ghi trên đơn. Không tự ý đổi liều; hỏi lại bác sĩ nếu có biểu hiện bất thường.</p>`;
+    printBtn.disabled = false;
+  }
+
+  async function load() {
+    if (!id || (type !== 'invoice' && type !== 'prescription')) return message('Đường dẫn bản in không hợp lệ.');
+    if (!Api.session.get()) return message('Bạn cần đăng nhập để xem bản in này.');
+    message('Đang tải…');
+    const base = `/bookings/${encodeURIComponent(id)}`;
+    try {
+      if (type === 'invoice') invoice(await Api.get(`${base}/payments`));
+      else prescription(await Api.get(`${base}/records`));
+    } catch (err) {
+      message(err.message || 'Không tải được dữ liệu.');
+    }
+    return undefined;
+  }
+
+  load();
+})();
