@@ -71,6 +71,7 @@ const sampleParams = {
   "transfer.sent": bookingParams("provider"),
   "transfer.not_received": bookingParams("provider"),
   "transfer.received": bookingParams("provider"),
+  "transfer.overdue": bookingParams("provider"),
   "booking.reminder": bookingParams("customer", {
     providerPhone: "0912345678",
   }),
@@ -200,6 +201,7 @@ test("booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ �
     "transfer.sent": "Chi nhánh đã chuyển tiền thu hộ",
     "transfer.not_received": "Chi nhánh báo chưa nhận được tiền",
     "transfer.received": "Chi nhánh đã nhận tiền thu hộ",
+    "transfer.overdue": "Phiếu chuyển tiền quá 7 ngày chưa đóng",
     "booking.cancelled_by_customer": "Khách đã hủy lịch hẹn",
     "booking.cancelled_by_provider": "Cơ sở đã hủy lịch hẹn",
     "booking.completed": "Lịch hẹn đã hoàn tất — đánh giá dịch vụ",

@@ -100,3 +100,41 @@ test('phí thêm sau khi hoàn tất: phiếu chờ chuyển được tính lạ
     assert.equal(w.state.slips.length, 1);
   } finally { await w.app.close(); }
 });
+
+test('liên kết chuỗi: xin, duyệt, chặn gỡ khi còn việc dở dang, cha chỉ xem', async () => {
+  const w = await world();
+  try {
+    const x = () => w.state.providers.find((p) => p.id === 's-x').parentProviderId;
+    assert.equal((await w.call('POST', '/provider/chain/requests', w.Q, { parentProviderId: 's-p' })).status, 409, 'đã thuộc chuỗi');
+    assert.equal((await w.call('POST', '/provider/chain/requests', w.P, { parentProviderId: 's-x' })).status, 409, 'cha có con không làm con');
+    assert.equal((await w.call('POST', '/provider/chain/requests', w.X, { parentProviderId: 's-q' })).status, 409, 'chỉ một cấp');
+    assert.equal((await w.call('POST', '/provider/chain/requests', w.X, { parentProviderId: 's-p' })).status, 200);
+    assert.equal(x(), null);
+    assert.equal((await w.call('POST', '/provider/chain/requests', w.X, { parentProviderId: 's-p' })).status, 409);
+    const id = (await w.call('GET', '/provider/chain', w.P)).data.incoming[0].id;
+    assert.equal((await w.call('PATCH', `/provider/chain/requests/${id}`, w.X, { decision: 'approve' })).status, 404);
+    assert.equal((await w.call('PATCH', `/provider/chain/requests/${id}`, w.P, { decision: 'approve' })).status, 200);
+    assert.equal(x(), 's-p');
+
+    const booking = await w.movedAndDone();
+    await w.view(w.Q);
+    assert.equal((await w.call('DELETE', '/provider/chain/branches/s-q', w.P)).status, 409, 'còn phiếu mở');
+    assert.equal((await w.call('DELETE', '/provider/chain/branches/s-q', w.Q)).status, 404);
+    assert.equal((await w.call('GET', '/provider/chain/report', w.Q)).status, 403);
+    w.state.slips[0].createdAt = '2026-06-01T00:00:00.000Z';
+    const report = (await w.call('GET', '/provider/chain/report?from=2026-06-01&to=2026-06-30', w.P)).data;
+    assert.equal(report.total.revenueVnd, 200000);
+    assert.equal(report.total.heldVnd, 200000);
+    assert.equal(report.total.payableVnd, report.total.receivableVnd);
+    assert.equal(report.slips[0].overdue, true);
+    const slip = report.slips[0].id;
+    assert.equal((await w.call('PATCH', `/provider/settlements/${slip}/receive`, w.X)).status, 404);
+    // Cha là bên gửi của phiếu này nên gửi được, nhưng không bấm thay bên nhận
+    assert.equal((await w.call('PATCH', `/provider/settlements/${slip}/send`, w.P, {})).status, 200);
+    assert.equal((await w.call('PATCH', `/provider/settlements/${slip}/receive`, w.P)).status, 404);
+    assert.equal((await w.call('PATCH', `/provider/settlements/${slip}/receive`, w.Q)).status, 200);
+    assert.ok(booking);
+    assert.equal((await w.call('DELETE', '/provider/chain/branches/s-q', w.P)).status, 200);
+    assert.equal(w.state.providers.find((p) => p.id === 's-q').parentProviderId, null);
+  } finally { await w.app.close(); }
+});

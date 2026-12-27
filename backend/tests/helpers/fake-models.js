@@ -24,7 +24,7 @@ const {addDays: stayAddDays} = require('../../src/utils/time');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], payments: [], slips: [], charges: [], revisions: [], clinical: {}, attachments: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], payments: [], chainRequests: [], slips: [], charges: [], revisions: [], clinical: {}, attachments: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -332,6 +332,7 @@ function createFakeModels() {
   const hasPending = (b, refund) => s.payments.some((p) => p.bookingId === b.id && p.status === 'pending' && (p.kind === 'refund') === refund);
   const unpaidOf = (b) => (b.status === 'completed' && totalOf(b) > paidOf(b)) || hasPending(b, false) || hasPending(b, true);
 
+  const namedRequest = (r) => ({ ...r, childName: s.providers.find((p) => p.id === r.childProviderId)?.name, parentName: s.providers.find((p) => p.id === r.parentProviderId)?.name });
   const named = (t) => {
     const b = s.bookings.find((x) => x.id === t.bookingId) || {};
     const name = (pid) => s.providers.find((p) => p.id === pid)?.name || null;
@@ -541,6 +542,7 @@ function createFakeModels() {
           payments: clone(s.payments),
           charges: clone(s.charges),
           slips: clone(s.slips),
+          chainRequests: clone(s.chainRequests),
           revisions: clone(s.revisions),
           clinical: clone(s.clinical),
           attachments: clone(s.attachments),
@@ -583,6 +585,7 @@ function createFakeModels() {
           s.records.length = 0; s.records.push(...snapshot.records);
           s.bookings.length = 0; s.bookings.push(...snapshot.bookings);
           s.slips.length = 0; s.slips.push(...snapshot.slips);
+          s.chainRequests.length = 0; s.chainRequests.push(...snapshot.chainRequests);
           s.reviews.length = 0; s.reviews.push(...snapshot.reviews);
           s.chunks.length = 0; s.chunks.push(...snapshot.chunks);
           s.chatSessions.length = 0; s.chatSessions.push(...snapshot.chatSessions);
@@ -1384,9 +1387,29 @@ function createFakeModels() {
       async addAttachment(_tx, a) { s.attachments.push(clone(a)); },
       async removeAttachment(_tx, aid) { const i = s.attachments.findIndex((a) => a.id === aid); if (i >= 0) s.attachments.splice(i, 1); }
     },
+    chain: {
+      async lockProvider() {},
+      async listParentCandidates(except) {
+        return s.providers.filter((p) => !p.isSample && p.isActive !== false && !p.parentProviderId && p.id !== except).map((p) => ({ providerId: p.id, name: p.name, area: p.area }));
+      },
+      async listRequests(pid) { return clone(s.chainRequests.filter((r) => r.childProviderId === pid || r.parentProviderId === pid)).map(namedRequest).reverse(); },
+      async getRequest(id) { const r = s.chainRequests.find((x) => x.id === id); return r ? namedRequest(clone(r)) : null; },
+      async insertRequest(r) { s.chainRequests.push({ ...r, id: require('node:crypto').randomUUID(), status: 'pending', reason: null, decidedAt: null }); },
+      async closeRequest({ id, status, reason = null, at }) { const r = s.chainRequests.find((x) => x.id === id && x.status === 'pending'); if (r) Object.assign(r, { status, reason, decidedAt: at }); },
+      async countActiveTransferred(pid) {
+        return s.bookings.filter((b) => (b.status === 'pending' || b.status === 'confirmed')
+          && s.transfers.some((t) => t.bookingId === b.id && t.fromProviderId !== t.toProviderId && (t.fromProviderId === pid || t.toProviderId === pid))).length;
+      },
+      async serviceRevenue(pid, from, to) {
+        return s.bookings.filter((b) => b.providerId === pid && b.status === 'completed' && b.date >= from && b.date <= to)
+          .reduce((n, b) => n + totalDue(b.priceVnd, s.charges.filter((c) => c.bookingId === b.id)), 0);
+      }
+    },
+
     settlements: {
       async listByBooking(bookingId) { return clone(s.slips.filter((t) => t.bookingId === bookingId)).map(named); },
       async listByProvider(pid) { return clone(s.slips.filter((t) => t.status !== 'cancelled' && (t.fromProviderId === pid || t.toProviderId === pid))).map(named).reverse(); },
+      async listOpen() { return clone(s.slips.filter((t) => t.status === 'pending' || t.status === 'sent')).map(named); },
       async get(id) { const t = s.slips.find((x) => x.id === String(id).toLowerCase()); return t ? named(clone(t)) : null; },
       async insert(t) {
         if (s.slips.some((x) => x.status === 'pending' && x.bookingId === t.bookingId && x.fromProviderId === t.fromProviderId && x.toProviderId === t.toProviderId)) throw new Error('UX_Transfers_OnePending');

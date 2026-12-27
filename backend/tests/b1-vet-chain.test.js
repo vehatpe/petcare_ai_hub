@@ -24,15 +24,9 @@ describe('B1: provider chain & vet-facility links & global vet slot', () => {
     assert.equal((await request(app, 'PATCH', '/api/v1/admin/providers/p-b/parent', { parentProviderId: 'p-a' }, pTok)).status, 403);
     assert.equal((await request(app, 'PATCH', '/api/v1/admin/providers/p-b/parent', { parentProviderId: 'p-a' }, vTok)).status, 403);
 
-    assert.equal((await request(app, 'PATCH', '/api/v1/admin/providers/p-b/parent', { parentProviderId: 'p-b' }, aTok)).status, 422);
-    assert.equal((await request(app, 'PATCH', '/api/v1/admin/providers/p-s/parent', { parentProviderId: 'p-a' }, aTok)).status, 409);
-
-    const ok1 = await request(app, 'PATCH', '/api/v1/admin/providers/p-b/parent', { parentProviderId: 'p-a' }, aTok);
-    assert.equal(ok1.status, 200);
-    assert.equal(ok1.body.data.parentProviderId, 'p-a');
-
-    assert.equal((await request(app, 'PATCH', '/api/v1/admin/providers/p-c/parent', { parentProviderId: 'p-b' }, aTok)).status, 409);
-    assert.equal((await request(app, 'PATCH', '/api/v1/admin/providers/p-a/parent', { parentProviderId: 'p-c' }, aTok)).status, 409);
+    // Admin không còn quyền gán; chỉ xem và gỡ.
+    assert.equal((await request(app, 'PATCH', '/api/v1/admin/providers/p-b/parent', { parentProviderId: 'p-a' }, aTok)).status, 403);
+    state.providers.find((p) => p.id === 'p-b').parentProviderId = 'p-a';
 
     const branches = await request(app, 'GET', '/api/v1/admin/providers/p-a/branches', null, aTok);
     assert.equal(branches.status, 200);
