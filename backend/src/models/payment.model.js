@@ -27,12 +27,13 @@ module.exports = (db) => ({
   },
   async list(bookingId, runner = db) {
     const rows = await runner.query(
-      `SELECT PaymentId, Kind, Method, AmountVnd, CreatedAt, Status, ProviderId, Reference, Note, StatusReason FROM dbo.Booking_Payments
+      `SELECT PaymentId, Kind, Method, AmountVnd, CreatedAt, Status, ProviderId, Reference, Note, StatusReason,
+              (SELECT pr.Name FROM dbo.Providers pr WHERE pr.ProviderId = Booking_Payments.ProviderId) AS BranchName FROM dbo.Booking_Payments
        WHERE BookingId = @id ORDER BY CreatedAt, PaymentId`,
       { id: [T.guid, bookingId] });
     return rows.map((r) => ({
       id: lc(r.PaymentId), kind: r.Kind, method: r.Method, amountVnd: r.AmountVnd, createdAt: iso(r.CreatedAt),
-      status: r.Status, providerId: r.ProviderId || null, reference: r.Reference || null, note: r.Note || null, statusReason: r.StatusReason || null
+      status: r.Status, providerId: r.ProviderId || null, branchName: r.BranchName || null, reference: r.Reference || null, note: r.Note || null, statusReason: r.StatusReason || null
     }));
   },
   async listPending(providerId = null, runner = db) {
@@ -53,6 +54,10 @@ module.exports = (db) => ({
        WHERE PaymentId = @id`,
       { id: [T.guid, id], status: [T.vstr(10), status], reason: [T.str(300), reason], method: [T.vstr(10), method],
         reference: [T.str(100), reference], actor: [T.guid, actorUserId], at: [T.dt, new Date(at)] });
+  },
+  async serviceQuote(serviceId, runner = db) {
+    const rows = await runner.query('SELECT PriceVnd, DepositPercent FROM dbo.Services WHERE ServiceId = @sid AND IsSample = 0', { sid: [T.vstr(50), serviceId] });
+    return rows[0] ? { priceVnd: rows[0].PriceVnd, depositPercent: rows[0].DepositPercent || 0 } : null;
   },
   async listCharges(bookingId, runner = db) {
     const rows = await runner.query(

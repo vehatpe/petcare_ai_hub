@@ -4,6 +4,7 @@ const { netPaid, totalDue, refundDue, refundParts } = require('../utils/payments
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { todayInTz } = require('../utils/time');
+const { createSettlementService } = require('./settlement.service');
 
 const NOT_FOUND = 'Không tìm thấy lịch hẹn này.';
 const PAYABLE = ['pending', 'confirmed', 'completed'];
@@ -33,6 +34,7 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
   const notifier = createSafeNotifier({ models, notificationService });
   const model = () => models.payments;
   const now = () => clock().toISOString();
+  const settlement = createSettlementService({ models, config, clock, logger, notificationService });
 
   const isCurrent = (user, b) => user.role === 'provider' && b.providerId === user.providerId;
   /** Chi nhánh đã nhận (hoặc được báo đã nhận) khoản tiền này. */
@@ -126,10 +128,12 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
     } catch (_) {
       logger?.warn?.('payment_settle_failed');
     }
+    // Phiếu chuyển tiền thu hộ đi theo số tiền hiện tại của lịch.
+    await settlement.sync(bookingId);
   }
 
   /** Thông báo cho khách; lỗi thông báo không làm đổi kết quả nghiệp vụ. */
-  async function notifyCustomer(type, bookingId, actorUserId, dedupe = type) {
+  async function notifyCustomer(type, bookingId, actorUserId, dedupe = type, providerName = null) {
     await notifier.guard(async () => {
       const ctx = await models.bookings.getNotificationContext(bookingId);
       if (!ctx) return;
@@ -137,7 +141,7 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
         type,
         params: {
           audience: 'customer', bookingId: ctx.id, serviceName: ctx.serviceName,
-          providerName: ctx.providerName || '', whenText: formatWhen(ctx.date, ctx.time),
+          providerName: providerName || ctx.providerName || '', whenText: formatWhen(ctx.date, ctx.time),
           ...(ctx.petName ? { petName: ctx.petName } : {})
         },
         dedupeKey: `booking:${bookingId}:${dedupe}`
@@ -177,10 +181,12 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
   return {
     settle,
     settleQuietly,
+    settlement,
 
     /** Sau khi lịch hoàn tất mà còn thiếu tiền thì nhắc khách. */
     async remindDue(bookingId) {
       if (!model()) return;
+      await settlement.sync(bookingId);
       try {
         const b = await model().context(bookingId);
         if (!b || b.status !== 'completed') return;
@@ -295,14 +301,16 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
       const method = input.method || 'cash';
       if (!COUNTER_METHODS.includes(method)) throw validation('Hình thức hoàn không hợp lệ.', { method: 'Chọn tiền mặt, chuyển khoản hoặc thẻ.' });
       const reference = text(input.reference, 100, 'reference');
+      let refundedBy = null;
       await locked(user, bookingId, async (tx, b, m) => {
         const p = findPayment(m.payments, paymentId);
+        refundedBy = p.branchName;
         if (user.role === 'provider') assertCollector(user, p, b);
         if (p.kind !== 'refund' || p.status !== 'pending') throw conflict('Giao dịch này đã được xử lý.', undefined, 'already_decided');
         await model().setStatus({ id: p.id, status: 'confirmed', method, reference, actorUserId: user.id, at: now() }, tx);
         await audit(user.id, 'payment_refund', bookingId, { amountVnd: p.amountVnd, method }, tx);
       });
-      await notifyCustomer(NT.BOOKING_REFUND_DONE, bookingId, user.id, `refunded:${paymentId}`);
+      await notifyCustomer(NT.BOOKING_REFUND_DONE, bookingId, user.id, `refunded:${paymentId}`, refundedBy);
       return this.summary(user, bookingId);
     },
 

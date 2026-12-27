@@ -39,6 +39,11 @@ const NOTIFICATION_TYPES = Object.freeze({
   // Khách báo đã chuyển khoản -> cơ sở cần đối chiếu; cơ sở đã trả tiền hoàn -> báo khách
   BOOKING_PAYMENT_CLAIMED: 'booking.payment_claimed',
   BOOKING_REFUND_DONE: 'booking.refund_done',
+  // Phiếu chuyển tiền thu hộ giữa các chi nhánh
+  TRANSFER_CREATED: 'transfer.created',
+  TRANSFER_SENT: 'transfer.sent',
+  TRANSFER_NOT_RECEIVED: 'transfer.not_received',
+  TRANSFER_RECEIVED: 'transfer.received',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
@@ -513,6 +518,10 @@ const DEFINITIONS = Object.freeze({
     title: 'Cơ sở đã hoàn tiền cho bạn',
     link: () => ({})
   }),
+  [NOTIFICATION_TYPES.TRANSFER_CREATED]: bookingDef({ title: 'Có phiếu chuyển tiền thu hộ mới', link: () => ({}) }),
+  [NOTIFICATION_TYPES.TRANSFER_SENT]: bookingDef({ title: 'Chi nhánh đã chuyển tiền thu hộ', link: () => ({}) }),
+  [NOTIFICATION_TYPES.TRANSFER_NOT_RECEIVED]: bookingDef({ title: 'Chi nhánh báo chưa nhận được tiền', link: () => ({}) }),
+  [NOTIFICATION_TYPES.TRANSFER_RECEIVED]: bookingDef({ title: 'Chi nhánh đã nhận tiền thu hộ', link: () => ({}) }),
   [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,
   [NOTIFICATION_TYPES.BOOKING_EXPIRED]: bookingDef({
     title: (audience) => (audience === 'customer'
