@@ -284,3 +284,6 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 
 ### 040_Chain_Requests.sql
 - Bảng `Chain_Requests`: chi nhánh xin liên kết, cơ sở cha duyệt. Không đổi liên kết đang có.
+
+### 041_Chain_Leave_Requests.sql
+- `Chain_Requests.Kind`: `join` | `leave`.
