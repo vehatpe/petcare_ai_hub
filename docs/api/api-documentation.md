@@ -954,3 +954,10 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 - Admin được `PATCH .../decision` khi cơ sở đã thu bị khóa.
 - `GET /provider/money-tasks`, `GET /admin/money-tasks`: khoản chờ đối chiếu hoặc chờ hoàn.
 - Thông báo mới: `booking.payment_claimed` (cơ sở), `booking.refund_done` (khách).
+
+## Chuyển tiền thu hộ giữa chi nhánh (migration 039)
+- `GET /provider/settlements?from=&to=`: `payableVnd`, `receivableVnd`, `inTransitOutVnd`, `collectedVnd`, `transferredOutVnd`, `transferredInVnd`, `heldVnd`, `items`, `moved`.
+- `PATCH /provider/settlements/:id/send` `{ method, reference?, amountVnd? }` (chỉ bên gửi); `.../receive`, `.../not-received` `{ reason }` (chỉ bên nhận). Không phải bên liên quan: 404.
+- `GET /bookings/:id/transfer-quote?serviceId=&units=` (khách).
+- Phiếu chỉ lập cho lịch hoàn tất. Số tiền = min(tiền bên thu hộ đang giữ, phần bên làm còn thiếu), chia lần lượt khi có nhiều bên thu hộ.
+- Chỉ phiếu `received` làm đổi `heldVnd`.

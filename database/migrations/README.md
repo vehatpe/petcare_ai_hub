@@ -278,3 +278,6 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 ### 038_Payment_Workflow.sql
 - `Booking_Payments`: thêm `Status`, `ProviderId` (chi nhánh đã thu), `Reference`, `Note`, `StatusReason`, `DecidedAt`, `DecidedByUserId`; phương thức thêm `transfer`, `card`. Bỏ `UX_Payments_OneRefund`, thêm `UX_Payments_OnePendingClaim`.
 - `Bookings.DepositForfeitLocked`; bảng mới `Booking_Charges`, `Record_Revisions`.
+
+### 039_Branch_Transfers.sql
+- Bảng `Branch_Transfers`: phiếu chuyển tiền thu hộ giữa chi nhánh (`pending|sent|received|cancelled`), một phiếu chờ cho mỗi (lịch, bên gửi, bên nhận).
