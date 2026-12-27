@@ -1,5 +1,6 @@
 'use strict';
 const { T, lc, iso } = require('./db');
+const { CHARGES_SQL } = require('./money-sql');
 const { AWAITING_CLOSE_SQL } = require('./booking.model');
 const { NEEDS_REASSIGN_SQL } = require('../utils/vet-availability');
 const { buildMeta } = require('../utils/pagination');
@@ -173,8 +174,9 @@ module.exports = (db) => ({
     const rows = await runner.query(
       `SELECT CONVERT(CHAR(10), BookingDate, 23) AS RevenueDate,
               COUNT(*) AS CompletedCount,
-              COALESCE(SUM(CAST(PriceVnd AS BIGINT)), 0) AS RevenueVnd
+              COALESCE(SUM(t.Total), 0) AS RevenueVnd
        FROM dbo.Bookings
+       CROSS APPLY (SELECT CAST(Bookings.PriceVnd + ${CHARGES_SQL('Bookings')} AS BIGINT) AS Total) t
        WHERE ProviderId = @id
          AND Status = 'completed'
          AND BookingDate >= CAST(@fromDate AS DATE)
@@ -185,8 +187,9 @@ module.exports = (db) => ({
     );
     const [all] = await runner.query(
       `SELECT COUNT(*) AS CompletedCount,
-              COALESCE(SUM(CAST(PriceVnd AS BIGINT)), 0) AS RevenueVnd
+              COALESCE(SUM(t.Total), 0) AS RevenueVnd
        FROM dbo.Bookings
+       CROSS APPLY (SELECT CAST(Bookings.PriceVnd + ${CHARGES_SQL('Bookings')} AS BIGINT) AS Total) t
        WHERE ProviderId = @id AND Status = 'completed'`,
       { id: [T.vstr(50), providerId] }
     );

@@ -1,5 +1,6 @@
 'use strict';
 const { T, lc, iso, isUniqueViolation, acquireVetLock } = require('./db');
+const { CHARGES_SQL, PAID_SQL, PENDING_SQL } = require('./money-sql');
 const { HELD_VET_EQ_SQL, ETA_APPLY_SQL, ETA_COLUMNS_SQL, AWAITING_VET_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
 const { decideBooking, etaFromAhead, fits } = require('../utils/slot-budget');
 const { stayFits, hourlyStayFits, hasHourlyPetOverlap, nightsBetween } = require('../utils/booking-stay');
@@ -145,6 +146,9 @@ const upcomingExpr = (a = '') => {
 
 const mapProvider = (r) => r && ({
   paidVnd: Number(r.PaidVnd) || 0,
+  totalVnd: r.TotalVnd == null ? r.PriceVnd : Number(r.TotalVnd),
+  pendingClaim: Boolean(r.PendingClaim),
+  pendingRefund: Boolean(r.PendingRefund),
   invoiceIssued: Boolean(r.InvoiceIssuedAt),
   id: lc(r.BookingId),
   code: r.BookingCode,
@@ -201,14 +205,15 @@ const mapVet = (r) => r && ({
   hasMedicalRecord: Boolean(r.HasMedicalRecord)
 });
 
-/** Số tiền đã thu (trừ hoàn) của một lịch. */
-const PAID_SQL = (alias = 'b') => `ISNULL((SELECT SUM(CASE WHEN py.Kind = 'refund' THEN -py.AmountVnd ELSE py.AmountVnd END)
-  FROM dbo.Booking_Payments py WHERE py.BookingId = ${alias}.BookingId), 0)`;
-const UNPAID_SQL = (alias = 'b') => `(${alias}.Status = 'completed' AND ${alias}.PriceVnd > ${PAID_SQL(alias)})`;
+/** Lịch cần xử lý tiền: hoàn tất còn thiếu, chờ đối chiếu chuyển khoản, hoặc chờ hoàn tiền. */
+const UNPAID_SQL = (alias = 'b') => `((${alias}.Status = 'completed' AND ${alias}.PriceVnd + ${CHARGES_SQL(alias)} > ${PAID_SQL(alias)})
+  OR ${PENDING_SQL(alias)} OR ${PENDING_SQL(alias, true)})`;
 
 const PROVIDER_SELECT = `
   SELECT b.BookingId, b.BookingCode, b.ProviderId, b.VetId, b.PreferredVetId,
-         b.PetName, b.ServiceName, b.PriceVnd, b.InvoiceIssuedAt, ${PAID_SQL('b')} AS PaidVnd,
+         b.PetName, b.ServiceName, b.PriceVnd, b.InvoiceIssuedAt, ${PAID_SQL('b')} AS PaidVnd, b.PriceVnd + ${CHARGES_SQL('b')} AS TotalVnd,
+         CASE WHEN ${PENDING_SQL('b')} THEN 1 ELSE 0 END AS PendingClaim,
+         CASE WHEN ${PENDING_SQL('b', true)} THEN 1 ELSE 0 END AS PendingRefund,
          CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime, b.Notes, b.Status, CONVERT(CHAR(10), b.StayCheckoutDate, 23) AS StayCheckoutDate, b.StayHours,
          b.ConfirmedAt, b.CompletedAt, b.NoShowAt, b.CancelledBy, b.CancelReason, b.CreatedAt,
          pt.Species AS PetSpecies, sv.Category AS ServiceCategory,
@@ -909,8 +914,9 @@ module.exports = (db) => {
       const day = 'b.BookingDate';
       const rows = await db.query(
         `SELECT CONVERT(CHAR(10), ${day}, 23) AS Day, b.ProviderId, pr.Name AS ProviderName, b.ServiceName,
-                COUNT(*) AS N, SUM(CAST(b.PriceVnd AS BIGINT)) AS Total
-         FROM dbo.Bookings b JOIN dbo.Providers pr ON pr.ProviderId = b.ProviderId
+                COUNT(*) AS N, SUM(b.Total) AS Total
+         FROM (SELECT bk.*, CAST(bk.PriceVnd + ${CHARGES_SQL('bk')} AS BIGINT) AS Total FROM dbo.Bookings bk) b
+         JOIN dbo.Providers pr ON pr.ProviderId = b.ProviderId
          WHERE b.Status = 'completed' AND pr.IsSample = 0 AND ${day} BETWEEN CAST(@from AS DATE) AND CAST(@to AS DATE)
            ${providerId ? 'AND b.ProviderId = @providerId' : ''}
          GROUP BY ${day}, b.ProviderId, pr.Name, b.ServiceName`,
@@ -1088,7 +1094,7 @@ module.exports = (db) => {
      * cùng thứ tự với xác nhận/gán bác sĩ). Kiểm phút theo thời lượng dịch vụ ĐÍCH (loại chính lịch này); cập nhật
      * `DurationMinutes` theo dịch vụ đích. `eligibleVetIdsFor({target, tx})`: bác sĩ đủ điều kiện của cơ sở đích (khi không chọn bác sĩ).
      */
-    async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
+    async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, preferredVetId, guard, lockDeposit = () => false, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
       try {
         return await db.transaction(async (tx) => {
           if (!(await acquireVetLock(tx, 'schedule-integrity'))) return { ok: false, reason: 'busy' };
@@ -1151,14 +1157,18 @@ module.exports = (db) => {
              SET ProviderId = @toProvider, ServiceId = @svc, ServiceName = @svcName, ProviderLabel = @label, PriceVnd = @price,
                  DurationMinutes = @dur,
                  BookingDate = CAST(@d AS DATE), BookingTime = @t, StayCheckoutDate=CAST(@checkout AS DATE), StayHours=@stayHours, Status = 'pending', VetId = @assignedVet, PreferredVetId = @pref,
-                 DepositVnd = ISNULL((SELECT CAST(ROUND(@price * sd.DepositPercent / 100.0, 0) AS INT) FROM dbo.Services sd WHERE sd.ServiceId = @svc AND sd.IsSample = 0), 0),
+                 DepositVnd = CASE WHEN (@lockDeposit = 1 OR DepositForfeitLocked = 1)
+                       AND DepositVnd > ISNULL((SELECT CAST(ROUND(@price * sd.DepositPercent / 100.0, 0) AS INT) FROM dbo.Services sd WHERE sd.ServiceId = @svc AND sd.IsSample = 0), 0)
+                   THEN CASE WHEN DepositVnd > @price THEN @price ELSE DepositVnd END
+                   ELSE ISNULL((SELECT CAST(ROUND(@price * sd.DepositPercent / 100.0, 0) AS INT) FROM dbo.Services sd WHERE sd.ServiceId = @svc AND sd.IsSample = 0), 0) END,
+                 DepositForfeitLocked = CASE WHEN @lockDeposit = 1 THEN 1 ELSE DepositForfeitLocked END,
                  ConfirmedAt = NULL, ReminderSentAt = NULL, QueueEnteredAt=SYSUTCDATETIME(), UpdatedAt = SYSUTCDATETIME()
              WHERE BookingId = @self`,
             {
               ...p, toProvider: [T.vstr(50), target.providerId], svcName: [T.str(200), target.serviceName],
               label: [T.str(260), `${target.providerName} (${target.providerArea})`], price: [T.int, transferPrice], checkout: [T.ymd, checkoutDate], stayHours: [T.int, stayHours || null],
               dur: [T.int, target.durationMinutes],
-              pref: [T.guid, preferredVetId || null], assignedVet: [T.guid, assignedVetId]
+              pref: [T.guid, preferredVetId || null], assignedVet: [T.guid, assignedVetId], lockDeposit: [T.int, lockDeposit() ? 1 : 0]
             }
           );
           await tx.exec(

@@ -26,6 +26,13 @@ function createHealthService({ models, config, clock = () => new Date(), notific
     return records.map((r) => ({ ...r, addenda: all.filter((a) => a.recordId === r.id).map(({ recordId, ...a }) => a) }));
   }
 
+  /** Chỉ số và mũi tiêm chỉ ghi được tới 7 ngày sau ngày khám đã hoàn tất (cùng mốc với đơn thuốc). */
+  function assertStillOpen(b) {
+    if (b.status === 'completed' && (b.checkoutDate || b.date) < addDaysYmd(today(), -7)) {
+      throw conflict('Đã quá 7 ngày sau khám nên hồ sơ đã khóa.', {}, 'record_locked');
+    }
+  }
+
   return {
     async aggregate(ownerId, petId) {
       if (!isUuid(petId)) fail({ petId: 'Vui lòng chọn thú cưng.' });
@@ -315,6 +322,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
         if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) {
           throw conflict('Chưa đến giờ dự kiến, chưa thể ghi chỉ số sức khỏe.', {}, 'too_early');
         }
+        assertStillOpen(b);
         const pet = b.petId ? await models.pets.getById(b.petId, tx) : null;
         if (!pet) {
           throw conflict('Hồ sơ thú cưng đã bị xóa, không thể ghi chỉ số sức khỏe.', {}, 'pet_deleted');
@@ -362,8 +370,15 @@ function createHealthService({ models, config, clock = () => new Date(), notific
         if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
         if (!['confirmed','completed'].includes(b.status)) throw conflict('Chỉ ghi tiêm chủng khi lịch đã xác nhận hoặc hoàn tất.',{},'invalid_transition');
         if (minutesUntil(b.date,b.etaTime||b.time,clock,config.timezone)>0) throw conflict('Chưa đến giờ dự kiến, chưa thể ghi tiêm chủng.',{},'too_early');
+        assertStillOpen(b);
         const pet = b.petId ? await models.pets.getById(b.petId,tx) : null;
         if (!pet) throw conflict('Hồ sơ thú cưng đã bị xóa, không thể ghi tiêm chủng.',{},'pet_deleted');
+        // Mũi tiêm được cơ sở xác nhận không thể có trước ngày khám của lịch (ngày tương lai đã bị chặn ở bước kiểm dữ liệu).
+        if (value.administeredOn < b.date) fail({ administeredOn: 'Ngày tiêm không thể trước ngày khám của lịch hẹn. Mũi tiêm cũ do chủ nuôi tự khai.' });
+        const name = value.vaccineName.toLowerCase();
+        if ((await models.health.listVaccinations(b.petId)).some((v) => v.source === 'clinic' && v.administeredOn === value.administeredOn && v.vaccineName.toLowerCase() === name)) {
+          throw conflict('Mũi tiêm này đã được ghi cho thú cưng trong ngày.',{},'already_recorded');
+        }
         const row=await models.health.addVaccination({
           id:crypto.randomUUID(),petId:b.petId,bookingId:b.id,...value,
           providerName:b.providerName||'',source:'clinic',createdAt:clock().toISOString()

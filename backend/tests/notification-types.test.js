@@ -186,7 +186,7 @@ test("booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ �
     "booking.created": "Có lịch hẹn mới",
     "booking.confirmed": "Lịch hẹn đã được xác nhận",
     "booking.record_updated": "Bác sĩ đã gửi hồ sơ khám",
-    "booking.invoice_issued": "Cơ sở đã gửi hóa đơn",
+    "booking.invoice_issued": "Cơ sở đã gửi phiếu thanh toán",
     "booking.payment_due": "Lịch hẹn còn khoản chưa thanh toán",
     "booking.cancelled_by_customer": "Khách đã hủy lịch hẹn",
     "booking.cancelled_by_provider": "Cơ sở đã hủy lịch hẹn",

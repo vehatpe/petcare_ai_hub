@@ -103,10 +103,17 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
   const fileDto = ({ id, title, mime, size, createdAt }) => ({ id, title, mime, size, createdAt });
 
   async function view(user, booking) {
-    const [prescription, labResults, files] = await Promise.all([
-      clinical.listPrescription(booking.id), clinical.listLabResults(booking.id), clinical.listAttachments(booking.id)
+    const [prescription, labResults, files, history] = await Promise.all([
+      clinical.listPrescription(booking.id), clinical.listLabResults(booking.id), clinical.listAttachments(booking.id),
+      clinical.listRevisions(booking.id)
     ]);
-    return { bookingId: booking.id, canEdit: canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto) };
+    return { bookingId: booking.id, canEdit: canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto), history };
+  }
+
+  /** Giữ lại bản cũ trước khi ghi đè (chỉ khi bản cũ có nội dung và thật sự đổi). */
+  async function keepRevision(tx, user, bookingId, kind, previous, next) {
+    if (!previous.length || JSON.stringify(previous) === JSON.stringify(next)) return;
+    await clinical.addRevision(tx, { bookingId, kind, vetId: user.id, rows: previous, replacedAt: clock().toISOString() });
   }
 
   async function removeFileQuietly(key) {
@@ -130,6 +137,7 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
         return { ...row, days };
       });
       await models.transaction(async (tx) => {
+        await keepRevision(tx, user, booking.id, 'prescription', await clinical.listPrescription(booking.id, tx), rows);
         await clinical.replacePrescription(tx, booking.id, user.id, rows);
         await audit(user, 'prescription_save', booking.id, { count: rows.length }, tx);
       });
@@ -141,6 +149,7 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
       const booking = await forEdit(user, bookingId);
       const rows = cleanRows(body?.results, LAB_SPEC, MAX_RESULTS, 'results');
       await models.transaction(async (tx) => {
+        await keepRevision(tx, user, booking.id, 'lab', await clinical.listLabResults(booking.id, tx), rows);
         await clinical.replaceLabResults(tx, booking.id, user.id, rows);
         await audit(user, 'lab_results_save', booking.id, { count: rows.length }, tx);
       });

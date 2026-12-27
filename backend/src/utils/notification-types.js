@@ -180,7 +180,7 @@ function bookingDef({ title, link, extraAllowed = [], lead }) {
 
 /** Hóa đơn: bấm thông báo mở thẳng bản hóa đơn. */
 function invoiceDef() {
-  const base = bookingDef({ title: 'Cơ sở đã gửi hóa đơn', link: () => ({}) });
+  const base = bookingDef({ title: 'Cơ sở đã gửi phiếu thanh toán', link: () => ({}) });
   return Object.freeze({
     ...base,
     build(params) {

@@ -19,6 +19,7 @@ const reminderRules = require('../utils/booking-reminder');
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 const { createSafeMail } = require('../utils/safe-mail');
 const emailTemplates = require('../utils/email-templates');
+const { FREE_CANCEL_MINUTES } = require('../utils/payments');
 
 const MAX_TRANSFERS = 2;
 const VET_NOT_APPLICABLE_MSG = 'Dịch vụ này không cần bác sĩ thú y.';
@@ -286,7 +287,8 @@ function createBookingService({ paymentService = null, models, config, clock = (
           to: 'cancelled',
           fields: {
             cancelledAt: clock().toISOString(),
-            cancelledBy: 'customer',
+            // Cơ sở bị khóa thì không phải lỗi của khách: ghi là hệ thống hủy để được hoàn đủ.
+            cancelledBy: facilityActive ? 'customer' : 'system',
             cancelReason: reason || (facilityActive ? null : FACILITY_SUSPENDED_REASON)
           }
         });
@@ -384,7 +386,10 @@ function createBookingService({ paymentService = null, models, config, clock = (
       if (Object.keys(errors).length) throw validation('Vui lòng kiểm tra lại các trường được đánh dấu.', errors);
 
       // Mọi kiểm tra nghiệp vụ chạy trong transaction (sau khi khóa hàng lịch); ném AppError TRƯỚC khi ghi.
+      // Đổi/chuyển một lịch đã xác nhận trong vòng 24 giờ: điều kiện mất cọc đi theo lịch mới.
+      let lockDeposit = false;
       const guard = async ({ ctx, target, tx }) => {
+        lockDeposit = ctx.status === 'confirmed' && minutesUntil(ctx.date, ctx.time, clock, config.timezone) < FREE_CANCEL_MINUTES;
         const reason = this._transferReason(ctx);
         if (reason === 'status') {
           const msg = ctx.hasMedicalRecord && ['pending', 'confirmed'].includes(ctx.status)
@@ -453,6 +458,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
         time, checkoutDate, stayHours: stayHoursRaw !== undefined && stayHoursRaw !== null && stayHoursRaw !== '' ? Number(stayHoursRaw) : null, changedAt:clock().toISOString(),
         preferredVetId,
         guard,
+        lockDeposit: () => lockDeposit,
         // Chỉ mã cơ sở (≤ 50 ký tự mỗi mã) — không ghi ghi chú, tên thú cưng hay giá.
         auditDetail: ({ ctx, target }) => JSON.stringify({ from: ctx.providerId, to: target.providerId }),
         // SLOT-B: kiểm phút theo thời lượng dịch vụ ĐÍCH; khi không chọn bác sĩ thì theo quỹ chung bác sĩ của cơ sở đích.

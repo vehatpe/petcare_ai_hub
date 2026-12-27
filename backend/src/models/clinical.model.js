@@ -51,6 +51,19 @@ module.exports = (db) => ({
       );
     }
   },
+  async addRevision(tx, r) {
+    await tx.exec(
+      `INSERT INTO dbo.Record_Revisions (RevisionId, BookingId, Kind, VetId, ContentJson, ReplacedAt)
+       VALUES (@rid, @id, @kind, @vetId, @json, @at)`,
+      { rid: [T.guid, crypto.randomUUID()], id: [T.guid, r.bookingId], kind: [T.vstr(12), r.kind], vetId: [T.guid, r.vetId],
+        json: [T.max, JSON.stringify(r.rows)], at: [T.dt, new Date(r.replacedAt)] });
+  },
+  async listRevisions(bookingId, runner = db) {
+    return (await runner.query(
+      'SELECT Kind, ContentJson, ReplacedAt FROM dbo.Record_Revisions WHERE BookingId = @id ORDER BY ReplacedAt',
+      { id: [T.guid, bookingId] }
+    )).map((r) => ({ kind: r.Kind, replacedAt: new Date(r.ReplacedAt).toISOString(), rows: JSON.parse(r.ContentJson) }));
+  },
   async listAttachments(bookingId, runner = db) {
     return (await runner.query(
       'SELECT * FROM dbo.Booking_Attachments WHERE BookingId = @id ORDER BY CreatedAt',

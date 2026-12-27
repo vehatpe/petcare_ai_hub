@@ -1,4 +1,5 @@
 'use strict';
+const { totalDue } = require('../../src/utils/payments');
 /**
  * TEST DOUBLE - in-memory implementation of the SAME model interface the services use
  * (see src/models/*.model.js). Never import this from src/. It exists so tests run
@@ -23,7 +24,7 @@ const {addDays: stayAddDays} = require('../../src/utils/time');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], payments: [], clinical: {}, attachments: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], payments: [], charges: [], revisions: [], clinical: {}, attachments: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -326,8 +327,10 @@ function createFakeModels() {
     }
   };
 
-  const paidOf = (b) => s.payments.filter((p) => p.bookingId === b.id).reduce((n, p) => n + (p.kind === 'refund' ? -p.amountVnd : p.amountVnd), 0);
-  const unpaidOf = (b) => b.status === 'completed' && b.priceVnd > paidOf(b);
+  const paidOf = (b) => s.payments.filter((p) => p.bookingId === b.id && p.status === 'confirmed').reduce((n, p) => n + (p.kind === 'refund' ? -p.amountVnd : p.amountVnd), 0);
+  const totalOf = (b) => totalDue(b.priceVnd, s.charges.filter((c) => c.bookingId === b.id));
+  const hasPending = (b, refund) => s.payments.some((p) => p.bookingId === b.id && p.status === 'pending' && (p.kind === 'refund') === refund);
+  const unpaidOf = (b) => (b.status === 'completed' && totalOf(b) > paidOf(b)) || hasPending(b, false) || hasPending(b, true);
 
   const models = {
     users: {
@@ -531,6 +534,8 @@ function createFakeModels() {
           vaccs: clone(s.vaccs),
           records: clone(s.records),
           payments: clone(s.payments),
+          charges: clone(s.charges),
+          revisions: clone(s.revisions),
           clinical: clone(s.clinical),
           attachments: clone(s.attachments),
           bookings: clone(s.bookings),
@@ -578,6 +583,8 @@ function createFakeModels() {
           s.chatMessages.length = 0; s.chatMessages.push(...snapshot.chatMessages);
           s.auditLogs.length = 0; s.auditLogs.push(...snapshot.auditLogs);
           s.payments.length = 0; s.payments.push(...snapshot.payments);
+          s.charges.length = 0; s.charges.push(...snapshot.charges);
+          s.revisions.length = 0; s.revisions.push(...snapshot.revisions);
           s.clinical = snapshot.clinical;
           s.attachments.length = 0; s.attachments.push(...snapshot.attachments);
           // Các model giả có thể gán lại mảng (vd. saveVetSchedule) nên khôi phục bằng phép gán.
@@ -934,14 +941,14 @@ function createFakeModels() {
           if (b.date >= fromDate && b.date <= toDate) {
             const cur = byDate.get(b.date) || { date: b.date, completedCount: 0, revenueVnd: 0 };
             cur.completedCount += 1;
-            cur.revenueVnd += Number(b.priceVnd || 0);
+            cur.revenueVnd += totalOf(b);
             byDate.set(b.date, cur);
           }
         }
         return {
           daily: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
           allTimeCompletedCount: completed.length,
-          allTimeRevenueVnd: completed.reduce((acc, b) => acc + Number(b.priceVnd || 0), 0)
+          allTimeRevenueVnd: completed.reduce((acc, b) => acc + totalOf(b), 0)
         };
       },
       async listServiceCategories(providerId) {
@@ -1364,6 +1371,8 @@ function createFakeModels() {
       async replacePrescription(_tx, id, _vetId, items) { (s.clinical[id] ||= {}).prescription = clone(items); },
       async replaceLabResults(_tx, id, _vetId, results) { (s.clinical[id] ||= {}).labResults = clone(results); },
       async listAttachments(id) { return clone(s.attachments.filter((a) => a.bookingId === id)); },
+      async addRevision(_tx, r) { s.revisions.push(clone(r)); },
+      async listRevisions(id) { return clone(s.revisions.filter((r) => r.bookingId === id)).map(({ kind, replacedAt, rows }) => ({ kind, replacedAt, rows })); },
       async getAttachment(id, aid) { return clone(s.attachments.find((a) => a.bookingId === id && a.id === aid) || null); },
       async addAttachment(_tx, a) { s.attachments.push(clone(a)); },
       async removeAttachment(_tx, aid) { const i = s.attachments.findIndex((a) => a.id === aid); if (i >= 0) s.attachments.splice(i, 1); }
@@ -1371,14 +1380,21 @@ function createFakeModels() {
     payments: {
       async markInvoiceIssued(id, at) { const b = s.bookings.find((x) => x.id === id); if (b && !b.invoiceIssuedAt) b.invoiceIssuedAt = at; },
       async money({ providerId = null, offsetMinutes }) {
-        const mine = (b) => b && (providerId ? b.providerId === providerId : !s.providers.find((p) => p.id === b.providerId)?.isSample);
-        const signed = (p) => (p.kind === 'refund' ? -p.amountVnd : p.amountVnd);
-        const collected = s.payments.filter((p) => mine(s.bookings.find((b) => b.id === p.bookingId)))
-          .map((p) => ({ day: new Date(Date.parse(p.createdAt) + offsetMinutes * 60000).toISOString().slice(0, 10), total: signed(p) }));
-        const outstanding = s.bookings.filter((b) => b.status === 'completed' && mine(b))
-          .map((b) => ({ day: b.date, total: b.priceVnd - s.payments.filter((p) => p.bookingId === b.id).reduce((n, p) => n + signed(p), 0) }))
-          .filter((r) => r.total > 0);
+        const mine = (pid) => (providerId ? pid === providerId : !s.providers.find((p) => p.id === pid)?.isSample);
+        const collected = s.payments.filter((p) => p.status === 'confirmed' && s.bookings.some((b) => b.id === p.bookingId)
+          && mine(p.providerId || s.bookings.find((b) => b.id === p.bookingId).providerId))
+          .map((p) => ({ day: new Date(Date.parse(p.createdAt) + offsetMinutes * 60000).toISOString().slice(0, 10), total: p.kind === 'refund' ? -p.amountVnd : p.amountVnd }));
+        const outstanding = s.bookings.filter((b) => b.status === 'completed' && mine(b.providerId))
+          .map((b) => ({ day: b.date, total: totalOf(b) - paidOf(b) })).filter((r) => r.total > 0);
         return { collected, outstanding };
+      },
+      async listCharges(id) { return clone(s.charges.filter((c) => c.bookingId === String(id).toLowerCase())).map(({ bookingId: _b, actorUserId: _a, ...c }) => c); },
+      async insertCharge(c) { s.charges.push({ ...clone(c), id: require('node:crypto').randomUUID(), bookingId: String(c.bookingId).toLowerCase(), voidedAt: null, voidReason: null }); },
+      async voidCharge(id, reason, at) { const c = s.charges.find((x) => x.id === id); if (c) { c.voidedAt = at; c.voidReason = reason; } },
+      async setStatus({ id, status, reason = null, method = null, reference = null, at }) {
+        const i = s.payments.findIndex((x) => x.id === id);
+        const p = s.payments[i];
+        s.payments[i] = { ...p, status, statusReason: reason, method: method || p.method, reference: reference || p.reference, createdAt: status === 'confirmed' ? at : p.createdAt };
       },
       async context(bookingId) {
         const b = s.bookings.find((x) => x.id === String(bookingId).toLowerCase());
@@ -1388,7 +1404,7 @@ function createFakeModels() {
           id: b.id, code: b.code, ownerId: b.ownerId, providerId: b.providerId, status: b.status,
           priceVnd: b.priceVnd, depositVnd: b.depositVnd || 0, date: b.date, time: b.time,
           cancelledBy: b.cancelledBy || null, cancelledAt: b.cancelledAt || null, confirmedAt: b.confirmedAt || null,
-          serviceName: b.serviceName, providerName: b.providerName, petName: b.petName, customerName: u?.fullName || null, invoiceIssuedAt: b.invoiceIssuedAt || null
+          serviceName: b.serviceName, providerName: b.providerName, petName: b.petName, customerName: u?.fullName || null, invoiceIssuedAt: b.invoiceIssuedAt || null, forfeitLocked: Boolean(b.forfeitLocked)
         };
       },
       async list(bookingId) {
@@ -1396,8 +1412,9 @@ function createFakeModels() {
       },
       async insert(p) {
         const bookingId = String(p.bookingId).toLowerCase();
-        if (p.kind === 'refund' && s.payments.some((x) => x.bookingId === bookingId && x.kind === 'refund')) throw new Error('UX_Payments_OneRefund');
-        s.payments.push({ id: `pay-${s.payments.length + 1}`, bookingId, kind: p.kind, method: p.method, amountVnd: p.amountVnd, createdAt: p.createdAt });
+        if ((p.status === 'pending') && p.kind !== 'refund' && s.payments.some((x) => x.bookingId === bookingId && x.status === 'pending' && x.kind !== 'refund')) throw new Error('UX_Payments_OnePendingClaim');
+        s.payments.push({ id: require('node:crypto').randomUUID(), bookingId, kind: p.kind, method: p.method, amountVnd: p.amountVnd, createdAt: p.createdAt,
+          status: p.status || 'confirmed', providerId: p.providerId || null, reference: p.reference || null, note: p.note || null, statusReason: null });
       }
     },
 
@@ -1521,7 +1538,7 @@ function createFakeModels() {
         return s.bookings.filter((b) => b.status === 'completed' && (!providerId || b.providerId === providerId)).map((b) => {
           const pr = s.providers.find((p) => p.id === b.providerId) || {};
           const day = b.date;
-          return { day, providerId: b.providerId, providerName: pr.name, serviceName: b.serviceName, count: 1, total: b.priceVnd, sample: pr.isSample };
+          return { day, providerId: b.providerId, providerName: pr.name, serviceName: b.serviceName, count: 1, total: totalOf(b), sample: pr.isSample };
         }).filter((r) => !r.sample && r.day >= from && r.day <= to);
       },
       async transition(executor, id, { from, to, fields = {} }) {
@@ -1705,7 +1722,7 @@ function createFakeModels() {
         filtered.sort((a, b) => (a.date + a.time + a.id).localeCompare(b.date + b.time + b.id));
         const items = await Promise.all(filtered.slice(offset, offset + limit).map(async (b) => ({
           ...(await this.getByIdForProvider(b.id, providerId, filters.today)),
-          paidVnd: paidOf(b), invoiceIssued: Boolean(b.invoiceIssuedAt)
+          paidVnd: paidOf(b), invoiceIssued: Boolean(b.invoiceIssuedAt), totalVnd: totalOf(b), pendingClaim: hasPending(b, false), pendingRefund: hasPending(b, true)
         })));
         return { items, summary, total: filtered.length };
       },
@@ -1753,7 +1770,7 @@ function createFakeModels() {
         };
       },
       /** Giả lập transaction + khóa hàng: mọi lần chuyển chạy tuần tự (tương đương UPDLOCK/HOLDLOCK). */
-      async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, changedAt = null, preferredVetId, guard, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
+      async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, changedAt = null, preferredVetId, guard, lockDeposit = () => false, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
         return withVetLock('booking-transfer-global', () => inFakeTx(async () => {
           if (!(await models.schedule.acquireIntegrityLock(models.admin))) return { ok: false, reason: 'busy' };
           if (preferredVetId && !(await this.acquireVetLock(models.admin, preferredVetId))) return { ok: false, reason: 'busy' };
@@ -1794,7 +1811,9 @@ function createFakeModels() {
           const nextPrice = (target.serviceId === ctx.serviceId ? Math.round(ctx.priceVnd / (ctx.checkoutDate ? nightsBetween(ctx.date, ctx.checkoutDate) : (ctx.stayHours || 1))) : target.priceVnd) * (checkoutDate ? nightsBetween(date, checkoutDate) : (stayHours || 1));
           delete b.checkoutDate;
           delete b.stayHours;
-          b.depositVnd = Math.round(nextPrice * ((s.services.find((x) => x.id === target.serviceId) || {}).depositPercent || 0) / 100);
+          const freshDeposit = Math.round(nextPrice * ((s.services.find((x) => x.id === target.serviceId) || {}).depositPercent || 0) / 100);
+          b.depositVnd = (lockDeposit() || b.forfeitLocked) && (before.depositVnd || 0) > freshDeposit ? Math.min(before.depositVnd, nextPrice) : freshDeposit;
+          if (lockDeposit()) b.forfeitLocked = true;
           Object.assign(b, {
             providerId: target.providerId, serviceId: target.serviceId, serviceName: target.serviceName,
             providerName: `${target.providerName} (${target.providerArea})`, priceVnd: nextPrice,
