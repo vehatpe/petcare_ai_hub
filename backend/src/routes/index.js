@@ -117,6 +117,8 @@ function createRouter({ services, mw, config, models }) {
   r.get('/provider/chain', provider, c.chain.view);
   r.get('/provider/chain/report', provider, c.chain.report);
   r.post('/provider/chain/requests', provider, c.chain.request);
+  r.post('/provider/chain/leave', provider, c.chain.leave);
+  r.get('/admin/chain/overdue-leaves', admin, c.chain.overdueLeaves);
   r.patch('/provider/chain/requests/:id', provider, uuidParam('id'), c.chain.decide);
   r.delete('/provider/chain/branches/:id', provider, c.chain.removeBranch);
   r.get('/provider/money-tasks', provider, c.payment.tasks);

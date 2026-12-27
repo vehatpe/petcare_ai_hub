@@ -45,6 +45,11 @@ const NOTIFICATION_TYPES = Object.freeze({
   TRANSFER_NOT_RECEIVED: 'transfer.not_received',
   TRANSFER_RECEIVED: 'transfer.received',
   TRANSFER_OVERDUE: 'transfer.overdue',
+  // Liên kết chuỗi chi nhánh
+  CHAIN_REQUESTED: 'chain.requested',
+  CHAIN_APPROVED: 'chain.approved',
+  CHAIN_REJECTED: 'chain.rejected',
+  CHAIN_REMOVED: 'chain.removed',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
@@ -299,7 +304,23 @@ function simpleDef({ title, allowed = [], body, link, entityType = null, entityI
 
 const LINK_KIND = ['vet', 'provider'];
 
+const chainDef = (title, body) => simpleDef({
+  title: (p) => title(p.kind === 'leave' ? 'rời chuỗi' : 'liên kết chi nhánh'),
+  allowed: ['actorName', 'kind'],
+  body: (p) => body(reqName(p, 'actorName'), p.kind === 'leave' ? 'rời chuỗi' : 'liên kết chi nhánh'),
+  link: 'provider-dashboard.html#providerChain'
+});
+
 const F6C_DEFINITIONS = {
+  [NOTIFICATION_TYPES.CHAIN_REQUESTED]: chainDef((what) => `Có yêu cầu ${what}`, (name, what) => `${name} gửi yêu cầu ${what}.`),
+  [NOTIFICATION_TYPES.CHAIN_APPROVED]: chainDef((what) => `Yêu cầu ${what} đã được duyệt`, (name, what) => `${name} đã duyệt yêu cầu ${what}.`),
+  [NOTIFICATION_TYPES.CHAIN_REJECTED]: chainDef((what) => `Yêu cầu ${what} bị từ chối`, (name, what) => `${name} đã từ chối yêu cầu ${what}.`),
+  [NOTIFICATION_TYPES.CHAIN_REMOVED]: simpleDef({
+    title: 'Liên kết chi nhánh đã được gỡ',
+    allowed: ['actorName'],
+    body: (p) => `${reqName(p, 'actorName')} đã gỡ liên kết chi nhánh.`,
+    link: 'provider-dashboard.html#providerChain'
+  }),
   [NOTIFICATION_TYPES.VETLINK_REQUESTED]: simpleDef({
     title: 'Có yêu cầu liên kết từ bác sĩ',
     allowed: ['vetName', 'providerName', 'vetId'],

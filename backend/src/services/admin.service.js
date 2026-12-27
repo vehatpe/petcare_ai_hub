@@ -491,7 +491,8 @@ function createAdminService({ models, config, storageService, clock = () => new 
 
       // Admin không còn tự gán: chi nhánh gửi yêu cầu, cơ sở cha duyệt. Admin chỉ xem và gỡ.
       if (parentProviderId !== null) throw forbidden('Liên kết chi nhánh do chi nhánh gửi yêu cầu và cơ sở cha duyệt.');
-      if (target.parentProviderId && chainService) await chainService.assertCanUnlink(id);
+      const oldParent = target.parentProviderId;
+      if (oldParent && chainService) await chainService.assertCanUnlink(id);
 
       await models.transaction(async (tx) => {
         await adminModel.setProviderParent(id, parentProviderId, tx);
@@ -503,6 +504,7 @@ function createAdminService({ models, config, storageService, clock = () => new 
           detail: JSON.stringify({ parentProviderId })
         }, tx);
       });
+      if (oldParent && chainService) await chainService.afterUnlink(id, oldParent, actorUser.id, true);
 
       const branches = await adminModel.listProviderBranches(id);
       return {

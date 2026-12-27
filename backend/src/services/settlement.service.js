@@ -139,7 +139,7 @@ function createSettlementService({ models, config, clock = () => new Date(), log
       const from = ymd.test(query.from) ? query.from : '0000-01-01';
       const to = ymd.test(query.to) ? query.to : '9999-12-31';
       const offset = offsetMinutes(config.timezone, clock()) * 60000;
-      const inRange = (at) => { const day = new Date(Date.parse(at) + offset).toISOString().slice(0, 10); return day >= from && day <= to; };
+      const inRange = (at, start = from) => { const day = new Date(Date.parse(at) + offset).toISOString().slice(0, 10); return day >= start && day <= to; };
       const sum = (rows) => rows.reduce((n, r) => n + r.amountVnd, 0);
       const all = await model().listByProvider(me);
       const out = all.filter((t) => t.fromProviderId === me);
@@ -155,6 +155,10 @@ function createSettlementService({ models, config, clock = () => new Date(), log
         inTransitOutVnd: sum(out.filter((t) => t.status === 'sent')),
         collectedVnd, transferredOutVnd, transferredInVnd,
         heldVnd: collectedVnd - transferredOutVnd + transferredInVnd,
+        // Lũy kế từ đầu tới hết ngày `to`.
+        balanceVnd: money.collected.filter((r) => r.day <= to).reduce((n, r) => n + r.total, 0)
+          - sum(out.filter((t) => t.status === 'received' && inRange(t.receivedAt, '0000-01-01')))
+          + sum(inn.filter((t) => t.status === 'received' && inRange(t.receivedAt, '0000-01-01'))),
         items: all.map(({ fromProviderId, toProviderId: _t, ...t }) => ({ ...t, direction: fromProviderId === me ? 'out' : 'in' })),
         moved: await model().movedCollections(me)
       };

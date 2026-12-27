@@ -10,7 +10,7 @@ const SELECT = `SELECT r.*, c.Name AS ChildName, p.Name AS ParentName FROM dbo.C
   LEFT JOIN dbo.Providers p ON p.ProviderId = r.ParentProviderId`;
 const dto = (r) => ({
   id: lc(r.RequestId), childProviderId: r.ChildProviderId, childName: r.ChildName, parentProviderId: r.ParentProviderId,
-  parentName: r.ParentName, status: r.Status, reason: r.Reason || null, createdAt: iso(r.CreatedAt), decidedAt: iso(r.DecidedAt)
+  parentName: r.ParentName, kind: r.Kind || 'join', status: r.Status, reason: r.Reason || null, createdAt: iso(r.CreatedAt), decidedAt: iso(r.DecidedAt)
 });
 
 function createChainModel(db) {
@@ -34,15 +34,18 @@ function createChainModel(db) {
       const rows = await runner.query(`${SELECT} WHERE r.RequestId = @id`, { id: [T.guid, id] });
       return rows[0] ? dto(rows[0]) : null;
     },
-    async insertRequest({ childProviderId, parentProviderId, createdAt }, runner = db) {
+    async insertRequest({ childProviderId, parentProviderId, kind = 'join', createdAt }, runner = db) {
       await runner.exec(
-        `INSERT INTO dbo.Chain_Requests (RequestId, ChildProviderId, ParentProviderId, Status, CreatedAt)
-         VALUES (@rid, @child, @parent, 'pending', @at)`,
-        { rid: [T.guid, crypto.randomUUID()], child: [T.vstr(50), childProviderId], parent: [T.vstr(50), parentProviderId], at: [T.dt, new Date(createdAt)] });
+        `INSERT INTO dbo.Chain_Requests (RequestId, ChildProviderId, ParentProviderId, Kind, Status, CreatedAt)
+         VALUES (@rid, @child, @parent, @kind, 'pending', @at)`,
+        { rid: [T.guid, crypto.randomUUID()], child: [T.vstr(50), childProviderId], parent: [T.vstr(50), parentProviderId], kind: [T.vstr(5), kind], at: [T.dt, new Date(createdAt)] });
     },
     async closeRequest({ id, status, reason = null, at }, runner = db) {
       await runner.exec("UPDATE dbo.Chain_Requests SET Status = @status, Reason = @reason, DecidedAt = @at WHERE RequestId = @id AND Status = 'pending'",
         { id: [T.guid, id], status: [T.vstr(10), status], reason: [T.str(300), reason], at: [T.dt, new Date(at)] });
+    },
+    async listPendingLeaves() {
+      return (await db.query(`${SELECT} WHERE r.Kind = 'leave' AND r.Status = 'pending' ORDER BY r.CreatedAt`)).map(dto);
     },
     /** Lịch đang hoạt động đã từng chuyển chi nhánh qua / tới cơ sở này. */
     async countActiveTransferred(providerId, runner = db) {
