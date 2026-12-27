@@ -311,7 +311,10 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
 
           ${renderBarChart(rev)}
-        </section>`;
+        </section>
+        <div id="revSettlements"></div>`;
+
+      if (rev.range) window.BookingDocs?.mountSettlements?.(revenueContainer.querySelector('#revSettlements'), rev.range);
 
       revenueContainer.querySelectorAll('[data-rev-period]').forEach((btn) => {
         btn.addEventListener('click', () => {

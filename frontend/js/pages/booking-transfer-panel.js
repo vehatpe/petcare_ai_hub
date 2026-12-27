@@ -293,7 +293,7 @@
     }
 
     /* ---------- Gửi ---------- */
-    function confirmText(b, branch, service) {
+    function confirmText(b, branch, service, quote) {
       const vet = selectedVet();
       const mult = isStay() ? nights() : (isHourlyStay() ? Number(st.stayHours) : 1);
       const total = service.priceVnd * mult;
@@ -308,6 +308,10 @@
       ];
       if (isStay()) parts.push(`Ngày trả: ${Fmt.dateLong(st.checkoutDate)}.`);
       if (vet) parts.push(`Bác sĩ ưu tiên: ${vet.fullName}.`);
+      if (quote) {
+        parts.push(`Đã trả: ${Fmt.vnd(quote.paidVnd)}. Còn phải trả: ${Fmt.vnd(quote.remainingVnd)}. Cọc yêu cầu mới: ${Fmt.vnd(quote.depositVnd)}.`);
+        if (quote.refundVnd > 0) parts.push(`Bạn được hoàn ${Fmt.vnd(quote.refundVnd)} sau khi dịch vụ hoàn tất và cơ sở gửi phiếu thanh toán; chi nhánh đã nhận tiền sẽ hoàn.`);
+      }
       parts.push('Lịch sẽ cần chi nhánh mới xác nhận lại.');
       return parts.join(' ');
     }
@@ -321,9 +325,15 @@
       if (!b || !branch || !service) return;
       submitting = true;
       try {
+        let quote = null;
+        if (BookingTransferService.quote) {
+          const units = isStay() ? nights() : (isHourlyStay() ? Number(cur.stayHours) : 1);
+          try { quote = await BookingTransferService.quote(cur.bookingId, cur.serviceId, units); } catch (_) { /* vẫn cho xác nhận, máy chủ kiểm tra lại */ }
+          if (st !== cur) return;
+        }
         const ok = await Dialog.confirm({
           title: cur.sameFacility ? 'Xác nhận đổi ngày giờ?' : 'Chuyển lịch sang chi nhánh mới?',
-          text: confirmText(b, branch, service),
+          text: confirmText(b, branch, service, quote),
           confirmLabel: 'Xác nhận chuyển',
           cancelLabel: 'Giữ lịch hiện tại',
           danger: false

@@ -18,6 +18,8 @@
         ...(stayHours ? { stayHours } : {})
       });
     },
+    /** Báo giá trước khi chuyển: giá mới, đã trả, còn phải trả, cọc mới. */
+    quote(bookingId, serviceId, units = 1) { return Api.get(base(bookingId) + '/transfer-quote', { serviceId, units }); },
     vets(bookingId,date) {return Api.get(base(bookingId)+'/reschedule-vets',{date});},
     options(bookingId, sameFacility = false) {
       return Api.get(base(bookingId) + (sameFacility ? '/reschedule-options' : '/transfer-options'));

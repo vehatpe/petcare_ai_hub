@@ -129,7 +129,7 @@
       <tr>
         <td>${esc(Fmt.dateLong(String(p.createdAt).slice(0, 10)))}</td>
         <td>${esc(KIND[p.kind] || p.kind)}</td>
-        <td>${p.kind === 'refund' && p.status === 'pending' ? '—' : esc(METHOD[p.method] || p.method)}${p.reference ? ` <small>${esc(p.reference)}</small>` : ''}</td>
+        <td>${p.branchName ? `<small>${esc(p.branchName)}</small> ` : ''}${p.kind === 'refund' && p.status === 'pending' ? '—' : esc(METHOD[p.method] || p.method)}${p.reference ? ` <small>${esc(p.reference)}</small>` : ''}</td>
         <td>${esc(statusText(p))}${p.statusReason ? ` <small>${esc(p.statusReason)}</small>` : ''}</td>
         <td class="bdocs-num">${p.kind === 'refund' ? '−' : ''}${esc(Fmt.vnd(p.amountVnd))}</td>
         <td>${paymentActions(role, data, p)}</td>
@@ -173,12 +173,12 @@
       ${summary}
       ${chargesBlock(data)}
       <section class="bdocs-section"><h3>Giao dịch</h3>
-      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><thead><tr><th>Ngày</th><th>Loại</th><th>Cách trả</th><th>Trạng thái</th><th class="bdocs-num">Số tiền</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="text-muted">Chưa có giao dịch nào.</p>'}
+      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><thead><tr><th>Ngày</th><th>Loại</th><th>Nơi nhận và cách trả</th><th>Trạng thái</th><th class="bdocs-num">Số tiền</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="text-muted">Chưa có giao dịch nào.</p>'}
       <div data-row-form></div>
       ${pay}
       </section>
       ${b.depositVnd ? '<p class="form-hint">Hủy trước giờ hẹn từ 24 giờ được hoàn đủ. Hủy muộn hơn (kể cả sau khi đổi lịch sát giờ) hoặc vắng mặt sẽ mất tiền cọc. Cơ sở hủy hoặc ngừng hoạt động thì hoàn đủ.</p>' : ''}
-      ${!data.invoice && !data.canIssueInvoice && data.outstandingVnd === 0 && data.paidVnd > 0 ? `<p class="form-hint">${role === 'provider' ? 'Bấm Hoàn tất lịch rồi quay lại đây để gửi phiếu thanh toán.' : 'Cơ sở sẽ gửi phiếu thanh toán sau khi dịch vụ hoàn tất.'}</p>` : ''}
+      ${payable && !data.formerBranch && !data.invoice && !data.canIssueInvoice && data.outstandingVnd === 0 && data.paidVnd > 0 ? `<p class="form-hint">${role === 'provider' ? 'Bấm Hoàn tất lịch rồi quay lại đây để gửi phiếu thanh toán.' : 'Cơ sở sẽ gửi phiếu thanh toán sau khi dịch vụ hoàn tất.'}</p>` : ''}
       ${role === 'customer' && data.canIssueInvoice ? '<p class="form-hint">Đang chờ cơ sở xác nhận và gửi phiếu thanh toán.</p>' : ''}
       <div class="bdocs-actions">${actions.join('')}</div>`;
 
@@ -383,5 +383,69 @@
     openDialog('Hồ sơ khám', (el) => mountRecords(el, id));
   }
 
-  window.BookingDocs = { openPayments, openRecords, mountRecords, mountMoneyTasks };
+    const TRANSFER = { pending: 'Chờ chuyển', sent: 'Đã chuyển, chờ xác nhận', received: 'Đã nhận' };
+  const BOOKING_STATUS = { pending: 'Chờ xác nhận', confirmed: 'Đã xác nhận', completed: 'Hoàn tất', cancelled: 'Đã hủy', no_show: 'Vắng mặt' };
+
+  /** Đối soát chi nhánh trong trang doanh thu. `range` = { from, to } của kỳ đang chọn. */
+  async function mountSettlements(el, range, filter = '') {
+    if (!el) return;
+    let d;
+    try { d = await Api.get(`/provider/settlements?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`); } catch (_) {
+      el.innerHTML = '<p class="text-muted">Chưa tải được số liệu đối soát chi nhánh.</p>';
+      return;
+    }
+    if (!d.items.length && !d.moved.length) { el.innerHTML = ''; return; }
+    const reload = (next = filter) => mountSettlements(el, range, next);
+    const figure = (label, v) => `<div><dt>${label}</dt><dd>${esc(Fmt.vnd(v))}</dd></div>`;
+    const act = (t, action, label) => `<button type="button" class="btn btn-outline btn-sm" data-transfer="${action}" data-id="${esc(t.id)}">${label}</button>`;
+    const actions = (t) => {
+      if (t.direction === 'out' && t.status === 'pending') return act(t, 'send', 'Đã chuyển');
+      if (t.direction === 'in' && t.status === 'sent') return act(t, 'receive', 'Đã nhận') + act(t, 'not-received', 'Chưa nhận được');
+      return '';
+    };
+    const items = d.items.filter((t) => !filter || t.status === filter);
+    const rows = items.map((t) => `<li class="bdocs-file">
+        <span>${t.direction === 'out' ? `Chuyển cho <strong>${esc(t.toName || '')}</strong>` : `<strong>${esc(t.fromName || '')}</strong> chuyển cho bạn`} · <strong>${esc(Fmt.vnd(t.amountVnd))}</strong> · ${esc(TRANSFER[t.status] || t.status)} · ${esc(t.serviceName)} · mã ${esc(t.code)}${t.reference ? ` · GD ${esc(t.reference)}` : ''}${t.rejectReason ? ` · Chưa nhận được: ${esc(t.rejectReason)}` : ''}</span>
+        <span>${actions(t)}<button type="button" class="btn btn-ghost btn-sm" data-open-booking="${esc(t.bookingId)}">Xem giao dịch</button></span>
+      </li>`).join('');
+    const moved = d.moved.map((m) => `<li class="bdocs-file">
+        <span>${esc(m.serviceName)} · mã ${esc(m.code)} · nay ở ${esc(m.branchName || '')} · ${esc(BOOKING_STATUS[m.status] || m.status)} · đang giữ <strong>${esc(Fmt.vnd(m.heldVnd))}</strong></span>
+        <button type="button" class="btn btn-ghost btn-sm" data-open-booking="${esc(m.bookingId)}">Xem giao dịch</button>
+      </li>`).join('');
+    el.innerHTML = `<section class="bdocs-tasks"><h2>Đối soát chi nhánh</h2>
+      <dl class="bdocs-sum">
+        ${figure('Thu từ khách trong kỳ (đã trừ hoàn)', d.collectedVnd)}${figure('Đã chuyển đi trong kỳ', d.transferredOutVnd)}${figure('Đã nhận về trong kỳ', d.transferredInVnd)}
+        ${figure('Tiền thực giữ trong kỳ', d.heldVnd)}${figure('Phải chuyển', d.payableVnd)}${figure('Phải nhận', d.receivableVnd)}
+      </dl>
+      <p class="form-hint">Tiền chuyển giữa chi nhánh không phải doanh thu. Chỉ khoản bên nhận đã xác nhận mới tính vào tiền thực giữ.${d.inTransitOutVnd ? ` Đang chờ bên kia xác nhận: ${esc(Fmt.vnd(d.inTransitOutVnd))}.` : ''}</p>
+      <label class="bdocs-cell"><span>Lọc phiếu</span><select class="form-control" data-filter>${[['', 'Tất cả'], ...Object.entries(TRANSFER)].map(([v, l]) => `<option value="${v}"${v === filter ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${rows ? `<ul class="bdocs-files">${rows}</ul>` : '<p class="text-muted">Không có phiếu nào.</p>'}
+      <div data-transfer-form></div>
+      ${moved ? `<h3>Đã thu cho lịch đã chuyển đi</h3><ul class="bdocs-files">${moved}</ul>` : ''}
+    </section>`;
+
+    const url = (id, action) => `/provider/settlements/${encodeURIComponent(id)}/${action}`;
+    const run = (btn, fn) => busy(btn, async () => { await fn(); Toast.show({ title: 'Thành công', message: 'Đã cập nhật phiếu.', type: 'success' }); await reload(); });
+    el.querySelector('[data-filter]').addEventListener('change', (e) => reload(e.target.value));
+    el.querySelectorAll('[data-open-booking]').forEach((btn) => btn.addEventListener('click', () => openPayments(btn.dataset.openBooking, 'provider', () => reload())));
+    el.querySelectorAll('[data-transfer]').forEach((btn) => btn.addEventListener('click', () => {
+      const t = d.items.find((x) => x.id === btn.dataset.id);
+      const action = btn.dataset.transfer;
+      if (action === 'receive') { run(btn, () => Api.patch(url(t.id, 'receive'))); return; }
+      const box = el.querySelector('[data-transfer-form]');
+      box.innerHTML = `<form class="bdocs-upload" novalidate>${action === 'send'
+        ? '<label class="bdocs-cell"><span>Hình thức</span><select class="form-control" name="method"><option value="transfer">Chuyển khoản</option><option value="cash">Tiền mặt</option></select></label><label class="bdocs-cell"><span>Mã giao dịch</span><input class="form-control" name="reference" maxlength="100"></label>'
+        : '<label class="bdocs-cell"><span>Lý do</span><input class="form-control" name="reason" maxlength="300"></label>'}
+        <button type="submit" class="btn btn-primary btn-sm">${action === 'send' ? `Xác nhận đã chuyển ${esc(Fmt.vnd(t.amountVnd))}` : 'Gửi'}</button></form>`;
+      const form = box.querySelector('form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const values = Object.fromEntries(new FormData(form));
+        if (action === 'send') values.amountVnd = t.amountVnd;
+        run(form.querySelector('[type="submit"]'), () => Api.patch(url(t.id, action), values));
+      });
+    }));
+  }
+
+  window.BookingDocs = { openPayments, openRecords, mountRecords, mountMoneyTasks, mountSettlements };
 })();

@@ -43,6 +43,10 @@
         <tbody><tr><td>${esc(b.serviceName)}</td><td class="num">${esc(Fmt.vnd(b.priceVnd))}</td></tr>${(data.charges || []).filter((c) => !c.voidedAt).map((c) => `<tr><td>${c.category === 'discount' ? 'Giảm giá: ' : ''}${esc(c.description)} (${esc(String(c.quantity))} × ${esc(Fmt.vnd(c.unitPriceVnd))})</td><td class="num">${c.category === 'discount' ? '−' : ''}${esc(Fmt.vnd(c.quantity * c.unitPriceVnd))}</td></tr>`).join('')}</tbody>
       </table></div>
       <p class="sheet-total">Tổng cộng: ${esc(Fmt.vnd(data.invoice.totalVnd))}</p>
+      <div class="sheet-scroll"><table>
+        <thead><tr><th>Nơi nhận tiền</th><th class="num">Số tiền</th></tr></thead>
+        <tbody>${(data.payments || []).filter((p) => !p.status || p.status === 'confirmed').map((p) => `<tr><td>${p.kind === 'refund' ? 'Hoàn lại: ' : ''}${esc(p.branchName || b.providerName)}</td><td class="num">${p.kind === 'refund' ? '−' : ''}${esc(Fmt.vnd(p.amountVnd))}</td></tr>`).join('')}</tbody>
+      </table></div>
       <p class="sheet-note">Chứng từ nội bộ của đồ án, không phải hóa đơn điện tử theo quy định thuế.</p>`;
     printBtn.disabled = false;
   }
