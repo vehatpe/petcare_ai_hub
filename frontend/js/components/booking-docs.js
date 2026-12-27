@@ -417,12 +417,14 @@
         ${figure('Thu từ khách trong kỳ (đã trừ hoàn)', d.collectedVnd)}${figure('Đã chuyển đi trong kỳ', d.transferredOutVnd)}${figure('Đã nhận về trong kỳ', d.transferredInVnd)}
         ${figure('Tiền thực giữ trong kỳ', d.heldVnd)}${figure('Phải chuyển', d.payableVnd)}${figure('Phải nhận', d.receivableVnd)}
       </dl>
-      <p class="form-hint">Tiền chuyển giữa chi nhánh không phải doanh thu. Chỉ khoản bên nhận đã xác nhận mới tính vào tiền thực giữ.${d.inTransitOutVnd ? ` Đang chờ bên kia xác nhận: ${esc(Fmt.vnd(d.inTransitOutVnd))}.` : ''}</p>
+      <p class="form-hint">Tiền chuyển giữa chi nhánh không phải doanh thu. Chỉ khoản bên nhận đã xác nhận mới tính vào tiền thực giữ. Tiền thực giữ của kỳ có thể âm khi khoản thu từ kỳ trước được chuyển đi trong kỳ này.${d.inTransitOutVnd ? ` Đang chờ bên kia xác nhận: ${esc(Fmt.vnd(d.inTransitOutVnd))}.` : ''}</p>
       <label class="bdocs-cell"><span>Lọc phiếu</span><select class="form-control" data-filter>${[['', 'Tất cả'], ...Object.entries(TRANSFER)].map(([v, l]) => `<option value="${v}"${v === filter ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       ${rows ? `<ul class="bdocs-files">${rows}</ul>` : '<p class="text-muted">Không có phiếu nào.</p>'}
       <div data-transfer-form></div>
       ${moved ? `<h3>Đã thu cho lịch đã chuyển đi</h3><ul class="bdocs-files">${moved}</ul>` : ''}
     </section>`;
+    // Mở từ thông báo phiếu: cuộn tới mục đối soát.
+    if (typeof location !== 'undefined' && location.hash === '#revSettlements') el.scrollIntoView?.();
 
     const url = (id, action) => `/provider/settlements/${encodeURIComponent(id)}/${action}`;
     const run = (btn, fn) => busy(btn, async () => { await fn(); Toast.show({ title: 'Thành công', message: 'Đã cập nhật phiếu.', type: 'success' }); await reload(); });
