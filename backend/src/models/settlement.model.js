@@ -25,6 +25,9 @@ function createSettlementModel(db) {
     async listByProvider(providerId, runner = db) {
       return (await runner.query(`${SELECT} ${mine} AND t.Status <> 'cancelled' ORDER BY t.CreatedAt DESC`, { pid: [T.vstr(50), providerId] })).map(dto);
     },
+    async listOpen(runner = db) {
+      return (await runner.query(`${SELECT} WHERE t.Status IN ('pending','sent')`)).map(dto);
+    },
     async get(id, runner = db) {
       const rows = await runner.query(`${SELECT} WHERE t.TransferId = @id`, { id: [T.guid, id] });
       return rows[0] ? dto(rows[0]) : null;
@@ -49,7 +52,7 @@ function createSettlementModel(db) {
     /** Lịch hoàn tất có tiền do chi nhánh khác thu và có liên quan tới cơ sở này. */
     async syncCandidates(providerId, runner = db) {
       const rows = await runner.query(
-        `SELECT DISTINCT TOP (500) b.BookingId FROM dbo.Bookings b JOIN dbo.Booking_Payments p ON p.BookingId = b.BookingId
+        `SELECT DISTINCT b.BookingId FROM dbo.Bookings b JOIN dbo.Booking_Payments p ON p.BookingId = b.BookingId
          WHERE b.Status = 'completed' AND p.ProviderId <> b.ProviderId AND (b.ProviderId = @pid OR p.ProviderId = @pid)`,
         { pid: [T.vstr(50), providerId] });
       return rows.map((r) => lc(r.BookingId));

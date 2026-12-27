@@ -25,6 +25,7 @@ const { createVetDocumentService } = require('./services/vet-document.service');
 const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
 const { createNotificationService } = require('./services/notification.service');
 const { createPaymentService } = require('./services/payment.service');
+const { createChainService } = require('./services/chain.service');
 const { createClinicalService } = require('./services/clinical.service');
 const { createMailer } = require('./services/mailer');
 
@@ -70,8 +71,11 @@ function createApp({ models, config, ai, storageService, mailer, clock = () => n
   const aiRagService = createAiRagService({ ...deps, ai, chatService });
   const paymentService = createPaymentService(deps);
   deps.paymentService = paymentService;
+  const chainService = createChainService({ ...deps, settlement: paymentService.settlement });
+  deps.chainService = chainService;
   const services = {
     paymentService,
+    chainService,
     clinicalService: createClinicalService(deps),
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),

@@ -44,6 +44,7 @@ const NOTIFICATION_TYPES = Object.freeze({
   TRANSFER_SENT: 'transfer.sent',
   TRANSFER_NOT_RECEIVED: 'transfer.not_received',
   TRANSFER_RECEIVED: 'transfer.received',
+  TRANSFER_OVERDUE: 'transfer.overdue',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
@@ -152,7 +153,9 @@ function optName(params, key, max = 40) {
  * Liên kết theo vai trò người nhận. Chỉ dùng trang và tham số ĐÃ CÓ ở frontend (không đoán):
  * customer-dashboard.html#bookingList, provider-bookings.html[?status=pending], vet-bookings.html, vet-booking.html?id=.
  */
-function bookingLink(audience, bookingId, { pending = false, list = false } = {}) {
+function bookingLink(audience, bookingId, { pending = false, list = false, settlement = false } = {}) {
+  // Phiếu thu hộ: nút xử lý nằm ở mục đối soát của trang doanh thu.
+  if (settlement && audience === 'provider') return 'provider-dashboard.html#revSettlements';
   if (audience === 'customer') return 'customer-dashboard.html#bookingList';
   if (audience === 'provider') return pending ? 'provider-bookings.html?status=pending' : 'provider-bookings.html';
   return list ? 'vet-bookings.html' : `vet-booking.html?id=${bookingId}`;
@@ -518,10 +521,11 @@ const DEFINITIONS = Object.freeze({
     title: 'Cơ sở đã hoàn tiền cho bạn',
     link: () => ({})
   }),
-  [NOTIFICATION_TYPES.TRANSFER_CREATED]: bookingDef({ title: 'Có phiếu chuyển tiền thu hộ mới', link: () => ({}) }),
-  [NOTIFICATION_TYPES.TRANSFER_SENT]: bookingDef({ title: 'Chi nhánh đã chuyển tiền thu hộ', link: () => ({}) }),
-  [NOTIFICATION_TYPES.TRANSFER_NOT_RECEIVED]: bookingDef({ title: 'Chi nhánh báo chưa nhận được tiền', link: () => ({}) }),
-  [NOTIFICATION_TYPES.TRANSFER_RECEIVED]: bookingDef({ title: 'Chi nhánh đã nhận tiền thu hộ', link: () => ({}) }),
+  [NOTIFICATION_TYPES.TRANSFER_CREATED]: bookingDef({ title: 'Có phiếu chuyển tiền thu hộ mới', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_SENT]: bookingDef({ title: 'Chi nhánh đã chuyển tiền thu hộ', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_NOT_RECEIVED]: bookingDef({ title: 'Chi nhánh báo chưa nhận được tiền', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_RECEIVED]: bookingDef({ title: 'Chi nhánh đã nhận tiền thu hộ', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_OVERDUE]: bookingDef({ title: 'Phiếu chuyển tiền quá 7 ngày chưa đóng', link: () => ({ settlement: true }) }),
   [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,
   [NOTIFICATION_TYPES.BOOKING_EXPIRED]: bookingDef({
     title: (audience) => (audience === 'customer'

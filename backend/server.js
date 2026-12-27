@@ -23,6 +23,8 @@ async function main() {
     // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (mỗi lịch một lần; an toàn khi nhiều instance nhờ cờ ReminderSentAt).
     scheduler.every('sendReminders', config.jobs.reminderEveryMs, () => app.app_services.bookingService.sendDueReminders());
     scheduler.every('healthReminders', config.jobs.reminderEveryMs, () => app.app_services.healthService.sendHealthReminders());
+    // Phiếu chuyển tiền thu hộ quá 7 ngày chưa đóng: nhắc (mỗi phiếu một lần).
+    scheduler.every('overdueTransfers', config.jobs.reminderEveryMs, () => app.app_services.chainService.remindOverdue());
     scheduler.start();
   }
 

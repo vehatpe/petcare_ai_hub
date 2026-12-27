@@ -37,6 +37,7 @@ function createRouter({ services, mw, config, models }) {
     vetDocument: mk('vet-document', services),
     notification: mk('notification', services),
     payment: mk('payment', services),
+    chain: require('../controllers/chain.controller')(services.chainService),
     clinical: mk('clinical', services)
   };
   const { authenticate, requireRole } = mw;
@@ -113,6 +114,11 @@ function createRouter({ services, mw, config, models }) {
   r.post('/bookings', customer, bookingLimiter, c.booking.create);
   const bookingParty = [authenticate, requireRole('customer', 'provider')];
   const moneyViewer = [authenticate, requireRole('customer', 'provider', 'admin')];
+  r.get('/provider/chain', provider, c.chain.view);
+  r.get('/provider/chain/report', provider, c.chain.report);
+  r.post('/provider/chain/requests', provider, c.chain.request);
+  r.patch('/provider/chain/requests/:id', provider, uuidParam('id'), c.chain.decide);
+  r.delete('/provider/chain/branches/:id', provider, c.chain.removeBranch);
   r.get('/provider/money-tasks', provider, c.payment.tasks);
   r.get('/provider/settlements', provider, c.payment.settlements);
   r.patch('/provider/settlements/:id/send', provider, uuidParam('id'), c.payment.sendTransfer);

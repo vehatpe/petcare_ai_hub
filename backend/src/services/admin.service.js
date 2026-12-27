@@ -56,7 +56,7 @@ const MIME_TO_EXT = {
   'image/jpeg': 'jpg'
 };
 
-function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null, mailer = null }) {
+function createAdminService({ models, config, storageService, clock = () => new Date(), logger = null, vetDocumentService = null, notificationService = null, mailer = null, chainService = null }) {
   const notifier = createSafeNotifier({ models, notificationService });
   const safeMail = createSafeMail({ mailer, logger });
   /**
@@ -489,25 +489,9 @@ function createAdminService({ models, config, storageService, clock = () => new 
       if (!target) throw notFound('Không tìm thấy cơ sở.');
       if (target.isSample) throw conflict('Cơ sở mẫu không tham gia chuỗi chi nhánh.', undefined, 'sample_provider');
 
-      if (parentProviderId !== null) {
-        if (parentProviderId === id) {
-          throw validation('Cơ sở không thể tự làm chi nhánh của chính mình.', { parentProviderId: 'Không thể tự trỏ làm cơ sở cha.' });
-        }
-        const parent = await adminModel.getProviderChainInfo(parentProviderId);
-        if (!parent) {
-          throw validation('Cơ sở cha không tồn tại.', { parentProviderId: 'Cơ sở cha không tồn tại.' });
-        }
-        if (parent.isSample) {
-          throw conflict('Cơ sở mẫu không tham gia chuỗi chi nhánh.', undefined, 'sample_provider');
-        }
-        if (parent.parentProviderId) {
-          throw conflict('Chuỗi chi nhánh chỉ hỗ trợ tối đa 2 cấp.', undefined, 'chain_depth');
-        }
-        const ownBranches = await adminModel.listProviderBranches(id);
-        if (ownBranches.length > 0) {
-          throw conflict('Cơ sở đang có chi nhánh con, không thể trở thành chi nhánh của cơ sở khác.', undefined, 'chain_has_branches');
-        }
-      }
+      // Admin không còn tự gán: chi nhánh gửi yêu cầu, cơ sở cha duyệt. Admin chỉ xem và gỡ.
+      if (parentProviderId !== null) throw forbidden('Liên kết chi nhánh do chi nhánh gửi yêu cầu và cơ sở cha duyệt.');
+      if (target.parentProviderId && chainService) await chainService.assertCanUnlink(id);
 
       await models.transaction(async (tx) => {
         await adminModel.setProviderParent(id, parentProviderId, tx);
