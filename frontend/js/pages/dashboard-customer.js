@@ -227,11 +227,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let cancelNote = '';
     if (cancelled) {
-      if (b.cancelledBy === 'system') {
+      if (b.cancelledBy === 'system' && b.cancelReason !== 'Cơ sở tạm ngừng hoạt động') {
         // R3: hệ thống tự hủy vì cơ sở chưa xác nhận kịp (lý do cố định, không in thêm).
         cancelNote = '<p class="booking-meta">Tự hủy: quá hạn xác nhận</p>';
       } else {
-        const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : 'Bạn đã hủy';
+        const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : b.cancelledBy === 'system' ? 'Hệ thống hủy' : 'Bạn đã hủy';
         cancelNote = `<p class="booking-meta">${esc(byLabel)}${b.cancelReason ? `: ${esc(b.cancelReason)}` : ''}</p>`;
       }
     }

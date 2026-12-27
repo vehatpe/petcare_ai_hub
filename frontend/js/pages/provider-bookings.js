@@ -104,7 +104,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const unpaidBtn = document.getElementById('quickUnpaidBtn');
     if (unpaidBtn) {
-      unpaidBtn.textContent = `Chưa thu đủ (${Number(s.unpaid || 0)})`;
+      unpaidBtn.textContent = `Cần xử lý tiền (${Number(s.unpaid || 0)})`;
       unpaidBtn.classList.toggle('is-active', unpaidFilter);
       unpaidBtn.setAttribute('aria-pressed', String(unpaidFilter));
     }
@@ -201,7 +201,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const expiryHtml = expiresText
       ? `<p class="pet-summary"><strong>Cơ sở cần xác nhận trước</strong> ${esc(expiresText)}</p>`
       : '';
-    const cancelHtml = b.cancelledBy === 'system'
+    const cancelHtml = b.cancelledBy === 'system' && b.cancelReason !== 'Cơ sở tạm ngừng hoạt động'
       ? '<p class="pet-summary"><strong>Tự hủy:</strong> quá hạn xác nhận</p>'
       : (b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : '');
     const customerParts = [];
@@ -223,8 +223,10 @@ document.addEventListener('DOMContentLoaded', () => {
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
             ${b.awaitingVet ? '<span class="badge badge-warning">Chưa có bác sĩ</span>' : ''}
-            ${b.status === 'completed' && b.priceVnd > (b.paidVnd || 0) ? '<span class="badge badge-danger">Chưa thu đủ</span>' : ''}
-            ${b.status === 'completed' && !b.invoiceIssued && b.paidVnd > 0 && b.paidVnd >= b.priceVnd ? '<span class="badge badge-warning">Chờ gửi hóa đơn</span>' : ''}
+            ${b.status === 'completed' && (b.totalVnd ?? b.priceVnd) > (b.paidVnd || 0) ? '<span class="badge badge-danger">Chưa thu đủ</span>' : ''}
+            ${b.pendingClaim ? '<span class="badge badge-warning">Chờ đối chiếu chuyển khoản</span>' : ''}
+            ${b.pendingRefund ? '<span class="badge badge-danger">Chờ hoàn tiền</span>' : ''}
+            ${b.status === 'completed' && !b.invoiceIssued && b.paidVnd > 0 && b.paidVnd >= (b.totalVnd ?? b.priceVnd) ? '<span class="badge badge-warning">Chờ gửi phiếu thanh toán</span>' : ''}
             ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : b.reassignReason === 'vet_disabled' ? 'Bác sĩ bị khóa' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
             ${b.healthDeclaration ? '<span class="badge badge-mint">Đã cam kết sức khỏe</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}

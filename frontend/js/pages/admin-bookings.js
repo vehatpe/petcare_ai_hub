@@ -176,6 +176,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ${row('Vắng mặt lúc', when(b.noShowAt))}
         ${cancelRows}
       </dl>
+      <p><button type="button" class="btn btn-outline btn-sm" data-action="payments" data-id="${esc(b.id)}">Thanh toán và hoàn tiền</button></p>
       <p class="form-hint">Chỉ xem. Liên hệ và ghi chú của khách không hiển thị ở đây; lượt xem này được ghi nhật ký quản trị.</p>`;
   }
 
@@ -245,6 +246,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.closest('[data-action="reset-filters"]')) resetFilters();
   });
   detailBody.addEventListener('click', (e) => {
+    const money = e.target.closest('[data-action="payments"]');
+    if (money) { closeDetail(); window.BookingDocs.openPayments(money.dataset.id, 'admin'); return; }
     const retry = e.target.closest('[data-action="retry-detail"]');
     if (retry) openDetail(retry.getAttribute('data-id'));
   });

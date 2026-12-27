@@ -710,7 +710,7 @@ document.addEventListener('DOMContentLoaded', () => {
       parts.push(`<p>Lưu trú trong ngày: <strong>${esc(String(b.stayHours))} giờ</strong>${end ? ` (dự kiến đón <strong>${esc(end)}</strong>)` : ''} · Tổng tiền: <strong>${esc(Fmt.vnd(b.priceVnd))}</strong>.</p>`);
     }
     const dur = Number(b.durationMinutes);
-    if (service && service.depositPercent > 0) parts.push(`<p>Cần đặt cọc <strong>${esc(String(service.depositPercent))}%</strong> để cơ sở xác nhận. Vào Tổng quan, chọn <strong>Thanh toán</strong> ở lịch này.</p>`);
+    if (service && service.depositPercent > 0) parts.push(`<p>Cần đặt cọc <strong>${esc(String(service.depositPercent))}%</strong> để cơ sở xác nhận. Đặt cọc ngay bên dưới, hoặc vào Tổng quan và chọn <strong>Thanh toán</strong> ở lịch này.</p>`);
     if (service && service.category !== 'hotel' && Number.isFinite(dur) && dur > 0) parts.push(`<p>Thời lượng: <strong>${esc(String(dur))} phút</strong>.</p>`);
     const live = b.status === 'pending' || b.status === 'confirmed';
     if (live && typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) {
@@ -722,6 +722,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function showConfirmation(b) {
+    const chosen = serviceById(state.serviceId);
+    const needsDeposit = Boolean(chosen && chosen.depositPercent > 0 && window.BookingDocs);
     card.innerHTML = `
       <div class="booking-done" role="status">
         <h2 tabindex="-1" id="doneTitle">Đã ghi nhận yêu cầu đặt lịch</h2>
@@ -729,11 +731,17 @@ document.addEventListener('DOMContentLoaded', () => {
         ${scheduleNoteHtml(b)}
         <p>Trạng thái hiện tại: <strong>${esc(BookingService.STATUS[b.status].label)}</strong>. Cơ sở sẽ xác nhận lại với bạn qua số điện thoại đã đăng ký.</p>
         <div class="booking-done-actions">
-          <a href="customer-dashboard.html" class="btn btn-primary">Xem lịch hẹn của tôi</a>
+          ${needsDeposit ? '<button type="button" class="btn btn-primary" data-deposit-now>Đặt cọc ngay</button>' : ''}
+          <a href="customer-dashboard.html" class="btn ${needsDeposit ? 'btn-outline' : 'btn-primary'}">Xem lịch hẹn của tôi</a>
           <a href="booking.html" class="btn btn-outline">Đặt thêm lịch</a>
         </div>
       </div>`;
     document.getElementById('doneTitle').focus();
+    if (needsDeposit) {
+      const open = () => window.BookingDocs.openPayments(b.id, 'customer');
+      card.querySelector('[data-deposit-now]').addEventListener('click', open);
+      open();
+    }
     Toast.show({ title: 'Đã ghi nhận yêu cầu', message: `Mã lịch hẹn: ${b.code || b.id}`, type: 'success', duration: 5000 });
   }
 

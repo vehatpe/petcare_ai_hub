@@ -13,7 +13,7 @@
   const base = (id) => `/bookings/${encodeURIComponent(id)}`;
   const PRINT = (type, id) => `print.html?type=${type}&booking=${encodeURIComponent(id)}`;
   const KIND = { deposit: 'Đặt cọc', balance: 'Thanh toán', refund: 'Hoàn tiền' };
-  const METHOD = { online: 'Trên web', cash: 'Tại quầy' };
+  const METHOD = { online: 'Trên web', cash: 'Tiền mặt', transfer: 'Chuyển khoản', card: 'Thẻ' };
 
   const RX_FIELDS = [
     ['drugName', 'Tên thuốc', 150], ['dosage', 'Liều dùng', 100], ['frequency', 'Số lần dùng', 100],
@@ -56,63 +56,164 @@
   }
 
   /* ---------- Thanh toán ---------- */
+  const STATUS = { pending: 'Chờ đối chiếu', confirmed: 'Đã nhận', rejected: 'Chưa nhận được', void: 'Đã hủy phiếu' };
+  const CHARGE = { medicine: 'Thuốc', lab: 'Xét nghiệm', vaccine: 'Tiêm chủng', surcharge: 'Phụ thu', discount: 'Giảm giá' };
+  const COUNTER = [['cash', 'Tiền mặt'], ['transfer', 'Chuyển khoản'], ['card', 'Quẹt thẻ']];
+
+  const statusText = (p) => (p.kind === 'refund'
+    ? (p.status === 'pending' ? 'Chờ hoàn' : 'Đã hoàn')
+    : (STATUS[p.status] || STATUS.confirmed));
+
+  const options = (list) => list.map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
+  const field = (label, control) => `<label class="bdocs-cell"><span>${esc(label)}</span>${control}</label>`;
+  const input = (name, extra = '') => `<input class="form-control" name="${name}" ${extra}>`;
+  const lineTotal = (c) => (c.category === 'discount' ? '−' : '') + Fmt.vnd(c.quantity * c.unitPriceVnd);
+
+  /** Khối thông tin chuyển khoản mẫu (demo): không phải mã QR thật. */
+  function transferBox(data, purpose) {
+    const amount = purpose === 'deposit' ? data.depositDueVnd : data.outstandingVnd;
+    return `<form class="bdocs-transfer" data-claim="${purpose}" novalidate>
+      <div class="bdocs-qr" role="img" aria-label="Khung mã QR mẫu, không quét được">QR MẪU</div>
+      <div>
+        <p><strong>${purpose === 'deposit' ? 'Đặt cọc' : 'Thanh toán'} ${esc(Fmt.vnd(amount))}</strong></p>
+        <p>Nội dung chuyển khoản: <strong>${esc(data.booking.code)}</strong></p>
+        <p class="form-hint">Bản demo: không có tài khoản nhận thật, vui lòng không chuyển tiền.</p>
+        ${field('Mã giao dịch (không bắt buộc)', input('reference', 'maxlength="100"'))}
+        <button type="submit" class="btn btn-primary btn-sm">Tôi đã chuyển khoản</button>
+      </div>
+    </form>`;
+  }
+
+  function paymentActions(role, data, p) {
+    const btn = (action, label) => `<button type="button" class="btn btn-ghost btn-sm" data-row-action="${action}" data-id="${esc(p.id)}">${label}</button>`;
+    if (p.kind === 'refund') return p.status === 'pending' && role !== 'customer' ? btn('refunded', 'Đã hoàn cho khách') : '';
+    if (role !== 'provider') return '';
+    if (p.status === 'pending') return btn('confirm', 'Đã nhận') + btn('reject', 'Chưa nhận được');
+    if (p.status === 'confirmed' && !data.invoice) return btn('void', 'Hủy phiếu');
+    return '';
+  }
+
+  function chargesBlock(data) {
+    const rows = data.charges.map((c) => `
+      <tr${c.voidedAt ? ' class="bdocs-void"' : ''}>
+        <td>${esc(CHARGE[c.category] || c.category)}</td>
+        <td>${esc(c.description)}${c.voidedAt ? ` <small>(đã hủy: ${esc(c.voidReason || '')})</small>` : ''}</td>
+        <td class="bdocs-num">${esc(String(c.quantity))} × ${esc(Fmt.vnd(c.unitPriceVnd))}</td>
+        <td class="bdocs-num">${esc(lineTotal(c))}</td>
+        <td>${data.canCharge && !c.voidedAt ? `<button type="button" class="btn btn-ghost btn-sm" data-row-action="void-charge" data-id="${esc(c.id)}">Hủy</button>` : ''}</td>
+      </tr>`).join('');
+    const form = data.canCharge ? `<form class="bdocs-upload" data-charge novalidate>
+      ${field('Loại', `<select class="form-control" name="category">${options(Object.entries(CHARGE))}</select>`)}
+      ${field('Nội dung', input('description', 'maxlength="150"'))}
+      ${field('Số lượng', input('quantity', 'inputmode="numeric" value="1"'))}
+      ${field('Đơn giá (đ)', input('unitPriceVnd', 'inputmode="numeric"'))}
+      <button type="submit" class="btn btn-outline btn-sm">Thêm phí</button>
+    </form>` : '';
+    if (!rows && !form) return '';
+    return `<section class="bdocs-section"><h3>Phí phát sinh và giảm giá</h3>
+      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><tbody>${rows}</tbody></table></div>` : ''}${form}</section>`;
+  }
+
   function renderPayments(el, id, role, data) {
     const b = data.booking;
     const payable = ['pending', 'confirmed', 'completed'].includes(b.status);
     const actions = [];
-    if (role === 'customer' && payable) {
-      if (data.depositDueVnd > 0) actions.push(`<button type="button" class="btn btn-primary" data-pay="deposit">Đặt cọc ${esc(Fmt.vnd(data.depositDueVnd))}</button>`);
-      if (data.outstandingVnd > 0) actions.push(`<button type="button" class="btn ${data.depositDueVnd > 0 ? 'btn-outline' : 'btn-primary'}" data-pay="full">Trả đủ ${esc(Fmt.vnd(data.outstandingVnd))}</button>`);
-    }
-    if (role === 'provider' && (b.status === 'confirmed' || b.status === 'completed') && data.outstandingVnd > 0) {
-      actions.push(`<button type="button" class="btn btn-primary" data-pay="cash">Đã thu tại quầy ${esc(Fmt.vnd(data.outstandingVnd))}</button>`);
-    }
-    if (role === 'provider' && data.canIssueInvoice) actions.push('<button type="button" class="btn btn-primary" data-issue-invoice>Xác nhận và gửi hóa đơn</button>');
-    if (data.invoice) actions.push(`<a class="btn btn-outline" href="${PRINT('invoice', id)}">Xem và in hóa đơn</a>`);
+    if (role === 'provider' && data.canIssueInvoice) actions.push('<button type="button" class="btn btn-primary" data-issue-invoice>Xác nhận và gửi phiếu thanh toán</button>');
+    if (data.invoice) actions.push(`<a class="btn btn-outline" href="${PRINT('invoice', id)}">Xem và in phiếu thanh toán</a>`);
 
     const rows = data.payments.map((p) => `
       <tr>
         <td>${esc(Fmt.dateLong(String(p.createdAt).slice(0, 10)))}</td>
         <td>${esc(KIND[p.kind] || p.kind)}</td>
-        <td>${esc(METHOD[p.method] || p.method)}</td>
+        <td>${p.kind === 'refund' && p.status === 'pending' ? '—' : esc(METHOD[p.method] || p.method)}${p.reference ? ` <small>${esc(p.reference)}</small>` : ''}</td>
+        <td>${esc(statusText(p))}${p.statusReason ? ` <small>${esc(p.statusReason)}</small>` : ''}</td>
         <td class="bdocs-num">${p.kind === 'refund' ? '−' : ''}${esc(Fmt.vnd(p.amountVnd))}</td>
+        <td>${paymentActions(role, data, p)}</td>
       </tr>`).join('');
+
+    let pay = '';
+    if (role === 'customer' && payable) {
+      if (data.pendingClaim) pay = '<p class="form-hint">Đã báo chuyển khoản. Cơ sở đang đối chiếu.</p>';
+      else if (data.outstandingVnd > 0) {
+        pay = (data.depositDueVnd > 0 ? transferBox(data, 'deposit') : transferBox(data, 'full'))
+          + '<p class="form-hint">Bạn cũng có thể trả tại quầy, cơ sở sẽ ghi nhận.</p>';
+      }
+    }
+    if (role === 'provider' && payable && data.outstandingVnd > 0 && !data.pendingClaim) {
+      pay = `<form class="bdocs-upload" data-counter novalidate>
+        ${field('Thu tại quầy bằng', `<select class="form-control" name="method">${options(COUNTER)}</select>`)}
+        ${field('Số tiền (đ)', input('amountVnd', `inputmode="numeric" value="${data.depositDueVnd > 0 ? data.depositDueVnd : data.outstandingVnd}"`))}
+        ${field('Mã giao dịch', input('reference', 'maxlength="100"'))}
+        ${field('Ghi chú', input('note', 'maxlength="300"'))}
+        <button type="submit" class="btn btn-primary btn-sm">Ghi nhận đã thu</button>
+      </form>`;
+    }
 
     el.innerHTML = `
       <p class="booking-meta">${esc(b.serviceName)} · ${esc(b.petName)} · mã ${esc(b.code)}</p>
       <dl class="bdocs-sum">
         <div><dt>Giá dịch vụ</dt><dd>${esc(Fmt.vnd(b.priceVnd))}</dd></div>
+        <div><dt>Tổng phải trả</dt><dd>${esc(Fmt.vnd(data.totalVnd))}</dd></div>
         <div><dt>Tiền cọc yêu cầu</dt><dd>${b.depositVnd ? esc(Fmt.vnd(b.depositVnd)) : 'Không cần'}</dd></div>
-        <div><dt>Đã trả</dt><dd>${esc(Fmt.vnd(data.paidVnd))}</dd></div>
+        <div><dt>Đã nhận</dt><dd>${esc(Fmt.vnd(data.paidVnd))}</dd></div>
         <div><dt>Còn lại</dt><dd>${esc(Fmt.vnd(data.outstandingVnd))}</dd></div>
       </dl>
-      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><thead><tr><th>Ngày</th><th>Loại</th><th>Cách trả</th><th class="bdocs-num">Số tiền</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="text-muted">Chưa có giao dịch nào.</p>'}
-      ${b.depositVnd ? '<p class="form-hint">Hủy trước giờ hẹn từ 24 giờ được hoàn đủ. Hủy muộn hơn hoặc vắng mặt sẽ mất tiền cọc. Cơ sở hủy thì hoàn đủ.</p>' : ''}
-      ${role === 'customer' && payable && data.outstandingVnd > 0 ? '<p class="form-hint">Thanh toán trên web là mô phỏng, không trừ tiền thật.</p>' : ''}
-      ${!data.invoice && !data.canIssueInvoice && data.outstandingVnd === 0 && data.paidVnd > 0 ? `<p class="form-hint">${role === 'provider' ? 'Bấm Hoàn tất lịch rồi quay lại đây để gửi hóa đơn.' : 'Cơ sở sẽ gửi hóa đơn sau khi dịch vụ hoàn tất.'}</p>` : ''}
-      ${role === 'customer' && data.canIssueInvoice ? '<p class="form-hint">Đang chờ cơ sở xác nhận và gửi hóa đơn.</p>' : ''}
+      ${chargesBlock(data)}
+      <section class="bdocs-section"><h3>Giao dịch</h3>
+      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><thead><tr><th>Ngày</th><th>Loại</th><th>Cách trả</th><th>Trạng thái</th><th class="bdocs-num">Số tiền</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="text-muted">Chưa có giao dịch nào.</p>'}
+      <div data-row-form></div>
+      ${pay}
+      </section>
+      ${b.depositVnd ? '<p class="form-hint">Hủy trước giờ hẹn từ 24 giờ được hoàn đủ. Hủy muộn hơn (kể cả sau khi đổi lịch sát giờ) hoặc vắng mặt sẽ mất tiền cọc. Cơ sở hủy hoặc ngừng hoạt động thì hoàn đủ.</p>' : ''}
+      ${!data.invoice && !data.canIssueInvoice && data.outstandingVnd === 0 && data.paidVnd > 0 ? `<p class="form-hint">${role === 'provider' ? 'Bấm Hoàn tất lịch rồi quay lại đây để gửi phiếu thanh toán.' : 'Cơ sở sẽ gửi phiếu thanh toán sau khi dịch vụ hoàn tất.'}</p>` : ''}
+      ${role === 'customer' && data.canIssueInvoice ? '<p class="form-hint">Đang chờ cơ sở xác nhận và gửi phiếu thanh toán.</p>' : ''}
       <div class="bdocs-actions">${actions.join('')}</div>`;
 
-    const issue = el.querySelector('[data-issue-invoice]');
-    if (issue) issue.addEventListener('click', () => busy(issue, async () => {
-      const next = await Api.post(`${base(id)}/invoice`);
-      Toast.show({ title: 'Thành công', message: 'Đã gửi hóa đơn cho khách.', type: 'success' });
+    const done = (next, message) => {
+      Toast.show({ title: 'Thành công', message, type: 'success' });
       renderPayments(el, id, role, next);
-    }));
-
-    el.querySelectorAll('[data-pay]').forEach((btn) => btn.addEventListener('click', () => busy(btn, async () => {
-      const purpose = btn.dataset.pay;
-      const sure = await Dialog.confirm({
-        title: purpose === 'cash' ? 'Ghi nhận thu tiền mặt?' : 'Xác nhận thanh toán?',
-        text: btn.textContent, confirmLabel: 'Xác nhận', cancelLabel: 'Quay lại'
+    };
+    const onSubmit = (selector, fn) => {
+      const form = el.querySelector(selector);
+      if (form) form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        busy(form.querySelector('[type="submit"]'), () => fn(form, Object.fromEntries(new FormData(form))));
       });
-      if (!sure) return;
-      const next = purpose === 'cash'
-        ? await Api.post(`${base(id)}/payments/cash`)
-        : await Api.post(`${base(id)}/payments`, { purpose });
-      Toast.show({ title: 'Thành công', message: 'Đã ghi nhận thanh toán.', type: 'success' });
-      renderPayments(el, id, role, next);
-    })));
+    };
+
+    onSubmit('[data-claim]', async (form, values) => done(
+      await Api.post(`${base(id)}/payments`, { purpose: form.dataset.claim, reference: values.reference }),
+      'Đã báo chuyển khoản, chờ cơ sở đối chiếu.'));
+    onSubmit('[data-counter]', async (form, values) => done(await Api.post(`${base(id)}/payments/cash`, values), 'Đã ghi nhận khoản thu.'));
+    onSubmit('[data-charge]', async (form, values) => done(await Api.post(`${base(id)}/charges`, values), 'Đã thêm phí.'));
+
+    const issue = el.querySelector('[data-issue-invoice]');
+    if (issue) issue.addEventListener('click', () => busy(issue, async () => done(await Api.post(`${base(id)}/invoice`), 'Đã gửi phiếu thanh toán cho khách.')));
+
+    /** Thao tác cần thêm thông tin thì mở biểu mẫu nhỏ ngay dưới bảng. */
+    function askThen(label, control, submitLabel, fn) {
+      const box = el.querySelector('[data-row-form]');
+      box.innerHTML = `<form class="bdocs-upload" novalidate>${field(label, control)}<button type="submit" class="btn btn-primary btn-sm">${esc(submitLabel)}</button></form>`;
+      onSubmit('[data-row-form] form', (form, values) => fn(values));
+      box.querySelector('.form-control').focus();
+    }
+
+    el.querySelectorAll('[data-row-action]').forEach((btn) => btn.addEventListener('click', () => {
+      const action = btn.dataset.rowAction;
+      const url = `${base(id)}/payments/${encodeURIComponent(btn.dataset.id)}`;
+      if (action === 'confirm') {
+        busy(btn, async () => done(await Api.patch(`${url}/decision`, { decision: 'confirm' }), 'Đã xác nhận nhận tiền.'));
+      } else if (action === 'refunded') {
+        askThen('Đã hoàn bằng', `<select class="form-control" name="method">${options(COUNTER)}</select>`, 'Xác nhận đã hoàn',
+          async (v) => done(await Api.patch(`${url}/refunded`, v), 'Đã ghi nhận hoàn tiền.'));
+      } else {
+        askThen('Lý do', input('reason', 'maxlength="300"'), 'Xác nhận', async (v) => {
+          if (action === 'reject') return done(await Api.patch(`${url}/decision`, { decision: 'reject', reason: v.reason }), 'Đã báo khách là chưa nhận được.');
+          if (action === 'void') return done(await Api.post(`${url}/void`, v), 'Đã hủy phiếu thu.');
+          return done(await Api.post(`${base(id)}/charges/${encodeURIComponent(btn.dataset.id)}/void`, v), 'Đã hủy dòng phí.');
+        });
+      }
+    }));
   }
 
   function openPayments(id, role) {
@@ -168,6 +269,10 @@
         </span>
       </li>`).join('');
 
+    const history = (data.history || []).map((h) => `
+      <details><summary>${h.kind === 'lab' ? 'Kết quả xét nghiệm' : 'Đơn thuốc'} trước ${esc(Fmt.dateTime(h.replacedAt))}</summary>
+        ${readTable(h.kind === 'lab' ? LAB_FIELDS : RX_FIELDS, h.rows)}</details>`).join('');
+
     el.innerHTML = `
       <section class="bdocs-section">
         <h3>Đơn thuốc</h3>
@@ -188,7 +293,8 @@
           <label class="bdocs-cell"><span>Tệp PDF, PNG hoặc JPEG</span><input class="form-control" type="file" name="document" accept="application/pdf,image/png,image/jpeg"></label>
           <button type="submit" class="btn btn-primary btn-sm">Tải lên</button>
         </form>` : ''}
-      </section>`;
+      </section>
+      ${history ? `<section class="bdocs-section"><h3>Bản đã sửa trước đây</h3>${history}</section>` : ''}`;
 
     const saved = (next, message) => {
       Toast.show({ title: 'Thành công', message, type: 'success' });

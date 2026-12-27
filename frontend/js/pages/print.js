@@ -32,15 +32,15 @@
 
   function invoice(data) {
     const b = data.booking;
-    if (!data.invoice) return message('Cơ sở chưa gửi hóa đơn. Hóa đơn có sau khi dịch vụ hoàn tất, thu đủ tiền và cơ sở xác nhận.');
+    if (!data.invoice) return message('Cơ sở chưa gửi phiếu thanh toán. Phiếu có sau khi dịch vụ hoàn tất, thu đủ tiền và cơ sở xác nhận.');
     root.innerHTML = `
       <p>PetCare AI Hub</p>
-      <h1>Hóa đơn dịch vụ</h1>
+      <h1>Phiếu thanh toán</h1>
       <p>Số ${esc(data.invoice.number)} · ngày ${esc(Fmt.dateLong(String(data.invoice.issuedAt).slice(0, 10)))}</p>
       ${meta([['Cơ sở', b.providerName], ['Khách hàng', b.customerName], ['Thú cưng', b.petName], ['Ngày sử dụng', visit(b)], ['Mã lịch hẹn', b.code]])}
       <div class="sheet-scroll"><table>
         <thead><tr><th>Nội dung</th><th class="num">Thành tiền</th></tr></thead>
-        <tbody><tr><td>${esc(b.serviceName)}</td><td class="num">${esc(Fmt.vnd(data.invoice.totalVnd))}</td></tr></tbody>
+        <tbody><tr><td>${esc(b.serviceName)}</td><td class="num">${esc(Fmt.vnd(b.priceVnd))}</td></tr>${(data.charges || []).filter((c) => !c.voidedAt).map((c) => `<tr><td>${c.category === 'discount' ? 'Giảm giá: ' : ''}${esc(c.description)} (${esc(String(c.quantity))} × ${esc(Fmt.vnd(c.unitPriceVnd))})</td><td class="num">${c.category === 'discount' ? '−' : ''}${esc(Fmt.vnd(c.quantity * c.unitPriceVnd))}</td></tr>`).join('')}</tbody>
       </table></div>
       <p class="sheet-total">Tổng cộng: ${esc(Fmt.vnd(data.invoice.totalVnd))}</p>
       <p class="sheet-note">Chứng từ nội bộ của đồ án, không phải hóa đơn điện tử theo quy định thuế.</p>`;
