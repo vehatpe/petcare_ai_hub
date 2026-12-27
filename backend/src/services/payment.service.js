@@ -1,32 +1,43 @@
 'use strict';
 const { notFound, conflict, validation, forbidden } = require('../utils/errors');
-const { netPaid, refundDue } = require('../utils/payments');
+const { netPaid, totalDue, refundDue, refundParts } = require('../utils/payments');
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 const { createSafeNotifier } = require('../utils/safe-notifier');
+const { todayInTz } = require('../utils/time');
 
 const NOT_FOUND = 'Không tìm thấy lịch hẹn này.';
+const PAYABLE = ['pending', 'confirmed', 'completed'];
+const COUNTER_METHODS = ['cash', 'transfer', 'card'];
+const CHARGE_CATEGORIES = ['medicine', 'lab', 'vaccine', 'surcharge', 'discount'];
+const MAX_TOTAL = 2000000000;
 
-/** Đặt cọc, thanh toán (online mô phỏng / tiền mặt tại quầy), hoàn tiền tự động và hóa đơn. */
+const text = (v, max, field, { min = 0 } = {}) => {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (s.length < min || s.length > max) {
+    const msg = min ? `Nhập từ ${min} đến ${max} ký tự.` : `Tối đa ${max} ký tự.`;
+    throw validation(msg, { [field]: msg });
+  }
+  return s || null;
+};
+const whole = (v, min, max, field, label) => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw validation(`${label} không hợp lệ.`, { [field]: `${label} không hợp lệ.` });
+  return n;
+};
+
+/**
+ * Đặt cọc và thanh toán (demo, không nối cổng): khách báo đã chuyển khoản, cơ sở đối chiếu rồi mới tính là đã nhận.
+ * Sổ cái chỉ thêm dòng / đổi trạng thái, không xóa. Kèm phí phát sinh, hoàn tiền và phiếu thanh toán.
+ */
 function createPaymentService({ models, config, clock = () => new Date(), logger = null, notificationService = null }) {
   const notifier = createSafeNotifier({ models, notificationService });
   const model = () => models.payments;
+  const now = () => clock().toISOString();
 
   function owns(user, b) {
     if (user.role === 'customer') return b.ownerId === user.id;
     if (user.role === 'provider') return b.providerId === user.providerId;
-    return false;
-  }
-
-  function summarize(b, payments) {
-    const paidVnd = netPaid(payments);
-    const open = b.status === 'pending' || b.status === 'confirmed' || b.status === 'completed';
-    const outstandingVnd = open ? Math.max(0, b.priceVnd - paidVnd) : 0;
-    const depositDueVnd = b.status === 'pending' ? Math.max(0, b.depositVnd - paidVnd) : 0;
-    // Hóa đơn do cơ sở xác nhận phát hành, sau khi dịch vụ hoàn tất và thu đủ tiền.
-    const invoice = b.invoiceIssuedAt ? { number: `HD-${b.code}`, issuedAt: b.invoiceIssuedAt, totalVnd: b.priceVnd } : null;
-    const canIssueInvoice = !invoice && b.status === 'completed' && payments.length > 0 && outstandingVnd === 0;
-    const { ownerId: _owner, providerId: _provider, ...booking } = b;
-    return { booking, payments, paidVnd, outstandingVnd, depositDueVnd, invoice, canIssueInvoice };
+    return user.role === 'admin';
   }
 
   async function loadOwned(user, bookingId, tx, lock) {
@@ -35,22 +46,53 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
     return b;
   }
 
-  /** Ghi dòng hoàn tiền nếu lịch đang cần hoàn. Gọi lại nhiều lần vẫn an toàn. */
+  async function money(bookingId, b, tx) {
+    const payments = await model().list(bookingId, tx);
+    const charges = await model().listCharges(bookingId, tx);
+    return { payments, charges, totalVnd: totalDue(b.priceVnd, charges), paidVnd: netPaid(payments) };
+  }
+
+  function canCharge(b) {
+    return !b.invoiceIssuedAt && (b.status === 'confirmed' || b.status === 'completed') && b.date <= todayInTz(clock(), config.timezone);
+  }
+
+  function summarize(user, b, { payments, charges, totalVnd, paidVnd }) {
+    const open = PAYABLE.includes(b.status);
+    const outstandingVnd = open ? Math.max(0, totalVnd - paidVnd) : 0;
+    const depositDueVnd = b.status === 'pending' ? Math.max(0, b.depositVnd - paidVnd) : 0;
+    const pendingClaim = payments.find((p) => p.status === 'pending' && p.kind !== 'refund') || null;
+    const invoice = b.invoiceIssuedAt ? { number: `HD-${b.code}`, issuedAt: b.invoiceIssuedAt, totalVnd } : null;
+    const canIssueInvoice = !invoice && b.status === 'completed' && paidVnd > 0 && outstandingVnd === 0 && !pendingClaim;
+    const { ownerId: _owner, providerId: _provider, forfeitLocked, ...booking } = b;
+    return {
+      booking: { ...booking, forfeitLocked: Boolean(forfeitLocked) },
+      payments: payments.map(({ providerId: _p, ...p }) => p),
+      charges, totalVnd, paidVnd, outstandingVnd, depositDueVnd, pendingClaim: pendingClaim ? pendingClaim.id : null,
+      invoice, canIssueInvoice, canCharge: user.role === 'provider' && canCharge(b)
+    };
+  }
+
+  const audit = (actorUserId, action, bookingId, detail, tx) => models.audit.log({
+    actorUserId, action, targetType: 'booking', targetId: bookingId, detail: JSON.stringify(detail)
+  }, tx);
+
+  /** Lập phiếu hoàn "chờ hoàn" nếu lịch đang cần hoàn. Gọi lại nhiều lần vẫn an toàn. */
   async function settle(bookingId) {
     return models.transaction(async (tx) => {
       const b = await model().context(bookingId, tx, true);
       if (!b) return 0;
-      const payments = await model().list(bookingId, tx);
-      const amount = refundDue(b, payments, config.timezone);
+      const { payments, totalVnd } = await money(bookingId, b, tx);
+      const amount = refundDue(b, payments, config.timezone, totalVnd);
       if (amount <= 0) return 0;
-      const source = [...payments].reverse().find((p) => p.kind !== 'refund');
-      await model().insert({ bookingId, kind: 'refund', method: source.method, amountVnd: amount, actorUserId: null, createdAt: clock().toISOString() }, tx);
-      await models.audit.log({ actorUserId: null, action: 'payment_refund', targetType: 'booking', targetId: bookingId, detail: JSON.stringify({ amountVnd: amount }) }, tx);
+      for (const part of refundParts(payments, amount, b.providerId)) {
+        await model().insert({ bookingId, kind: 'refund', ...part, status: 'pending', actorUserId: null, createdAt: now() }, tx);
+      }
+      await audit(null, 'payment_refund_due', bookingId, { amountVnd: amount }, tx);
       return amount;
     });
   }
 
-  /** Bản "không làm hỏng luồng chính": hoàn tiền lỗi sẽ được ghi lại ở lần xem thanh toán kế tiếp. */
+  /** Bản "không làm hỏng luồng chính": lỗi sẽ được làm lại ở lần xem thanh toán kế tiếp. */
   async function settleQuietly(bookingId) {
     if (!model()) return;
     try {
@@ -60,18 +102,8 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
     }
   }
 
-  async function record(user, bookingId, method, decide) {
-    await models.transaction(async (tx) => {
-      const b = await loadOwned(user, bookingId, tx, true);
-      const payments = await model().list(bookingId, tx);
-      const { kind, amountVnd } = decide(b, netPaid(payments));
-      await model().insert({ bookingId, kind, method, amountVnd, actorUserId: user.id, createdAt: clock().toISOString() }, tx);
-      await models.audit.log({ actorUserId: user.id, action: 'payment_record', targetType: 'booking', targetId: bookingId, detail: JSON.stringify({ kind, method, amountVnd }) }, tx);
-    });
-  }
-
   /** Thông báo cho khách; lỗi thông báo không làm đổi kết quả nghiệp vụ. */
-  async function notifyCustomer(type, bookingId, actorUserId) {
+  async function notifyCustomer(type, bookingId, actorUserId, dedupe = type) {
     await notifier.guard(async () => {
       const ctx = await models.bookings.getNotificationContext(bookingId);
       if (!ctx) return;
@@ -82,10 +114,22 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
           providerName: ctx.providerName || '', whenText: formatWhen(ctx.date, ctx.time),
           ...(ctx.petName ? { petName: ctx.petName } : {})
         },
-        dedupeKey: `booking:${bookingId}:${type}`
+        dedupeKey: `booking:${bookingId}:${dedupe}`
       }, { actorUserId });
     });
   }
+
+  /** Mở transaction, khóa dòng lịch, kiểm quyền rồi chạy `work`. */
+  const locked = (user, bookingId, work) => models.transaction(async (tx) => {
+    const b = await loadOwned(user, bookingId, tx, true);
+    return work(tx, b, await money(bookingId, b, tx));
+  });
+
+  const findPayment = (payments, paymentId) => {
+    const p = payments.find((x) => x.id === String(paymentId).toLowerCase());
+    if (!p) throw notFound('Không tìm thấy giao dịch này.');
+    return p;
+  };
 
   return {
     settle,
@@ -96,71 +140,166 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
       if (!model()) return;
       try {
         const b = await model().context(bookingId);
-        if (b && b.status === 'completed' && netPaid(await model().list(bookingId)) < b.priceVnd) {
-          await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, null);
-        }
+        if (!b || b.status !== 'completed') return;
+        const m = await money(bookingId, b);
+        if (m.paidVnd < m.totalVnd) await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, null);
       } catch (_) {
         logger?.warn?.('payment_reminder_failed');
       }
-    },
-
-    /** Cơ sở xác nhận đã thu đủ: phát hành hóa đơn và gửi thông báo cho khách. Gọi lại không tạo thêm. */
-    async issueInvoice(user, bookingId) {
-      if (user.role !== 'provider') throw forbidden();
-      const issued = await models.transaction(async (tx) => {
-        const b = await loadOwned(user, bookingId, tx, true);
-        if (b.invoiceIssuedAt) return false;
-        const payments = await model().list(bookingId, tx);
-        if (b.status !== 'completed') throw conflict('Hãy bấm Hoàn tất lịch trước khi xuất hóa đơn.', undefined, 'not_completed');
-        if (!payments.length || netPaid(payments) < b.priceVnd) throw conflict('Khách chưa thanh toán đủ nên chưa thể xuất hóa đơn.', undefined, 'not_fully_paid');
-        await model().markInvoiceIssued(bookingId, clock().toISOString(), tx);
-        await models.audit.log({ actorUserId: user.id, action: 'invoice_issue', targetType: 'booking', targetId: bookingId, detail: JSON.stringify({ totalVnd: b.priceVnd }) }, tx);
-        return true;
-      });
-      if (issued) await notifyCustomer(NT.BOOKING_INVOICE_ISSUED, bookingId, user.id);
-      return this.summary(user, bookingId);
     },
 
     async summary(user, bookingId) {
       await loadOwned(user, bookingId);
       await settleQuietly(bookingId);
       const b = await loadOwned(user, bookingId);
-      return summarize(b, await model().list(bookingId));
+      return summarize(user, b, await money(bookingId, b));
     },
 
-    /** Khách thanh toán trên web (mô phỏng cổng thanh toán, không lưu thông tin thẻ). */
+    /** Khách báo đã chuyển khoản (QR mẫu). Chưa tính là đã trả cho tới khi cơ sở đối chiếu. */
     async payOnline(user, bookingId, input = {}) {
       if (user.role !== 'customer') throw forbidden();
-      const purpose = input.purpose;
+      const { purpose } = input;
       if (purpose !== 'deposit' && purpose !== 'full') throw validation('Hình thức thanh toán không hợp lệ.', { purpose: 'Chọn đặt cọc hoặc thanh toán đủ.' });
-      await record(user, bookingId, 'online', (b, paid) => {
-        if (!['pending', 'confirmed', 'completed'].includes(b.status)) throw conflict('Lịch hẹn này không còn nhận thanh toán.', undefined, 'not_payable');
-        const amountVnd = purpose === 'deposit' ? b.depositVnd - paid : b.priceVnd - paid;
+      const reference = text(input.reference, 100, 'reference');
+      await locked(user, bookingId, async (tx, b, m) => {
+        if (!PAYABLE.includes(b.status)) throw conflict('Lịch hẹn này không còn nhận thanh toán.', undefined, 'not_payable');
         if (purpose === 'deposit' && b.status !== 'pending') throw conflict('Chỉ đặt cọc khi lịch đang chờ xác nhận.', undefined, 'not_payable');
+        if (m.payments.some((p) => p.status === 'pending' && p.kind !== 'refund')) {
+          throw conflict('Bạn đã báo chuyển khoản, đang chờ cơ sở đối chiếu.', undefined, 'claim_pending');
+        }
+        const amountVnd = (purpose === 'deposit' ? b.depositVnd : m.totalVnd) - m.paidVnd;
         if (amountVnd <= 0) throw conflict('Khoản này đã được thanh toán.', undefined, 'already_paid');
-        return { kind: purpose === 'deposit' ? 'deposit' : 'balance', amountVnd };
+        const kind = purpose === 'deposit' ? 'deposit' : 'balance';
+        await model().insert({ bookingId, kind, method: 'transfer', amountVnd, reference, status: 'pending', providerId: b.providerId, actorUserId: user.id, createdAt: now() }, tx);
+        await audit(user.id, 'payment_claim', bookingId, { kind, amountVnd }, tx);
       });
       return this.summary(user, bookingId);
     },
 
-    /** Cơ sở ghi nhận thu tiền mặt tại quầy (thu toàn bộ phần còn lại). */
-    async recordCash(user, bookingId) {
+    /** Cơ sở đối chiếu khoản khách báo chuyển: đã nhận hoặc chưa nhận được. */
+    async decideClaim(user, bookingId, paymentId, input = {}) {
       if (user.role !== 'provider') throw forbidden();
-      await record(user, bookingId, 'cash', (b, paid) => {
-        if (b.status !== 'confirmed' && b.status !== 'completed') throw conflict('Chỉ thu tiền cho lịch đã xác nhận hoặc đã hoàn tất.', undefined, 'not_payable');
-        const amountVnd = b.priceVnd - paid;
-        if (amountVnd <= 0) throw conflict('Lịch này đã thu đủ tiền.', undefined, 'already_paid');
-        return { kind: 'balance', amountVnd };
+      const { decision } = input;
+      if (decision !== 'confirm' && decision !== 'reject') throw validation('Lựa chọn không hợp lệ.', { decision: 'Chọn đã nhận hoặc chưa nhận được.' });
+      const reason = decision === 'reject' ? text(input.reason, 300, 'reason', { min: 3 }) : null;
+      await locked(user, bookingId, async (tx, _b, m) => {
+        const p = findPayment(m.payments, paymentId);
+        if (p.status !== 'pending' || p.kind === 'refund') throw conflict('Giao dịch này đã được xử lý.', undefined, 'already_decided');
+        await model().setStatus({ id: p.id, status: decision === 'confirm' ? 'confirmed' : 'rejected', reason, actorUserId: user.id, at: now() }, tx);
+        await audit(user.id, decision === 'confirm' ? 'payment_confirm' : 'payment_reject', bookingId, { amountVnd: p.amountVnd }, tx);
+      });
+      if (decision === 'reject') await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, user.id, `claim:${paymentId}`);
+      return this.summary(user, bookingId);
+    },
+
+    /** Cơ sở ghi nhận thu tại quầy. Không gửi số tiền = thu toàn bộ phần còn lại bằng tiền mặt. */
+    async recordCash(user, bookingId, input = {}) {
+      if (user.role !== 'provider') throw forbidden();
+      const method = input.method || 'cash';
+      if (!COUNTER_METHODS.includes(method)) throw validation('Hình thức thu không hợp lệ.', { method: 'Chọn tiền mặt, chuyển khoản hoặc thẻ.' });
+      const reference = text(input.reference, 100, 'reference');
+      const note = text(input.note, 300, 'note');
+      await locked(user, bookingId, async (tx, b, m) => {
+        if (!PAYABLE.includes(b.status)) throw conflict('Lịch hẹn này không còn nhận thanh toán.', undefined, 'not_payable');
+        if (m.payments.some((p) => p.status === 'pending' && p.kind !== 'refund')) {
+          throw conflict('Hãy đối chiếu khoản khách đã báo chuyển trước.', undefined, 'claim_pending');
+        }
+        const left = m.totalVnd - m.paidVnd;
+        if (left <= 0) throw conflict('Lịch này đã thu đủ tiền.', undefined, 'already_paid');
+        const amountVnd = input.amountVnd === undefined || input.amountVnd === '' ? left : whole(input.amountVnd, 1, left, 'amountVnd', 'Số tiền thu');
+        const kind = b.status === 'pending' && m.paidVnd < b.depositVnd ? 'deposit' : 'balance';
+        await model().insert({ bookingId, kind, method, amountVnd, reference, note, providerId: b.providerId, actorUserId: user.id, createdAt: now() }, tx);
+        await audit(user.id, 'payment_record', bookingId, { kind, method, amountVnd }, tx);
       });
       return this.summary(user, bookingId);
     },
 
-    /** Cơ sở chỉ được xác nhận khi khách đã đặt cọc đủ. */
+    /** Hủy một phiếu thu ghi nhầm (giữ dòng, ghi lý do). */
+    async voidPayment(user, bookingId, paymentId, input = {}) {
+      if (user.role !== 'provider') throw forbidden();
+      const reason = text(input.reason, 300, 'reason', { min: 3 });
+      await locked(user, bookingId, async (tx, b, m) => {
+        const p = findPayment(m.payments, paymentId);
+        if (p.status !== 'confirmed' || p.kind === 'refund' || b.invoiceIssuedAt || !PAYABLE.includes(b.status) || m.payments.some((x) => x.kind === 'refund')) {
+          throw conflict('Không thể hủy phiếu thu này.', undefined, 'not_voidable');
+        }
+        await model().setStatus({ id: p.id, status: 'void', reason, actorUserId: user.id, at: now() }, tx);
+        await audit(user.id, 'payment_void', bookingId, { amountVnd: p.amountVnd }, tx);
+      });
+      return this.summary(user, bookingId);
+    },
+
+    /** Xác nhận đã trả tiền hoàn cho khách (cơ sở, hoặc admin khi cơ sở bị khóa). */
+    async markRefunded(user, bookingId, paymentId, input = {}) {
+      if (user.role !== 'provider' && user.role !== 'admin') throw forbidden();
+      const method = input.method || 'cash';
+      if (!COUNTER_METHODS.includes(method)) throw validation('Hình thức hoàn không hợp lệ.', { method: 'Chọn tiền mặt, chuyển khoản hoặc thẻ.' });
+      const reference = text(input.reference, 100, 'reference');
+      await locked(user, bookingId, async (tx, _b, m) => {
+        const p = findPayment(m.payments, paymentId);
+        if (p.kind !== 'refund' || p.status !== 'pending') throw conflict('Giao dịch này đã được xử lý.', undefined, 'already_decided');
+        await model().setStatus({ id: p.id, status: 'confirmed', method, reference, actorUserId: user.id, at: now() }, tx);
+        await audit(user.id, 'payment_refund', bookingId, { amountVnd: p.amountVnd, method }, tx);
+      });
+      return this.summary(user, bookingId);
+    },
+
+    async addCharge(user, bookingId, input = {}) {
+      if (user.role !== 'provider') throw forbidden();
+      const { category } = input;
+      if (!CHARGE_CATEGORIES.includes(category)) throw validation('Loại phí không hợp lệ.', { category: 'Chọn loại phí.' });
+      const description = text(input.description, 150, 'description', { min: 2 });
+      const quantity = whole(input.quantity ?? 1, 1, 999, 'quantity', 'Số lượng');
+      const unitPriceVnd = whole(input.unitPriceVnd, 1, 100000000, 'unitPriceVnd', 'Đơn giá');
+      await locked(user, bookingId, async (tx, b, m) => {
+        if (!canCharge(b)) throw conflict('Chỉ thêm phí cho lịch đã xác nhận, từ ngày hẹn, trước khi gửi phiếu thanh toán.', undefined, 'charges_locked');
+        const next = m.totalVnd + (category === 'discount' ? -1 : 1) * quantity * unitPriceVnd;
+        if (next < 0 || next > MAX_TOTAL) throw validation('Tổng tiền sau khi thêm không hợp lệ.', { unitPriceVnd: 'Kiểm tra lại số tiền.' });
+        await model().insertCharge({ bookingId, category, description, quantity, unitPriceVnd, actorUserId: user.id, createdAt: now() }, tx);
+        await audit(user.id, 'charge_add', bookingId, { category, amountVnd: quantity * unitPriceVnd }, tx);
+      });
+      const result = await this.summary(user, bookingId);
+      if (result.outstandingVnd > 0) await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, user.id, `charges:${todayInTz(clock(), config.timezone)}`);
+      return result;
+    },
+
+    async voidCharge(user, bookingId, chargeId, input = {}) {
+      if (user.role !== 'provider') throw forbidden();
+      const reason = text(input.reason, 300, 'reason', { min: 3 });
+      await locked(user, bookingId, async (tx, b, m) => {
+        if (!canCharge(b)) throw conflict('Phí của lịch này đã khóa.', undefined, 'charges_locked');
+        const c = m.charges.find((x) => x.id === String(chargeId).toLowerCase() && !x.voidedAt);
+        if (!c) throw notFound('Không tìm thấy dòng phí này.');
+        if (totalDue(b.priceVnd, m.charges.filter((x) => x !== c)) < 0) throw conflict('Hãy hủy dòng giảm giá trước.', undefined, 'negative_total');
+        await model().voidCharge(c.id, reason, now(), tx);
+        await audit(user.id, 'charge_void', bookingId, { chargeId: c.id }, tx);
+      });
+      return this.summary(user, bookingId);
+    },
+
+    /** Cơ sở phát hành phiếu thanh toán và gửi thông báo cho khách. Gọi lại không tạo thêm. */
+    async issueInvoice(user, bookingId) {
+      if (user.role !== 'provider') throw forbidden();
+      const issued = await locked(user, bookingId, async (tx, b, m) => {
+        if (b.invoiceIssuedAt) return false;
+        if (b.status !== 'completed') throw conflict('Hãy bấm Hoàn tất lịch trước khi gửi phiếu thanh toán.', undefined, 'not_completed');
+        if (m.paidVnd <= 0 || m.paidVnd < m.totalVnd || m.payments.some((p) => p.status === 'pending' && p.kind !== 'refund')) {
+          throw conflict('Khách chưa thanh toán đủ nên chưa thể gửi phiếu thanh toán.', undefined, 'not_fully_paid');
+        }
+        await model().markInvoiceIssued(bookingId, now(), tx);
+        await audit(user.id, 'invoice_issue', bookingId, { totalVnd: m.totalVnd }, tx);
+        return true;
+      });
+      if (issued) await notifyCustomer(NT.BOOKING_INVOICE_ISSUED, bookingId, user.id);
+      return this.summary(user, bookingId);
+    },
+
+    /** Cơ sở chỉ được xác nhận khi đã NHẬN đủ tiền cọc. */
     async assertDepositPaid(bookingId, tx) {
       if (!model()) return;
       const b = await model().context(bookingId, tx);
       if (b && b.depositVnd > 0 && netPaid(await model().list(bookingId, tx)) < b.depositVnd) {
-        throw conflict('Khách chưa đặt cọc nên chưa thể xác nhận lịch.', undefined, 'deposit_required');
+        throw conflict('Chưa nhận đủ tiền cọc nên chưa thể xác nhận lịch.', undefined, 'deposit_required');
       }
     }
   };

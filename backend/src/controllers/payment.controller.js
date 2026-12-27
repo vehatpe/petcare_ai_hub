@@ -3,7 +3,12 @@ const { wrap, ok } = require('../utils/http');
 
 module.exports = ({ paymentService }) => ({
   summary: wrap(async (req, res) => ok(res, await paymentService.summary(req.user, req.params.id), 'Thành công.')),
-  payOnline: wrap(async (req, res) => ok(res, await paymentService.payOnline(req.user, req.params.id, req.body), 'Đã thanh toán.')),
-  recordCash: wrap(async (req, res) => ok(res, await paymentService.recordCash(req.user, req.params.id), 'Đã ghi nhận thu tiền mặt.')),
+  payOnline: wrap(async (req, res) => ok(res, await paymentService.payOnline(req.user, req.params.id, req.body), 'Đã báo chuyển khoản, chờ cơ sở đối chiếu.')),
+  recordCash: wrap(async (req, res) => ok(res, await paymentService.recordCash(req.user, req.params.id, req.body), 'Đã ghi nhận khoản thu.')),
+  decideClaim: wrap(async (req, res) => ok(res, await paymentService.decideClaim(req.user, req.params.id, req.params.paymentId, req.body), 'Đã đối chiếu.')),
+  voidPayment: wrap(async (req, res) => ok(res, await paymentService.voidPayment(req.user, req.params.id, req.params.paymentId, req.body), 'Đã hủy phiếu thu.')),
+  markRefunded: wrap(async (req, res) => ok(res, await paymentService.markRefunded(req.user, req.params.id, req.params.paymentId, req.body), 'Đã ghi nhận hoàn tiền.')),
+  addCharge: wrap(async (req, res) => ok(res, await paymentService.addCharge(req.user, req.params.id, req.body), 'Đã thêm phí.')),
+  voidCharge: wrap(async (req, res) => ok(res, await paymentService.voidCharge(req.user, req.params.id, req.params.chargeId, req.body), 'Đã hủy dòng phí.')),
   issueInvoice: wrap(async (req, res) => ok(res, await paymentService.issueInvoice(req.user, req.params.id), 'Đã gửi hóa đơn cho khách.'))
 });

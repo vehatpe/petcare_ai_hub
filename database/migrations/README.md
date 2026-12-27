@@ -274,3 +274,7 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 - **031_Booking_Stay_And_Reschedule.sql:** cột ngày trả lưu trú nullable (giữ nguyên dữ liệu cũ), kiểm 1–30 đêm, chỉ mục theo dịch vụ, cột QueueEnteredAt cho thứ tự sau đổi lịch. Thay constraint nhật ký chuyển để chấp nhận cùng cơ sở nếu ngày/giờ thay đổi. Không reset database.
 - **032_Clinical_Vaccination_Booking.sql:** liên kết Vaccinations.BookingId với Bookings, chỉ nguồn clinic được liên kết, chống ghi trùng cùng lịch/tên vắc-xin/ngày. Dữ liệu cũ giữ null.
 - Sao lưu DB trước khi migrate và chạy theo trình tự. Đọc GIAI_DOAN_2_3.md ở thư mục gốc để kiểm thử nghiệp vụ mới.
+
+### 038_Payment_Workflow.sql
+- `Booking_Payments`: thêm `Status`, `ProviderId` (chi nhánh đã thu), `Reference`, `Note`, `StatusReason`, `DecidedAt`, `DecidedByUserId`; phương thức thêm `transfer`, `card`. Bỏ `UX_Payments_OneRefund`, thêm `UX_Payments_OnePendingClaim`.
+- `Bookings.DepositForfeitLocked`; bảng mới `Booking_Charges`, `Record_Revisions`.

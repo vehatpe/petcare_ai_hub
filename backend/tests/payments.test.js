@@ -31,7 +31,13 @@ async function world() {
   const pet = await app.createPet(c.token);
   const call = (method, path, token, body) => app.call(method, path, { token, body });
   const book = async (time, date = '2026-06-20') => (await call('POST', '/bookings', c.token, { petId: pet.id, serviceId: 'pay-s', date, time, healthDeclaration: true })).data;
-  return { app, state, call, book, cust: c.token, provider };
+  /** Khách báo chuyển khoản rồi cơ sở xác nhận đã nhận. */
+  const pay = async (id, purpose) => {
+    const claim = await call('POST', `/bookings/${id}/payments`, c.token, { purpose });
+    assert.equal(claim.status, 200);
+    return call('PATCH', `/bookings/${id}/payments/${claim.data.pendingClaim}/decision`, provider, { decision: 'confirm' });
+  };
+  return { app, state, call, book, pay, cust: c.token, provider };
 }
 
 test('đặt cọc → xác nhận → thu tại quầy → hóa đơn', async () => {
@@ -39,7 +45,11 @@ test('đặt cọc → xác nhận → thu tại quầy → hóa đơn', async (
   try {
     const b = await w.book('07:00');
     assert.equal((await w.call('PATCH', `/bookings/${b.id}/confirm`, w.provider)).status, 409);
-    const dep = await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' });
+    const claim = await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' });
+    assert.equal(claim.data.paidVnd, 0);
+    assert.equal((await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' })).status, 409);
+    assert.equal((await w.call('PATCH', `/bookings/${b.id}/confirm`, w.provider)).status, 409);
+    const dep = await w.call('PATCH', `/bookings/${b.id}/payments/${claim.data.pendingClaim}/decision`, w.provider, { decision: 'confirm' });
     assert.equal(dep.status, 200);
     assert.equal(dep.data.paidVnd, 60000);
     assert.equal((await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' })).status, 409);
@@ -70,13 +80,20 @@ test('cơ sở hủy thì hoàn đủ tiền cọc, đúng một lần', async (
   const w = await world();
   try {
     const b = await w.book('08:30');
-    await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' });
+    await w.pay(b.id, 'deposit');
     assert.equal((await w.call('PATCH', `/bookings/${b.id}/cancel`, w.provider, { reason: 'Hết chỗ' })).status, 200);
+    let refund;
     for (let i = 0; i < 2; i += 1) {
       const r = await w.call('GET', `/bookings/${b.id}/payments`, w.cust);
-      assert.equal(r.data.paidVnd, 0);
-      assert.equal(r.data.payments.filter((p) => p.kind === 'refund').length, 1);
+      const refunds = r.data.payments.filter((p) => p.kind === 'refund');
+      assert.equal(refunds.length, 1);
+      [refund] = refunds;
+      assert.equal(refund.status, 'pending');
+      assert.equal(r.data.paidVnd, 60000, 'chưa trả thì chưa trừ');
     }
+    assert.equal((await w.call('PATCH', `/bookings/${b.id}/payments/${refund.id}/refunded`, w.cust, {})).status, 403);
+    const paid = await w.call('PATCH', `/bookings/${b.id}/payments/${refund.id}/refunded`, w.provider, { method: 'transfer' });
+    assert.equal(paid.data.paidVnd, 0);
   } finally {
     await w.app.close();
   }
@@ -86,7 +103,7 @@ test('doanh thu tách 3 số và lọc lịch chưa thu đủ', async () => {
   const w = await world();
   try {
     const b = await w.book('10:00');
-    await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' });
+    await w.pay(b.id, 'deposit');
     assert.equal((await w.call('POST', `/bookings/${b.id}/invoice`, w.provider)).status, 409);
     // Giao dịch bị hủy đã thay bản ghi trong kho giả nên phải tìm lại.
     w.state.bookings.find((x) => x.id === b.id).status = 'completed';
@@ -101,4 +118,73 @@ test('doanh thu tách 3 số và lọc lịch chưa thu đủ', async () => {
   } finally {
     await w.app.close();
   }
+});
+
+// now = 10:00 ngày 2026-06-10 (giờ VN)
+async function confirmedToday(w) {
+  const b = await w.book('14:00', '2026-06-10');
+  await w.pay(b.id, 'full');
+  assert.equal((await w.call('PATCH', `/bookings/${b.id}/confirm`, w.provider)).status, 200);
+  return b;
+}
+const refundTotal = async (w, id) => (await w.call('GET', `/bookings/${id}/payments`, w.cust)).data.payments
+  .filter((p) => p.kind === 'refund').reduce((n, p) => n + p.amountVnd, 0);
+
+test('đổi lịch sát giờ rồi hủy vẫn mất cọc', async () => {
+  const w = await world();
+  try {
+    const b = await confirmedToday(w);
+    assert.equal((await w.call('POST', `/bookings/${b.id}/reschedule`, w.cust, { serviceId: 'pay-s', date: '2026-06-20', time: '10:00' })).status, 200);
+    assert.equal((await w.call('PATCH', `/bookings/${b.id}/cancel`, w.cust, {})).status, 200);
+    assert.equal(await refundTotal(w, b.id), 140000);
+  } finally { await w.app.close(); }
+});
+
+test('cơ sở bị khóa: khách hủy được hoàn đủ', async () => {
+  const w = await world();
+  try {
+    const b = await confirmedToday(w);
+    w.state.providers.find((p) => p.id === 'pay-p').isActive = false;
+    assert.equal((await w.call('PATCH', `/bookings/${b.id}/cancel`, w.cust, {})).status, 200);
+    assert.equal(await refundTotal(w, b.id), 200000);
+  } finally { await w.app.close(); }
+});
+
+test('từ chối khoản báo chuyển, thu tại quầy khi đang chờ, hủy phiếu ghi nhầm', async () => {
+  const w = await world();
+  try {
+    const b = await w.book('07:00');
+    const claim = await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' });
+    const url = `/bookings/${b.id}/payments`;
+    assert.equal((await w.call('POST', `${url}/cash`, w.provider)).status, 409, 'phải đối chiếu trước');
+    const no = await w.call('PATCH', `${url}/${claim.data.pendingClaim}/decision`, w.provider, { decision: 'reject', reason: 'Chưa thấy tiền' });
+    assert.equal(no.data.paidVnd, 0);
+    const counter = await w.call('POST', `${url}/cash`, w.provider, { method: 'card', amountVnd: 60000 });
+    assert.equal(counter.data.paidVnd, 60000);
+    const row = counter.data.payments.find((p) => p.status === 'confirmed');
+    assert.equal(row.kind, 'deposit');
+    assert.equal((await w.call('POST', `${url}/${row.id}/void`, w.provider, { reason: 'Ghi nhầm' })).data.paidVnd, 0);
+  } finally { await w.app.close(); }
+});
+
+test('phí phát sinh đổi tổng tiền, doanh thu và khóa sau khi gửi phiếu', async () => {
+  const w = await world();
+  try {
+    const b = await confirmedToday(w);
+    const url = `/bookings/${b.id}/charges`;
+    const add = await w.call('POST', url, w.provider, { category: 'medicine', description: 'Thuốc nhỏ tai', quantity: 2, unitPriceVnd: 30000 });
+    assert.equal(add.data.totalVnd, 260000);
+    assert.equal(add.data.outstandingVnd, 60000);
+    assert.equal((await w.call('POST', url, w.cust, {})).status, 403);
+    assert.equal((await w.call('POST', url, w.provider, { category: 'discount', description: 'Giảm quá tay', unitPriceVnd: 999999 })).status, 422);
+    w.state.bookings.find((x) => x.id === b.id).status = 'completed';
+    assert.equal((await w.call('POST', `/bookings/${b.id}/invoice`, w.provider)).status, 409);
+    await w.call('POST', `/bookings/${b.id}/payments/cash`, w.provider);
+    const done = await w.call('POST', `/bookings/${b.id}/invoice`, w.provider);
+    assert.equal(done.data.invoice.totalVnd, 260000);
+    assert.equal((await w.call('POST', url, w.provider, { category: 'lab', description: 'Máu', unitPriceVnd: 1000 })).status, 409);
+    const rev = (await w.call('GET', '/provider/revenue?period=day&year=2026&month=6', w.provider)).data;
+    assert.equal(rev.totalRevenueVnd, 260000);
+    assert.equal(rev.collectedVnd, 260000);
+  } finally { await w.app.close(); }
 });

@@ -929,3 +929,21 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 **DTO lịch hẹn** (khách `GET /bookings`, cơ sở `GET /provider/bookings`, bác sĩ `GET /vet/bookings`) thêm `durationMinutes`, `queueOrder` (thứ tự trong làn, từ 1) và `etaTime` (`'HH:mm'` ước tính, tính khi đọc, KHÔNG lưu; `null` khi lịch không còn hiệu lực hoặc là `hotel`). Làn = bác sĩ giữ chỗ nếu có, ngược lại dịch vụ + cơ sở; thứ tự = (`CreatedAt`, `BookingId`). `time` giữ nguyên là mốc khung. Nhắc hẹn (R4) thêm "Dự kiến có mặt khoảng HH:mm (ước tính)" khi có ETA.
 
 **Lịch vắng của bác sĩ:** số lịch bị ảnh hưởng vẫn đếm theo lịch (một khung có thể có nhiều lịch cùng bác sĩ); thông báo `schedule.absence_affected` gom theo khách và liệt kê mỗi mốc giờ một lần.
+
+## Thanh toán, phí phát sinh (migration 038, demo, không nối cổng thanh toán)
+
+| Method | Đường dẫn (dưới `/api/v1`) | Vai trò | Nội dung |
+| --- | --- | --- | --- |
+| GET | `/bookings/:id/payments` | customer, provider, admin | Tổng hợp: `totalVnd`, `paidVnd`, `charges`, `payments`, `pendingClaim` |
+| POST | `/bookings/:id/payments` | customer | `{ purpose: deposit\|full, reference? }`: báo đã chuyển khoản, trạng thái `pending` |
+| PATCH | `/bookings/:id/payments/:paymentId/decision` | provider | `{ decision: confirm\|reject, reason? }` |
+| POST | `/bookings/:id/payments/cash` | provider | `{ method?: cash\|transfer\|card, amountVnd?, reference?, note? }` |
+| POST | `/bookings/:id/payments/:paymentId/void` | provider | `{ reason }`: hủy phiếu thu ghi nhầm |
+| PATCH | `/bookings/:id/payments/:paymentId/refunded` | provider, admin | `{ method?, reference? }`: xác nhận đã hoàn |
+| POST | `/bookings/:id/charges` | provider | `{ category, description, quantity?, unitPriceVnd }` |
+| POST | `/bookings/:id/charges/:chargeId/void` | provider | `{ reason }` |
+
+- Chỉ khoản `confirmed` được tính là đã nhận. Khoản hoàn được lập ở trạng thái `pending` (chờ hoàn).
+- Phí chỉ thêm cho lịch `confirmed`/`completed`, từ ngày hẹn, trước khi phát hành phiếu thanh toán.
+- `GET /bookings/:id/records` trả thêm `history` (bản đơn thuốc, xét nghiệm trước khi sửa).
+- Tiêm chủng và chỉ số do bác sĩ ghi: khóa sau 7 ngày kể từ ngày khám của lịch đã hoàn tất; ngày tiêm không được trước ngày khám.
