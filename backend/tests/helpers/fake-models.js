@@ -1394,8 +1394,9 @@ function createFakeModels() {
       },
       async listRequests(pid) { return clone(s.chainRequests.filter((r) => r.childProviderId === pid || r.parentProviderId === pid)).map(namedRequest).reverse(); },
       async getRequest(id) { const r = s.chainRequests.find((x) => x.id === id); return r ? namedRequest(clone(r)) : null; },
-      async insertRequest(r) { s.chainRequests.push({ ...r, id: require('node:crypto').randomUUID(), status: 'pending', reason: null, decidedAt: null }); },
+      async insertRequest(r) { s.chainRequests.push({ kind: 'join', ...r, id: require('node:crypto').randomUUID(), status: 'pending', reason: null, decidedAt: null }); },
       async closeRequest({ id, status, reason = null, at }) { const r = s.chainRequests.find((x) => x.id === id && x.status === 'pending'); if (r) Object.assign(r, { status, reason, decidedAt: at }); },
+      async listPendingLeaves() { return clone(s.chainRequests.filter((r) => r.kind === 'leave' && r.status === 'pending')).map(namedRequest); },
       async countActiveTransferred(pid) {
         return s.bookings.filter((b) => (b.status === 'pending' || b.status === 'confirmed')
           && s.transfers.some((t) => t.bookingId === b.id && t.fromProviderId !== t.toProviderId && (t.fromProviderId === pid || t.toProviderId === pid))).length;

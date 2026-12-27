@@ -138,3 +138,34 @@ test('liên kết chuỗi: xin, duyệt, chặn gỡ khi còn việc dở dang, 
     assert.equal(w.state.providers.find((p) => p.id === 's-q').parentProviderId, null);
   } finally { await w.app.close(); }
 });
+
+test('rời chuỗi: chi nhánh xin, cha duyệt, chặn khi còn phiếu mở; admin thấy yêu cầu quá 7 ngày; số dư lũy kế', async () => {
+  const w = await world();
+  try {
+    w.state.users.push({ id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000009', role: 'admin', status: 'active', fullName: 'A', email: 'admin@s.test', phone: '0952222229' });
+    const admin = makeToken(w.state.users.at(-1), w.app.config);
+    await w.movedAndDone();
+    await w.view(w.Q);
+    assert.equal((await w.call('POST', '/provider/chain/leave', w.P)).status, 409, 'cha không thuộc chuỗi nào');
+    const res = await w.call('POST', '/provider/chain/leave', w.Q);
+    assert.equal(res.data.outgoing.kind, 'leave');
+    const id = res.data.outgoing.id;
+    assert.equal((await w.call('PATCH', `/provider/chain/requests/${id}`, w.Q, { decision: 'approve' })).status, 404);
+    assert.equal((await w.call('PATCH', `/provider/chain/requests/${id}`, w.P, { decision: 'approve' })).status, 409, 'còn phiếu mở');
+    assert.equal((await w.call('GET', '/admin/chain/overdue-leaves', admin)).data.items.length, 0);
+    w.state.chainRequests[0].createdAt = '2026-06-01T00:00:00.000Z';
+    assert.equal((await w.call('GET', '/admin/chain/overdue-leaves', admin)).data.items.length, 1);
+
+    const slip = w.state.slips[0].id;
+    await w.call('PATCH', `/provider/settlements/${slip}/send`, w.P, {});
+    await w.call('PATCH', `/provider/settlements/${slip}/receive`, w.Q);
+    // Kỳ sau kỳ thu tiền: chênh lệch bằng 0, số dư vẫn còn
+    const later = (await w.call('GET', '/provider/settlements?from=2026-07-01&to=2026-07-31', w.Q)).data;
+    assert.equal(later.heldVnd, 0);
+    assert.equal(later.balanceVnd, 200000);
+    assert.equal((await w.call('PATCH', `/provider/chain/requests/${id}`, w.P, { decision: 'approve' })).status, 200);
+    assert.equal(w.state.providers.find((p) => p.id === 's-q').parentProviderId, null);
+    const titles = w.state.notifications.map((n) => n.title);
+    assert.ok(titles.includes('Có yêu cầu rời chuỗi') && titles.includes('Yêu cầu rời chuỗi đã được duyệt'), titles.join('|'));
+  } finally { await w.app.close(); }
+});
