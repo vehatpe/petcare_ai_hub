@@ -70,12 +70,14 @@
   const lineTotal = (c) => (c.category === 'discount' ? '−' : '') + Fmt.vnd(c.quantity * c.unitPriceVnd);
 
   /** Khối thông tin chuyển khoản mẫu (demo): không phải mã QR thật. */
-  function transferBox(data, purpose) {
-    const amount = purpose === 'deposit' ? data.depositDueVnd : data.outstandingVnd;
-    return `<form class="bdocs-transfer" data-claim="${purpose}" novalidate>
+  function transferBox(data) {
+    const choices = [];
+    if (data.depositDueVnd > 0) choices.push(['deposit', `Đặt cọc ${Fmt.vnd(data.depositDueVnd)}`]);
+    if (data.outstandingVnd > data.depositDueVnd) choices.push(['full', `Trả đủ ${Fmt.vnd(data.outstandingVnd)}`]);
+    return `<form class="bdocs-transfer" data-claim novalidate>
       <div class="bdocs-qr" role="img" aria-label="Khung mã QR mẫu, không quét được">QR MẪU</div>
       <div>
-        <p><strong>${purpose === 'deposit' ? 'Đặt cọc' : 'Thanh toán'} ${esc(Fmt.vnd(amount))}</strong></p>
+        ${field('Số tiền chuyển', `<select class="form-control" name="purpose">${options(choices)}</select>`)}
         <p>Nội dung chuyển khoản: <strong>${esc(data.booking.code)}</strong></p>
         <p class="form-hint">Bản demo: không có tài khoản nhận thật, vui lòng không chuyển tiền.</p>
         ${field('Mã giao dịch (không bắt buộc)', input('reference', 'maxlength="100"'))}
@@ -85,10 +87,12 @@
   }
 
   function paymentActions(role, data, p) {
+    // Admin chỉ đối chiếu thay khi cơ sở bị khóa (máy chủ kiểm tra).
     const btn = (action, label) => `<button type="button" class="btn btn-ghost btn-sm" data-row-action="${action}" data-id="${esc(p.id)}">${label}</button>`;
     if (p.kind === 'refund') return p.status === 'pending' && role !== 'customer' ? btn('refunded', 'Đã hoàn cho khách') : '';
-    if (role !== 'provider') return '';
+    if (role === 'customer') return '';
     if (p.status === 'pending') return btn('confirm', 'Đã nhận') + btn('reject', 'Chưa nhận được');
+    if (role !== 'provider' || data.formerBranch) return '';
     if (p.status === 'confirmed' && !data.invoice) return btn('void', 'Hủy phiếu');
     return '';
   }
@@ -135,7 +139,7 @@
     if (role === 'customer' && payable) {
       if (data.pendingClaim) pay = '<p class="form-hint">Đã báo chuyển khoản. Cơ sở đang đối chiếu.</p>';
       else if (data.outstandingVnd > 0) {
-        pay = (data.depositDueVnd > 0 ? transferBox(data, 'deposit') : transferBox(data, 'full'))
+        pay = transferBox(data)
           + '<p class="form-hint">Bạn cũng có thể trả tại quầy, cơ sở sẽ ghi nhận.</p>';
       }
     }
@@ -149,15 +153,24 @@
       </form>`;
     }
 
-    el.innerHTML = `
-      <p class="booking-meta">${esc(b.serviceName)} · ${esc(b.petName)} · mã ${esc(b.code)}</p>
-      <dl class="bdocs-sum">
+    if (role === 'provider' && data.pendingClaim && !data.payments.some((p) => p.id === data.pendingClaim)) {
+      pay = '<p class="form-hint">Khách đã báo chuyển khoản, đang chờ chi nhánh trước đối chiếu.</p>';
+    }
+    const summary = data.formerBranch
+      ? `<p class="form-hint">Lịch đã chuyển sang chi nhánh khác. Bạn chỉ xử lý khoản chi nhánh mình đã thu.</p>
+      <dl class="bdocs-sum"><div><dt>Chi nhánh bạn đã nhận</dt><dd>${esc(Fmt.vnd(data.paidVnd))}</dd></div></dl>`
+      : `<dl class="bdocs-sum">
         <div><dt>Giá dịch vụ</dt><dd>${esc(Fmt.vnd(b.priceVnd))}</dd></div>
         <div><dt>Tổng phải trả</dt><dd>${esc(Fmt.vnd(data.totalVnd))}</dd></div>
         <div><dt>Tiền cọc yêu cầu</dt><dd>${b.depositVnd ? esc(Fmt.vnd(b.depositVnd)) : 'Không cần'}</dd></div>
         <div><dt>Đã nhận</dt><dd>${esc(Fmt.vnd(data.paidVnd))}</dd></div>
+        ${data.otherBranchPaidVnd ? `<div><dt>Trong đó chi nhánh khác thu</dt><dd>${esc(Fmt.vnd(data.otherBranchPaidVnd))}</dd></div>` : ''}
         <div><dt>Còn lại</dt><dd>${esc(Fmt.vnd(data.outstandingVnd))}</dd></div>
-      </dl>
+      </dl>`;
+
+    el.innerHTML = `
+      <p class="booking-meta">${esc(b.serviceName)} · ${esc(b.petName)} · mã ${esc(b.code)}</p>
+      ${summary}
       ${chargesBlock(data)}
       <section class="bdocs-section"><h3>Giao dịch</h3>
       ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><thead><tr><th>Ngày</th><th>Loại</th><th>Cách trả</th><th>Trạng thái</th><th class="bdocs-num">Số tiền</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="text-muted">Chưa có giao dịch nào.</p>'}
@@ -182,7 +195,7 @@
     };
 
     onSubmit('[data-claim]', async (form, values) => done(
-      await Api.post(`${base(id)}/payments`, { purpose: form.dataset.claim, reference: values.reference }),
+      await Api.post(`${base(id)}/payments`, { purpose: values.purpose, reference: values.reference }),
       'Đã báo chuyển khoản, chờ cơ sở đối chiếu.'));
     onSubmit('[data-counter]', async (form, values) => done(await Api.post(`${base(id)}/payments/cash`, values), 'Đã ghi nhận khoản thu.'));
     onSubmit('[data-charge]', async (form, values) => done(await Api.post(`${base(id)}/charges`, values), 'Đã thêm phí.'));
@@ -216,8 +229,24 @@
     }));
   }
 
-  function openPayments(id, role) {
-    openDialog('Thanh toán', (el) => Panel.load(el, () => Api.get(`${base(id)}/payments`), (data) => renderPayments(el, id, role, data)));
+  function openPayments(id, role, onClose) {
+    const dlg = openDialog('Thanh toán', (el) => Panel.load(el, () => Api.get(`${base(id)}/payments`), (data) => renderPayments(el, id, role, data)));
+    if (onClose) dlg.addEventListener('close', onClose);
+  }
+
+  /** Danh sách khoản chờ xử lý (cơ sở: khoản mình thu; admin: cơ sở bị khóa). Không có thì ẩn. */
+  async function mountMoneyTasks(el, role) {
+    if (!el) return;
+    let items = [];
+    try { items = (await Api.get(`/${role}/money-tasks`)).items; } catch (_) { el.hidden = true; return; }
+    el.hidden = !items.length;
+    el.innerHTML = items.length ? `<h2>Khoản tiền chờ xử lý (${items.length})</h2><ul class="bdocs-files">${items.map((t) => `
+      <li class="bdocs-file">
+        <span>${t.kind === 'refund' ? 'Chờ hoàn' : 'Chờ đối chiếu'} <strong>${esc(Fmt.vnd(t.amountVnd))}</strong> · ${esc(t.serviceName)} · ${esc(t.petName)} · mã ${esc(t.code)}</span>
+        <button type="button" class="btn btn-outline btn-sm" data-task="${esc(t.bookingId)}">Xử lý</button>
+      </li>`).join('')}</ul>` : '';
+    el.querySelectorAll('[data-task]').forEach((btn) => btn.addEventListener('click',
+      () => openPayments(btn.dataset.task, role, () => mountMoneyTasks(el, role))));
   }
 
   /* ---------- Hồ sơ khám ---------- */
@@ -354,5 +383,5 @@
     openDialog('Hồ sơ khám', (el) => mountRecords(el, id));
   }
 
-  window.BookingDocs = { openPayments, openRecords, mountRecords };
+  window.BookingDocs = { openPayments, openRecords, mountRecords, mountMoneyTasks };
 })();

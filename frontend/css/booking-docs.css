@@ -33,3 +33,6 @@
 .bdocs-transfer { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: flex-start; margin-top: var(--space-4); }
 .bdocs-qr { display: grid; place-items: center; width: 140px; height: 140px; border: 2px dashed currentColor; border-radius: 12px; font-weight: 700; opacity: 0.6; }
 .bdocs-void td { opacity: 0.55; text-decoration: line-through; }
+.bdocs-tasks { margin-bottom: var(--space-4); padding: var(--space-4) 0; border-top: var(--border-hairline); border-bottom: var(--border-hairline); }
+.bdocs-tasks[hidden] { display: none; }
+.bdocs-tasks h2 { margin: 0 0 8px; font-size: 17px; }

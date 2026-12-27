@@ -1388,6 +1388,13 @@ function createFakeModels() {
           .map((b) => ({ day: b.date, total: totalOf(b) - paidOf(b) })).filter((r) => r.total > 0);
         return { collected, outstanding };
       },
+      async listPending(providerId = null) {
+        return clone(s.payments.filter((p) => p.status === 'pending').map((p) => {
+          const b = s.bookings.find((x) => x.id === p.bookingId);
+          return b && { paymentId: p.id, bookingId: p.bookingId, kind: p.kind, amountVnd: p.amountVnd, createdAt: p.createdAt,
+            providerId: p.providerId || b.providerId, code: b.code, serviceName: b.serviceName, petName: b.petName };
+        }).filter((r) => r && (!providerId || r.providerId === providerId)));
+      },
       async listCharges(id) { return clone(s.charges.filter((c) => c.bookingId === String(id).toLowerCase())).map(({ bookingId: _b, actorUserId: _a, ...c }) => c); },
       async insertCharge(c) { s.charges.push({ ...clone(c), id: require('node:crypto').randomUUID(), bookingId: String(c.bookingId).toLowerCase(), voidedAt: null, voidReason: null }); },
       async voidCharge(id, reason, at) { const c = s.charges.find((x) => x.id === id); if (c) { c.voidedAt = at; c.voidReason = reason; } },
@@ -1812,7 +1819,7 @@ function createFakeModels() {
           delete b.checkoutDate;
           delete b.stayHours;
           const freshDeposit = Math.round(nextPrice * ((s.services.find((x) => x.id === target.serviceId) || {}).depositPercent || 0) / 100);
-          b.depositVnd = (lockDeposit() || b.forfeitLocked) && (before.depositVnd || 0) > freshDeposit ? Math.min(before.depositVnd, nextPrice) : freshDeposit;
+          b.depositVnd = lockDeposit() || b.forfeitLocked ? Math.min(before.depositVnd || 0, nextPrice) : freshDeposit;
           if (lockDeposit()) b.forfeitLocked = true;
           Object.assign(b, {
             providerId: target.providerId, serviceId: target.serviceId, serviceName: target.serviceName,

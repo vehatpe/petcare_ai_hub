@@ -112,7 +112,8 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
 
   /** Giữ lại bản cũ trước khi ghi đè (chỉ khi bản cũ có nội dung và thật sự đổi). */
   async function keepRevision(tx, user, bookingId, kind, previous, next) {
-    if (!previous.length || JSON.stringify(previous) === JSON.stringify(next)) return;
+    const canon = (rows) => JSON.stringify(rows.map((r) => Object.keys(r).sort().map((k) => [k, r[k] ?? null])));
+    if (!previous.length || canon(previous) === canon(next)) return;
     await clinical.addRevision(tx, { bookingId, kind, vetId: user.id, rows: previous, replacedAt: clock().toISOString() });
   }
 

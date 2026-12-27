@@ -113,8 +113,10 @@ function createRouter({ services, mw, config, models }) {
   r.post('/bookings', customer, bookingLimiter, c.booking.create);
   const bookingParty = [authenticate, requireRole('customer', 'provider')];
   const moneyViewer = [authenticate, requireRole('customer', 'provider', 'admin')];
+  r.get('/provider/money-tasks', provider, c.payment.tasks);
+  r.get('/admin/money-tasks', admin, c.payment.tasks);
   r.get('/bookings/:id/payments', moneyViewer, uuidParam('id'), c.payment.summary);
-  r.patch('/bookings/:id/payments/:paymentId/decision', provider, uuidParam('id'), uuidParam('paymentId'), c.payment.decideClaim);
+  r.patch('/bookings/:id/payments/:paymentId/decision', providerOrAdmin, uuidParam('id'), uuidParam('paymentId'), c.payment.decideClaim);
   r.post('/bookings/:id/payments/:paymentId/void', provider, uuidParam('id'), uuidParam('paymentId'), c.payment.voidPayment);
   r.patch('/bookings/:id/payments/:paymentId/refunded', providerOrAdmin, uuidParam('id'), uuidParam('paymentId'), c.payment.markRefunded);
   r.post('/bookings/:id/charges', provider, uuidParam('id'), c.payment.addCharge);

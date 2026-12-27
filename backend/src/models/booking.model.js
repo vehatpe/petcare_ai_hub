@@ -1158,7 +1158,6 @@ module.exports = (db) => {
                  DurationMinutes = @dur,
                  BookingDate = CAST(@d AS DATE), BookingTime = @t, StayCheckoutDate=CAST(@checkout AS DATE), StayHours=@stayHours, Status = 'pending', VetId = @assignedVet, PreferredVetId = @pref,
                  DepositVnd = CASE WHEN (@lockDeposit = 1 OR DepositForfeitLocked = 1)
-                       AND DepositVnd > ISNULL((SELECT CAST(ROUND(@price * sd.DepositPercent / 100.0, 0) AS INT) FROM dbo.Services sd WHERE sd.ServiceId = @svc AND sd.IsSample = 0), 0)
                    THEN CASE WHEN DepositVnd > @price THEN @price ELSE DepositVnd END
                    ELSE ISNULL((SELECT CAST(ROUND(@price * sd.DepositPercent / 100.0, 0) AS INT) FROM dbo.Services sd WHERE sd.ServiceId = @svc AND sd.IsSample = 0), 0) END,
                  DepositForfeitLocked = CASE WHEN @lockDeposit = 1 THEN 1 ELSE DepositForfeitLocked END,

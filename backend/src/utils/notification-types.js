@@ -36,6 +36,9 @@ const NOTIFICATION_TYPES = Object.freeze({
   // Cơ sở xác nhận hóa đơn / lịch đã hoàn tất còn thiếu tiền
   BOOKING_INVOICE_ISSUED: 'booking.invoice_issued',
   BOOKING_PAYMENT_DUE: 'booking.payment_due',
+  // Khách báo đã chuyển khoản -> cơ sở cần đối chiếu; cơ sở đã trả tiền hoàn -> báo khách
+  BOOKING_PAYMENT_CLAIMED: 'booking.payment_claimed',
+  BOOKING_REFUND_DONE: 'booking.refund_done',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
@@ -500,6 +503,14 @@ const DEFINITIONS = Object.freeze({
   [NOTIFICATION_TYPES.BOOKING_INVOICE_ISSUED]: invoiceDef(),
   [NOTIFICATION_TYPES.BOOKING_PAYMENT_DUE]: bookingDef({
     title: 'Lịch hẹn còn khoản chưa thanh toán',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_PAYMENT_CLAIMED]: bookingDef({
+    title: 'Khách báo đã chuyển khoản',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_REFUND_DONE]: bookingDef({
+    title: 'Cơ sở đã hoàn tiền cho bạn',
     link: () => ({})
   }),
   [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,

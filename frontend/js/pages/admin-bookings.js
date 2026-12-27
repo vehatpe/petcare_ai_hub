@@ -259,4 +259,5 @@ document.addEventListener('DOMContentLoaded', () => {
 
   loadProviders();
   load(1);
+  window.BookingDocs?.mountMoneyTasks?.(document.getElementById('moneyTasks'), 'admin');
 });

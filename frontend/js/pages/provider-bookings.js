@@ -625,7 +625,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const booking = bookings.find((b) => b.id === id);
 
     if (action === 'payments') {
-      window.BookingDocs.openPayments(id, 'provider');
+      window.BookingDocs.openPayments(id, 'provider', () => { loadBookings(); refreshMoneyTasks(); });
     } else if (action === 'confirm') {
       await runAction(btn, async () => {
         const confirmed = await Api.patch(`/bookings/${encodeURIComponent(id)}/confirm`, {});
@@ -805,7 +805,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  if (refreshBtn) refreshBtn.addEventListener('click', loadBookings);
+  function refreshMoneyTasks() { window.BookingDocs?.mountMoneyTasks?.(document.getElementById('moneyTasks'), 'provider'); }
+  if (refreshBtn) refreshBtn.addEventListener('click', () => { loadBookings(); refreshMoneyTasks(); });
 
   loadInitial();
+  refreshMoneyTasks();
 });

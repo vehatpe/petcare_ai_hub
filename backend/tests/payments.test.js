@@ -188,3 +188,68 @@ test('phí phát sinh đổi tổng tiền, doanh thu và khóa sau khi gửi ph
     assert.equal(rev.collectedVnd, 260000);
   } finally { await w.app.close(); }
 });
+
+/** Thêm chi nhánh thứ hai cùng chuỗi, dịch vụ cọc cao hơn. */
+function addBranch(w) {
+  w.state.providers.push({ id: 'pay-q', name: 'CN2', area: 'Q3', type: 'spa', isActive: true, isSample: false, parentProviderId: 'pay-p' });
+  w.state.services.push({ id: 'pay-t', providerId: 'pay-q', category: 'grooming', categoryLabel: 'Spa', name: 'VIP', priceVnd: 1000000, unit: 'lượt', slotCapacity: 5, isSample: false, depositPercent: 50 });
+  w.state.users.push({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002', role: 'provider', status: 'active', fullName: 'Q', email: 'q@pay.test', phone: '0951111112', providerId: 'pay-q' });
+  return makeToken(w.state.users.at(-1), w.app.config);
+}
+
+test('chuyển chi nhánh sát giờ: cọc giữ số ban đầu, chi nhánh thu tiền vẫn xử lý được', async () => {
+  const w = await world();
+  try {
+    const other = addBranch(w);
+    const b = await w.book('14:00', '2026-06-10');
+    await w.pay(b.id, 'deposit');
+    await w.call('PATCH', `/bookings/${b.id}/confirm`, w.provider);
+    assert.equal((await w.call('POST', `/bookings/${b.id}/transfer-branch`, w.cust, { serviceId: 'pay-t', date: '2026-06-20', time: '10:00' })).status, 200);
+    const url = `/bookings/${b.id}/payments`;
+    assert.equal((await w.call('GET', url, w.cust)).data.booking.depositVnd, 60000);
+    const oldView = (await w.call('GET', url, w.provider)).data;
+    assert.equal(oldView.formerBranch, true);
+    assert.equal(oldView.paidVnd, 60000);
+    const newView = (await w.call('GET', url, other)).data;
+    assert.equal(newView.payments.length, 0);
+    assert.equal(newView.otherBranchPaidVnd, 60000);
+    assert.equal((await w.call('POST', `${url}/cash`, w.provider)).status, 404, 'chi nhánh cũ không thu thêm');
+
+    assert.equal((await w.call('PATCH', `/bookings/${b.id}/cancel`, w.cust, {})).status, 200);
+    assert.equal(await refundTotal(w, b.id), 0, 'chỉ mất đúng cọc ban đầu');
+  } finally { await w.app.close(); }
+});
+
+test('hoàn tiền sau khi chuyển chi nhánh thuộc về bên đã thu', async () => {
+  const w = await world();
+  try {
+    const other = addBranch(w);
+    const b = await w.book('07:00');
+    await w.pay(b.id, 'deposit');
+    assert.equal((await w.call('POST', `/bookings/${b.id}/transfer-branch`, w.cust, { serviceId: 'pay-t', date: '2026-06-22', time: '10:00' })).status, 200);
+    await w.call('PATCH', `/bookings/${b.id}/cancel`, w.cust, {});
+    const url = `/bookings/${b.id}/payments`;
+    const refund = (await w.call('GET', url, w.cust)).data.payments.find((p) => p.kind === 'refund');
+    assert.equal((await w.call('PATCH', `${url}/${refund.id}/refunded`, other, {})).status, 404);
+    assert.equal((await w.call('GET', '/provider/money-tasks', w.provider)).data.items.length, 1);
+    assert.equal((await w.call('PATCH', `${url}/${refund.id}/refunded`, w.provider, {})).status, 200);
+    assert.equal((await w.call('GET', '/provider/money-tasks', w.provider)).data.items.length, 0);
+  } finally { await w.app.close(); }
+});
+
+test('cơ sở bị khóa: admin đối chiếu khoản chờ, khách được lập phiếu hoàn', async () => {
+  const w = await world();
+  try {
+    w.state.users.push({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000003', role: 'admin', status: 'active', fullName: 'A', email: 'a@pay.test', phone: '0951111113' });
+    const admin = makeToken(w.state.users.at(-1), w.app.config);
+    const b = await w.book('07:00');
+    const claim = await w.call('POST', `/bookings/${b.id}/payments`, w.cust, { purpose: 'deposit' });
+    const url = `/bookings/${b.id}/payments/${claim.data.pendingClaim}/decision`;
+    assert.equal((await w.call('PATCH', url, admin, { decision: 'confirm' })).status, 409, 'cơ sở còn hoạt động');
+    w.state.providers.find((p) => p.id === 'pay-p').isActive = false;
+    assert.equal((await w.call('GET', '/admin/money-tasks', admin)).data.items.length, 1);
+    await w.call('PATCH', `/bookings/${b.id}/cancel`, w.cust, {});
+    assert.equal((await w.call('PATCH', url, admin, { decision: 'confirm' })).status, 200);
+    assert.equal(await refundTotal(w, b.id), 60000);
+  } finally { await w.app.close(); }
+});

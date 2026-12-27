@@ -86,3 +86,17 @@ test('tải tệp đính kèm, chủ nuôi mở được, xóa thì mất cả t
     assert.equal(w.storage.files.size, 0);
   } finally { await w.app.close(); }
 });
+
+test('lưu lại đơn thuốc không đổi thì không sinh bản cũ, đổi liều thì giữ bản cũ', async () => {
+  const w = await world();
+  try {
+    await w.call('PUT', '/prescription', w.vet.token, { items: [item] });
+    // Thứ tự trường như SQL trả về (days trước note)
+    w.state.clinical[w.id].prescription = [{ drugName: item.drugName, dosage: item.dosage, frequency: item.frequency, days: 5, note: null }];
+    const same = await w.call('PUT', '/prescription', w.vet.token, { items: [item] });
+    assert.equal(same.data.history.length, 0);
+    const changed = await w.call('PUT', '/prescription', w.vet.token, { items: [{ ...item, dosage: '2 viên' }] });
+    assert.equal(changed.data.history.length, 1);
+    assert.equal(changed.data.history[0].rows[0].dosage, '1 viên');
+  } finally { await w.app.close(); }
+});

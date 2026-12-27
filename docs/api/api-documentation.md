@@ -947,3 +947,10 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 - Phí chỉ thêm cho lịch `confirmed`/`completed`, từ ngày hẹn, trước khi phát hành phiếu thanh toán.
 - `GET /bookings/:id/records` trả thêm `history` (bản đơn thuốc, xét nghiệm trước khi sửa).
 - Tiêm chủng và chỉ số do bác sĩ ghi: khóa sau 7 ngày kể từ ngày khám của lịch đã hoàn tất; ngày tiêm không được trước ngày khám.
+
+### Bổ sung: chuyển chi nhánh và cơ sở bị khóa
+- Đổi/chuyển lịch đã xác nhận trong vòng 24 giờ: tiền cọc giữ đúng số ban đầu (không vượt giá mới).
+- Đối chiếu, hoàn, hủy phiếu chỉ do chi nhánh đã thu; chi nhánh đó vẫn gọi được `GET /bookings/:id/payments` (`formerBranch: true`).
+- Admin được `PATCH .../decision` khi cơ sở đã thu bị khóa.
+- `GET /provider/money-tasks`, `GET /admin/money-tasks`: khoản chờ đối chiếu hoặc chờ hoàn.
+- Thông báo mới: `booking.payment_claimed` (cơ sở), `booking.refund_done` (khách).
