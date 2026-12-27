@@ -968,3 +968,9 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 - `PATCH /admin/providers/:id/parent` chỉ còn nhận `parentProviderId: null` (gỡ); giá trị khác trả 403.
 - Gỡ bị chặn (409) khi còn phiếu chưa đóng (`chain_open_slips`) hoặc lịch đã chuyển đang hoạt động (`chain_active_transfers`).
 - Phiếu quá 7 ngày chưa đóng: đánh dấu trong báo cáo và nhắc một lần (tác vụ `overdueTransfers`).
+
+## Rời chuỗi (migration 041)
+- `POST /provider/chain/leave` (chi nhánh); cơ sở cha duyệt/từ chối qua `PATCH /provider/chain/requests/:id`.
+- `GET /admin/chain/overdue-leaves`: yêu cầu rời chuỗi quá 7 ngày chưa trả lời.
+- Thông báo `chain.requested|approved|rejected|removed`, mở `provider-dashboard.html#providerChain`.
+- Đối soát trả thêm `balanceVnd` (số dư lũy kế đến ngày `to`); `heldVnd` hiển thị là "Chênh lệch dòng tiền trong kỳ".
