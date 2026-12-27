@@ -3,7 +3,7 @@
   'use strict';
   const { esc } = Fmt;
   const STATUS = { pending: 'Chờ chuyển', sent: 'Đã chuyển, chờ xác nhận', received: 'Đã nhận', approved: 'Đã duyệt', rejected: 'Bị từ chối', cancelled: 'Đã hủy' };
-  const COLS = [['revenueVnd', 'Doanh thu'], ['collectedVnd', 'Thu từ khách'], ['heldVnd', 'Thực giữ'], ['payableVnd', 'Phải chuyển'], ['receivableVnd', 'Phải nhận']];
+  const COLS = [['revenueVnd', 'Doanh thu'], ['collectedVnd', 'Thu từ khách'], ['heldVnd', 'Chênh lệch dòng tiền trong kỳ'], ['balanceVnd', 'Số dư đến cuối kỳ'], ['payableVnd', 'Phải chuyển'], ['receivableVnd', 'Phải nhận']];
   let el;
   let range = {};
 
@@ -36,7 +36,13 @@
       return;
     }
     let body = '';
-    if (d.role === 'branch') body = `<p>Bạn là chi nhánh của <strong>${esc(d.parent ? d.parent.name : '')}</strong>.</p>`;
+    if (d.role === 'branch') {
+      const out = d.outgoing;
+      const last = out && out.status === 'rejected' ? `<p class="form-hint">Yêu cầu rời chuỗi trước đã bị từ chối${out.reason ? `: ${esc(out.reason)}` : ''}.</p>` : '';
+      body = `<p>Bạn là chi nhánh của <strong>${esc(d.parent ? d.parent.name : '')}</strong>.</p>${out && out.status === 'pending'
+        ? `<ul class="bdocs-files">${li('Đang chờ cơ sở cha duyệt yêu cầu rời chuỗi.', btn('cancel', out.id, 'Hủy yêu cầu'))}</ul>`
+        : `${last}<p><button type="button" class="btn btn-outline btn-sm" data-chain-leave>Xin rời chuỗi</button></p>`}`;
+    }
     if (d.role === 'standalone') {
       const out = d.outgoing;
       if (out && out.status === 'pending') {
@@ -48,10 +54,11 @@
           <button type="submit" class="btn btn-outline btn-sm">Gửi yêu cầu</button></form>`;
       }
     }
-    const incoming = d.incoming.length ? `<h3>Yêu cầu chờ duyệt</h3><ul class="bdocs-files">${d.incoming.map((r) => li(esc(r.childName || ''), btn('approve', r.id, 'Duyệt') + btn('reject', r.id, 'Từ chối'))).join('')}</ul>` : '';
+    const incoming = d.incoming.length ? `<h3>Yêu cầu chờ duyệt</h3><ul class="bdocs-files">${d.incoming.map((r) => li(`${esc(r.childName || '')} · ${r.kind === 'leave' ? 'xin rời chuỗi' : 'xin làm chi nhánh'}`, btn('approve', r.id, 'Duyệt') + btn('reject', r.id, 'Từ chối'))).join('')}</ul>` : '';
     const branches = d.role === 'parent' ? `<h3>Chi nhánh</h3><ul class="bdocs-files">${d.branches.map((b) => li(esc(b.name), btn('remove', b.providerId, 'Gỡ'))).join('')}</ul>` : '';
     el.innerHTML = `<section class="bdocs-tasks"><h2>Chuỗi chi nhánh</h2>${body}${incoming}${branches}${report ? reportHtml(report) : ''}</section>`;
     bind(d);
+    if (window.location?.hash === '#providerChain') el.scrollIntoView?.();
   }
 
   async function run(button, fn, message) {
@@ -68,6 +75,11 @@
   }
 
   function bind(d) {
+    const leave = el.querySelector('[data-chain-leave]');
+    if (leave) leave.addEventListener('click', async () => {
+      const ok = await Dialog.confirm({ title: 'Xin rời chuỗi', text: 'Gửi yêu cầu rời chuỗi cho cơ sở cha?', confirmLabel: 'Gửi yêu cầu', cancelLabel: 'Ở lại' });
+      if (ok) run(leave, () => Api.post('/provider/chain/leave'), 'Đã gửi yêu cầu rời chuỗi.');
+    });
     const request = el.querySelector('[data-chain-request]');
     if (request) request.addEventListener('submit', (e) => {
       e.preventDefault();
