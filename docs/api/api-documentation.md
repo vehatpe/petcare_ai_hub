@@ -961,3 +961,10 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 - `GET /bookings/:id/transfer-quote?serviceId=&units=` (khách).
 - Phiếu chỉ lập cho lịch hoàn tất. Số tiền = min(tiền bên thu hộ đang giữ, phần bên làm còn thiếu), chia lần lượt khi có nhiều bên thu hộ.
 - Chỉ phiếu `received` làm đổi `heldVnd`.
+
+## Liên kết chi nhánh (migration 040)
+- `GET /provider/chain`; `POST /provider/chain/requests` `{ parentProviderId }`; `PATCH /provider/chain/requests/:id` `{ decision: approve|reject|cancel, reason? }`.
+- `DELETE /provider/chain/branches/:id` (cơ sở cha). `GET /provider/chain/report?from=&to=` (cơ sở cha, chỉ xem).
+- `PATCH /admin/providers/:id/parent` chỉ còn nhận `parentProviderId: null` (gỡ); giá trị khác trả 403.
+- Gỡ bị chặn (409) khi còn phiếu chưa đóng (`chain_open_slips`) hoặc lịch đã chuyển đang hoạt động (`chain_active_transfers`).
+- Phiếu quá 7 ngày chưa đóng: đánh dấu trong báo cáo và nhắc một lần (tác vụ `overdueTransfers`).
