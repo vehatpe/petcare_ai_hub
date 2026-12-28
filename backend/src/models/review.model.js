@@ -61,7 +61,7 @@ module.exports = (db) => ({
                    ELSE ROUND(AVG(CAST(Rating AS FLOAT)), 1)
               END AS avg
        FROM dbo.Reviews
-       WHERE ProviderId = @providerId`,
+       WHERE ProviderId = @providerId AND HiddenAt IS NULL`,
       { providerId: [T.vstr(50), providerId] }
     );
     const total = Number(sumRow?.count) || 0;
@@ -70,11 +70,11 @@ module.exports = (db) => ({
     const extraCols = includeBookingInfo ? ', b.BookingCode, b.ServiceName' : '';
     const extraJoin = includeBookingInfo ? 'JOIN dbo.Bookings b ON b.BookingId = r.BookingId' : '';
     const rows = await db.query(
-      `SELECT r.ReviewId, r.Rating, r.Comment, r.CreatedAt, u.FullName AS ReviewerFullName${extraCols}
+      `SELECT r.ReviewId, r.Rating, r.Comment, r.CreatedAt, r.Reply, u.FullName AS ReviewerFullName${extraCols}
        FROM dbo.Reviews r
        JOIN dbo.Users u ON u.UserId = r.UserId
        ${extraJoin}
-       WHERE r.ProviderId = @providerId
+       WHERE r.ProviderId = @providerId AND r.HiddenAt IS NULL
        ORDER BY r.CreatedAt DESC, r.ReviewId DESC
        OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
       {
@@ -88,6 +88,7 @@ module.exports = (db) => ({
       const base = {
         id: r.ReviewId,
         rating: Number(r.Rating),
+        reply: r.Reply || null,
         comment: r.Comment ?? null,
         reviewerFullName: r.ReviewerFullName,
         createdAt: r.CreatedAt instanceof Date ? r.CreatedAt.toISOString() : r.CreatedAt

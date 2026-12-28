@@ -322,3 +322,75 @@ describe('Hình thức làm việc bác sĩ (full_time / shift)', () => {
     assert.equal((await e.putSchedule('p-b', true, [{ weekday: 2, slots: ['10:00'] }])).status, 200, 'bỏ khung trùng thì lưu được');
   });
 });
+
+describe('Giai đoạn 1: toàn vẹn lịch đa cơ sở', () => {
+  const monday = '2026-12-07';
+  function hours(e, who, slots) {
+    return e.api('PUT', '/provider/schedule', { custom: true, weekly: [{ weekday: 1, slots }] }, e.tok[who]);
+  }
+  async function twoSites(e) {
+    assert.equal((await hours(e, 'a', ['07:00'])).status, 200);
+    assert.equal((await e.ask('p-a', 'full_time')).status, 201);
+    assert.equal((await e.approve('a')).status, 200);
+    assert.equal((await e.ask('p-b', 'shift')).status, 201);
+    assert.equal((await e.approve('b')).status, 200);
+    assert.equal((await e.putSchedule('p-b', true, [{ weekday: 1, slots: ['14:00'] }])).status, 200);
+  }
+  it('cơ sở không được mở thêm giờ khiến bác sĩ trùng ca tại nơi khác', async () => {
+    const e = setup();
+    await twoSites(e);
+    const r = await hours(e, 'a', ['07:00', '14:00']);
+    assert.equal(r.status, 409);
+    assert.equal(r.body.code, 'schedule_overlap');
+    assert.equal(e.state.providerSchedules.some(x => x.providerId === 'p-a' && x.slotTime === '14:00'), false);
+    assert.equal((await hours(e, 'a', ['07:00', '08:30'])).status, 200);
+  });
+  it('ngoại lệ mở ngày cụ thể không được tạo trùng ca', async () => {
+    const e = setup();
+    await twoSites(e);
+    const r = await e.api('POST', '/provider/days-off', { date: monday, mode: 'custom', slots: ['14:00'] }, e.tok.a);
+    assert.equal(r.status, 409);
+    assert.equal(r.body.code, 'schedule_overlap');
+    assert.equal(e.state.providerDaysOff.length, 0);
+  });
+  it('duyệt full_time phải kiểm tra ngày ngoại lệ kể cả khi mẫu tuần không trùng', async () => {
+    const e = setup();
+    assert.equal((await hours(e, 'a', ['07:00'])).status, 200);
+    assert.equal((await e.api('POST', '/provider/days-off', { date: monday, mode: 'custom', slots: ['14:00'] }, e.tok.a)).status, 201);
+    await e.ask('p-b', 'shift');
+    await e.approve('b');
+    assert.equal((await e.putSchedule('p-b', true, [{ weekday: 1, slots: ['14:00'] }])).status, 200);
+    await e.ask('p-a', 'full_time');
+    const r = await e.approve('a');
+    assert.equal(r.status, 409);
+    assert.equal(r.body.code, 'full_time_overlap_shift');
+    assert.equal(r.body.data.conflicts[0].date, monday);
+    assert.equal(e.link('p-a').status, 'pending');
+  });
+  it('không đóng khung tuần khi đã có lịch hẹn; hủy xong mới được đóng', async () => {
+    const e = setup();
+    await twoSites(e);
+    const b = { id: 'pending-1', providerId: 'p-a', status: 'pending', date: monday, time: '07:00' };
+    e.state.bookings.push(b);
+    const r = await hours(e, 'a', []);
+    assert.equal(r.status, 409);
+    assert.equal(r.body.code, 'schedule_affected_bookings');
+    assert.equal(r.body.data.affectedTotal, 1);
+    e.state.bookings.find(x => x.id === b.id).status = 'cancelled';
+    assert.equal((await hours(e, 'a', [])).status, 200);
+  });
+  it('không rời/gỡ liên kết khi còn giữ lịch theo bác sĩ được đề nghị hoặc lịch cũ chưa xử lý', async () => {
+    const e = setup();
+    await twoSites(e);
+    const b = { id: 'pending-2', providerId: 'p-b', status: 'pending', preferredVetId: VET, date: monday, time: '14:00' };
+    e.state.bookings.push(b);
+    const leave = () => e.api('POST', '/vet/facilities/p-b/leave', {}, e.tok.v);
+    const remove = () => e.api('POST', `/provider/vet-links/${VET}/remove`, {}, e.tok.b);
+    assert.equal((await leave()).body.code, 'has_active_bookings');
+    assert.equal((await remove()).body.code, 'has_active_bookings');
+    Object.assign(e.state.bookings.find(x => x.id === b.id), { status: 'confirmed', date: '2026-12-01', vetId: VET });
+    assert.equal((await remove()).body.code, 'has_active_bookings');
+    e.state.bookings.find(x => x.id === b.id).status = 'cancelled';
+    assert.equal((await remove()).status, 200);
+  });
+});

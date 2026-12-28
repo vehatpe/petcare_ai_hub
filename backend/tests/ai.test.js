@@ -128,6 +128,89 @@ test('AI chat', async (t) => {
   });
 });
 
+test('Hybrid (RAG_GENERAL_FALLBACK=true): không có tài liệu khớp thì Gemini trả lời chung có rào chắn', async (t) => {
+  const ai = fakeAi({ onGenerate: () => 'Trả lời chung.' });
+  const app = await startTestApp({ ai, env: { RAG_GENERAL_FALLBACK: 'true' } });
+  t.after(app.close);
+  const { token } = await app.registerCustomer();
+  await seedChunks(app);
+
+  await t.test('có tài liệu khớp: vẫn dùng RAG + nguồn và prompt Hybrid ưu tiên tài liệu đã duyệt', async () => {
+    const r = await app.call('POST', '/ai/chat', { token, body: { message: 'Bé nôn' } });
+    assert.equal(r.data.grounded, true);
+    assert.deepEqual(r.data.sources, [{ title: 'Nôn và bỏ ăn' }]);
+    assert.match(ai.calls.generate.at(-1).system, /chỉ trả lời dựa trên/i);
+    assert.match(ai.calls.generate.at(-1).system, /kiến thức chăm sóc thú cưng phổ thông/i);
+  });
+
+  await t.test('đổi sang câu hỏi độc lập mới trong cùng phiên cũ: không kéo nhầm tài liệu cũ sang RAG', async () => {
+    const r1 = await app.call('POST', '/ai/chat', { token, body: { message: 'Bé nôn nhiều từ sáng' } });
+    assert.equal(r1.data.grounded, true);
+    const sid = r1.data.sessionId;
+    const r2 = await app.call('POST', '/ai/chat', {
+      token,
+      body: { sessionId: sid, message: 'Cách vệ sinh răng miệng và lấy cao răng cho chó' }
+    });
+    assert.equal(r2.status, 200);
+    assert.equal(r2.data.grounded, false);
+    assert.deepEqual(r2.data.sources, []);
+    assert.equal(ai.calls.embed.at(-1).text, 'Cách vệ sinh răng miệng và lấy cao răng cho chó');
+    assert.match(ai.calls.generate.at(-1).system, /Hiện không có tài liệu nội bộ phù hợp/);
+  });
+
+  await t.test('dưới ngưỡng: gọi Gemini với prompt chung, grounded=false, không nguồn, giữ disclaimer', async () => {
+    const pet = await app.createPet(token, { name: 'Mướp', species: 'cat' });
+    const r = await app.call('POST', '/ai/chat', { token, body: { message: 'Nên đặt tên gì cho bé?', petId: pet.id } });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.grounded, false);
+    assert.equal(r.data.text, 'Trả lời chung.');
+    assert.deepEqual(r.data.sources, []);
+    assert.equal(r.data.disclaimer, DISC);
+    const prompt = ai.calls.generate.at(-1);
+    assert.match(prompt.system, /Không chẩn đoán khẳng định/);
+    assert.match(prompt.system, /Không đưa tên thuốc kê đơn hay liều lượng/);
+    assert.doesNotMatch(prompt.user, /ĐOẠN TÀI LIỆU/);
+    assert.match(prompt.user, /Tên: Mướp/);
+  });
+
+  await t.test('petContext gửi kèm lịch sử cân nặng, nhiệt độ, tiêm chủng và 3 bệnh án gần nhất', async () => {
+    const pet = await app.createPet(token, { name: 'Mít', species: 'cat', weightKg: 4.2, conditions: 'hay nôn lông' });
+    await app.call('POST', `/pets/${pet.id}/weights`, { token, body: { weightKg: 3.9, measuredOn: '2026-05-01' } });
+    app.testHelpers.state.metrics.push({ id: 't-1', petId: pet.id, metricType: 'temperature', temperatureC: 38.6, measuredOn: '2026-06-05', source: 'clinic', createdAt: '2026-06-05T00:00:00Z' });
+    await app.call('POST', `/pets/${pet.id}/vaccinations`, { token, body: { vaccineName: 'FVRCP', administeredOn: '2026-05-01', nextDueOn: '2027-05-01' } });
+    app.testHelpers.state.records.push(
+      { id: 'r1', petId: pet.id, vetId: null, visitDate: '2026-06-05', subjective: 'Hắt hơi nhẹ', objective: 'Nhiệt độ 38.6', assessment: 'Viêm mũi nhẹ', plan: 'Giữ ấm', nextVisitDate: '2026-06-20' },
+      { id: 'r2', petId: pet.id, vetId: null, visitDate: '2026-05-10', subjective: 'Khám định kỳ', objective: 'Ổn định', assessment: 'Bình thường', plan: 'Theo dõi', nextVisitDate: null }
+    );
+
+    const r = await app.call('POST', '/ai/chat', {
+      token,
+      body: { message: 'Hãy tóm tắt tình trạng sức khỏe hiện tại của Mít dựa trên cân nặng, tiêm chủng và bệnh án gần đây.', petId: pet.id }
+    });
+    assert.equal(r.status, 200);
+    const userPrompt = ai.calls.generate.at(-1).user;
+    assert.match(userPrompt, /Lịch sử cân nặng gần đây:/);
+    assert.match(userPrompt, /3\.9 kg/);
+    assert.match(userPrompt, /Nhiệt độ gần đây:.*38\.6 °C/);
+    assert.match(userPrompt, /Tiêm chủng.*FVRCP/s);
+    assert.match(userPrompt, /Bệnh án gần đây.*Viêm mũi nhẹ/s);
+    assert.match(userPrompt, /Tái khám: 2026-06-20/);
+  });
+
+  await t.test('kho tri thức trống: không embed, vẫn trả lời chung', async () => {
+    const empty = fakeAi({ onGenerate: () => 'Trả lời chung.' });
+    const e = await startTestApp({ ai: empty, env: { RAG_GENERAL_FALLBACK: 'true' } });
+    try {
+      const u = await e.registerCustomer();
+      const r = await e.call('POST', '/ai/chat', { token: u.token, body: { message: 'nôn' } });
+      assert.equal(r.status, 200);
+      assert.equal(r.data.grounded, false);
+      assert.equal(empty.calls.embed.length, 0);
+      assert.equal(empty.calls.generate.length, 1);
+    } finally { await e.close(); }
+  });
+});
+
 test('Gemini REST client: no key -> ai_unavailable; request shape; error mapping', async () => {
   const noKey = createGeminiClient({ apiKey: '', model: 'm', embedModel: 'e', embedDim: 8 });
   await assert.rejects(noKey.embed('x'), (e) => e.status === 503 && e.code === 'ai_unavailable');

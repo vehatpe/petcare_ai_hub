@@ -67,6 +67,31 @@ const sampleParams = {
   "vetdoc.renewal_rejected": {},
   "vetdoc.practice_license_replaced": { vetName: "BS Minh", vetId: BOOKING_ID },
   "booking.expired": bookingParams("customer"),
+  "transfer.created": bookingParams("provider"),
+  "transfer.sent": bookingParams("provider"),
+  "transfer.not_received": bookingParams("provider"),
+  "transfer.received": bookingParams("provider"),
+  "transfer.overdue": bookingParams("provider"),
+  "chain.requested": { actorName: "Chi nhánh Quận 3", kind: "join" },
+  "chain.approved": { actorName: "Cơ sở chính", kind: "join" },
+  "chain.rejected": { actorName: "Cơ sở chính", kind: "leave" },
+  "chain.removed": { actorName: "Cơ sở chính" },
+  "visit.checked_in": { label: "Tắm · mã BK-1" },
+  "visit.overdue": { label: "Tắm · mã BK-1" },
+  "visit.overdue_admin": { label: "Tắm · mã BK-1" },
+  "visit.unfinished": { label: "Tắm · mã BK-1" },
+  "visit.system_cancelled": { label: "Tắm · mã BK-1" },
+  "proposal.created": { label: "Tắm · mã BK-1" },
+  "proposal.answered": { label: "Tắm · mã BK-1" },
+  "vet.swap_unresolved": { label: "Tắm · mã BK-1" },
+  "complaint.new": { label: "Tắm · mã BK-1" },
+  "complaint.update": { label: "Tắm · mã BK-1" },
+  "complaint.closed": { label: "Tắm · mã BK-1" },
+  "complaint.escalated": { label: "Tắm · mã BK-1" },
+  "charge.added": { label: "Tắm · mã BK-1" },
+  "review.replied": { label: "Tắm · mã BK-1" },
+  "vet.needed": { label: "Tắm · mã BK-1" },
+  "proposal.expired": { label: "Tắm · mã BK-1" },
   "booking.reminder": bookingParams("customer", {
     providerPhone: "0912345678",
   }),
@@ -110,13 +135,19 @@ test("NOTIFICATION_TYPES và DEFINITIONS bị đóng băng; mỗi loại đều 
   }
 });
 
-test("2 loại system.* là testOnly; đúng 8 loại booking.* của F6-B và không loại nào là testOnly", () => {
+test("2 loại system.* là testOnly; đúng 14 loại booking.* (gồm đổi lịch) và không loại nào là testOnly", () => {
   assert.deepEqual(BOOKING_TYPES.sort(), [
     "booking.cancelled_by_customer",
     "booking.cancelled_by_provider",
     "booking.completed",
     "booking.confirmed",
     "booking.created",
+    "booking.invoice_issued",
+    "booking.payment_claimed",
+    "booking.payment_due",
+    "booking.record_updated",
+    "booking.refund_done",
+    "booking.rescheduled",
     "booking.transferred",
     "booking.vet_assigned",
     "booking.vet_unassigned",
@@ -141,9 +172,13 @@ test("booking.*: liên kết theo vai trò người nhận, chỉ dùng trang đ
   for (const type of BOOKING_TYPES) {
     assert.equal(
       link(type, "customer"),
-      "customer-dashboard.html#bookingList",
+      type === "booking.invoice_issued"
+        ? `print.html?type=invoice&booking=${BOOKING_ID}`
+        : "customer-dashboard.html#bookingList",
       type,
     );
+    // Hai loại này chỉ gửi cho khách.
+    if (type === "booking.invoice_issued") continue;
     assert.equal(
       link(type, "provider"),
       type === "booking.created"
@@ -177,10 +212,41 @@ test("booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ �
   const titles = {
     "booking.created": "Có lịch hẹn mới",
     "booking.confirmed": "Lịch hẹn đã được xác nhận",
+    "booking.record_updated": "Bác sĩ đã gửi hồ sơ khám",
+    "booking.invoice_issued": "Cơ sở đã gửi phiếu thanh toán",
+    "booking.payment_due": "Lịch hẹn còn khoản chưa thanh toán",
+    "booking.payment_claimed": "Khách báo đã chuyển khoản",
+    "booking.refund_done": "Cơ sở đã hoàn tiền cho bạn",
+    "transfer.created": "Có phiếu chuyển tiền thu hộ mới",
+    "transfer.sent": "Chi nhánh đã chuyển tiền thu hộ",
+    "transfer.not_received": "Chi nhánh báo chưa nhận được tiền",
+    "transfer.received": "Chi nhánh đã nhận tiền thu hộ",
+    "transfer.overdue": "Phiếu chuyển tiền quá 7 ngày chưa đóng",
+    "chain.requested": "Có yêu cầu liên kết chi nhánh",
+    "chain.approved": "Yêu cầu liên kết chi nhánh đã được duyệt",
+    "chain.rejected": "Yêu cầu liên kết chi nhánh bị từ chối",
+    "chain.removed": "Liên kết chi nhánh đã được gỡ",
+    "visit.checked_in": "Cơ sở đã tiếp nhận thú cưng",
+    "visit.overdue": "Lịch quá giờ chưa được xử lý",
+    "visit.overdue_admin": "Cơ sở bỏ lịch quá 48 giờ",
+    "visit.unfinished": "Lịch đã tiếp nhận chưa hoàn tất",
+    "visit.system_cancelled": "Lịch hẹn đã được hệ thống hủy",
+    "proposal.created": "Cơ sở đề xuất giờ hẹn mới",
+    "proposal.answered": "Khách đã trả lời đề xuất đổi giờ",
+    "vet.swap_unresolved": "Bác sĩ xin đổi ca, chưa có người thay",
+    "complaint.new": "Có khiếu nại mới",
+    "complaint.update": "Khiếu nại đã có phản hồi",
+    "complaint.closed": "Khiếu nại đã đóng",
+    "complaint.escalated": "Khiếu nại cần quản trị viên quyết định",
+    "charge.added": "Cơ sở thêm phí vào lịch hẹn",
+    "review.replied": "Cơ sở đã trả lời đánh giá của bạn",
+    "vet.needed": "Lịch đổi giờ chưa có bác sĩ",
+    "proposal.expired": "Đề xuất đổi giờ đã hết hạn",
     "booking.cancelled_by_customer": "Khách đã hủy lịch hẹn",
     "booking.cancelled_by_provider": "Cơ sở đã hủy lịch hẹn",
     "booking.completed": "Lịch hẹn đã hoàn tất — đánh giá dịch vụ",
     "booking.transferred": "Lịch hẹn được chuyển chi nhánh",
+    "booking.rescheduled": "Lịch hẹn được đổi ngày hoặc giờ",
     "booking.vet_assigned": "Bạn được giao một lịch hẹn",
     "booking.vet_unassigned": "Lịch hẹn không còn giao cho bạn",
   };
@@ -247,6 +313,8 @@ test("formatWhen: dd/MM/yyyy HH:mm và từ chối đầu vào sai", () => {
   }
 });
 
+sampleParams['health.vaccine_due']={petId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',petName:'Bông',whenText:'15/06/2026'};
+sampleParams['health.followup_due']={...sampleParams['health.vaccine_due']};
 test("mọi loại build ra chuỗi không rỗng, không chứa undefined/null, linkUrl hợp lệ", () => {
   for (const type of Object.values(NOTIFICATION_TYPES)) {
     const out = build(type, sampleParams[type]);

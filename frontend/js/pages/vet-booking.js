@@ -53,7 +53,13 @@
       );
     }
 
-    function renderPetProfile(pet, petDeleted) {
+    function sourceBadge(source) {
+      return source === "clinic"
+        ? '<span class="badge badge-info">Cơ sở ghi</span>'
+        : '<span class="badge badge-cream">Chủ nuôi nhập</span>';
+    }
+
+    function renderPetProfile(pet, petDeleted, { weights = [], temperatures = [] } = {}) {
       if (petDeleted) {
         return `
           <div class="alert alert-warning" role="status">
@@ -67,13 +73,73 @@
         pet.species && window.PetService && PetService.speciesLabel
           ? PetService.speciesLabel(pet.species)
           : pet.species || "Chưa cập nhật";
+      const latestW = weights.length ? weights[weights.length - 1] : null;
+      const latestT = temperatures.length ? temperatures[temperatures.length - 1] : null;
+      const weightDisplay = latestW
+        ? `${esc(Fmt.kg(latestW.weightKg))} (${esc(latestW.measuredOn ? Fmt.dateLong(latestW.measuredOn) : "")}) ${sourceBadge(latestW.source)}`
+        : (pet.weightKg != null ? esc(Fmt.kg(pet.weightKg)) : "Chưa cập nhật");
+      const tempDisplay = latestT
+        ? `${esc(formatTemp(latestT.temperatureC))} (${esc(latestT.measuredOn ? Fmt.dateLong(latestT.measuredOn) : "")}) ${sourceBadge(latestT.source)}`
+        : "Chưa có số đo";
       return `
         <dl class="detail-grid">
           <div><dt>Tên thú cưng</dt><dd>${esc(pet.name || "Chưa cập nhật")}</dd></div>
           <div><dt>Loài</dt><dd>${esc(speciesLabel)}</dd></div>
           <div><dt>Giống</dt><dd>${esc(pet.breed || "Chưa cập nhật")}</dd></div>
-          <div><dt>Cân nặng hiện tại</dt><dd>${pet.weightKg != null ? esc(Fmt.kg(pet.weightKg)) : "Chưa cập nhật"}</dd></div>
+          <div><dt>Cân nặng gần nhất</dt><dd>${weightDisplay}</dd></div>
+          <div><dt>Nhiệt độ gần nhất</dt><dd>${tempDisplay}</dd></div>
+          <div><dt>Lưu ý sức khỏe chủ nuôi ghi</dt><dd>${esc(pet.conditions || "Không có")}</dd></div>
         </dl>`;
+    }
+
+    function renderOwnerHealthSnapshot(pet, petDeleted, { weights = [], temperatures = [], vaccinations = [] } = {}) {
+      if (petDeleted || !pet) return "";
+      const recentWeights = weights.slice(-5).reverse();
+      const recentTemps = temperatures.slice(-3).reverse();
+      const recentVax = vaccinations.slice(0, 5);
+      const hasAny = Boolean(pet.conditions) || recentWeights.length > 0 || recentTemps.length > 0 || recentVax.length > 0;
+      const vaxStatusLabel = { ok: "Còn hạn", "due-soon": "Sắp đến hạn", overdue: "Quá hạn", recorded: "Đã ghi nhận" };
+      return `
+        <section class="panel" id="petHealthSnapshotPanel" aria-label="Thông số sức khỏe trước khi khám">
+          <div class="panel-header"><h2>Thông số sức khỏe đã ghi nhận (chủ nuôi &amp; cơ sở)</h2></div>
+          <div class="panel-body">
+            ${!hasAny
+              ? '<p class="text-muted">Chủ nuôi và cơ sở chưa ghi nhận thông số sức khỏe nào trước lượt khám này.</p>'
+              : `
+                ${pet.conditions ? `<p><strong>Lưu ý sức khỏe chủ nuôi khai báo:</strong> ${esc(pet.conditions)}</p>` : ""}
+                ${recentWeights.length ? `
+                  <p><strong>Cân nặng gần đây:</strong></p>
+                  <ul class="history-list">
+                    ${recentWeights.map((w) => `
+                      <li class="history-item">
+                        <span>${esc(w.measuredOn ? Fmt.dateLong(w.measuredOn) : "")}</span>:
+                        <strong>${esc(Fmt.kg(w.weightKg))}</strong>
+                        ${sourceBadge(w.source)}
+                      </li>`).join("")}
+                  </ul>` : ""}
+                ${recentTemps.length ? `
+                  <p><strong>Nhiệt độ gần đây:</strong></p>
+                  <ul class="history-list">
+                    ${recentTemps.map((t) => `
+                      <li class="history-item">
+                        <span>${esc(t.measuredOn ? Fmt.dateLong(t.measuredOn) : "")}</span>:
+                        <strong>${esc(formatTemp(t.temperatureC))}</strong>
+                        ${sourceBadge(t.source)}
+                      </li>`).join("")}
+                  </ul>` : ""}
+                ${recentVax.length ? `
+                  <p><strong>Tiêm chủng gần đây:</strong></p>
+                  <ul class="history-list">
+                    ${recentVax.map((v) => `
+                      <li class="history-item">
+                        <strong>${esc(v.vaccineName)}</strong> · ${esc(v.administeredOn ? Fmt.dateLong(v.administeredOn) : "")}
+                        ${v.status && vaxStatusLabel[v.status] ? ` · <span>${esc(vaxStatusLabel[v.status])}</span>` : ""}
+                        ${sourceBadge(v.source)}
+                      </li>`).join("")}
+                  </ul>` : ""}
+              `}
+          </div>
+        </section>`;
     }
 
     function renderMedicalHistory(records) {
@@ -92,6 +158,7 @@
               <p><strong>A:</strong> ${esc(r.assessment)}</p>
               <p><strong>P:</strong> ${esc(r.plan)}</p>
               ${r.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateShort(r.nextVisitDate))}</p>` : ''}
+              ${renderAddenda(r)}
             </li>`,
             )
             .join("")}
@@ -108,7 +175,7 @@
             .map(
               (v) => `
             <li class="history-item">
-              <p><strong>${esc(v.vaccineName)}</strong> · Ngày tiêm: ${esc(v.administeredOn ? Fmt.dateLong(v.administeredOn) : "")}</p>
+              <p><strong>${esc(v.vaccineName)}</strong> · Ngày tiêm: ${esc(v.administeredOn ? Fmt.dateLong(v.administeredOn) : "")} ${sourceBadge(v.source)}</p>
               <p class="text-muted">
                 ${v.nextDueOn ? `Nhắc lại: ${esc(Fmt.dateLong(v.nextDueOn))} · ` : ""}
                 ${v.batchNo ? `Số lô: ${esc(v.batchNo)} · ` : ""}
@@ -120,23 +187,103 @@
         </ul>`;
     }
 
+    function formatTemp(c) {
+      const n = Number(c);
+      return Number.isFinite(n) ? `${n.toFixed(1).replace(".", ",")} °C` : "";
+    }
+
     function renderWeightHistory(weights) {
       if (!weights || !weights.length) {
         return '<p class="text-muted">Chưa có lịch sử cân nặng.</p>';
       }
       return `
-        <ul class="history-list">
+        <ul class="history-list" id="weightHistoryList">
           ${weights
-            .slice(0, 5)
+            .slice(-5)
+            .reverse()
             .map(
               (w) => `
             <li class="history-item">
               <span>${esc(w.measuredOn ? Fmt.dateLong(w.measuredOn) : "")}</span>:
               <strong>${esc(Fmt.kg(w.weightKg))}</strong>
+              ${sourceBadge(w.source)}
             </li>`,
             )
             .join("")}
         </ul>`;
+    }
+
+    function renderTemperatureHistory(temperatures) {
+      if (!temperatures || !temperatures.length) {
+        return '<p class="text-muted">Chưa có lịch sử nhiệt độ.</p>';
+      }
+      return `
+        <ul class="history-list" id="temperatureHistoryList">
+          ${temperatures
+            .slice(-5)
+            .reverse()
+            .map(
+              (t) => `
+            <li class="history-item">
+              <span>${esc(t.measuredOn ? Fmt.dateLong(t.measuredOn) : "")}</span>:
+              <strong>${esc(formatTemp(t.temperatureC))}</strong>
+            </li>`,
+            )
+            .join("")}
+        </ul>`;
+    }
+
+    function renderAddenda(record) {
+      return (record.addenda || []).map((a) => `
+        <p class="text-muted"><strong>Đính chính</strong> · ${esc(a.vetName || '')} · ${esc(new Date(a.createdAt).toLocaleString('vi-VN'))}<br>
+        Lý do: ${esc(a.reason)}<br>${esc(a.content)}</p>`).join('');
+    }
+
+    function renderVitalsSection(booking, petDeleted) {
+      if (petDeleted) return "";
+      const canWrite =
+        booking.status === "confirmed" || booking.status === "completed";
+      if (!canWrite) {
+        const reasonMap = {
+          pending: "Lịch hẹn đang chờ xác nhận nên chưa thể ghi chỉ số sức khỏe.",
+          cancelled: "Lịch hẹn đã hủy nên không thể ghi chỉ số sức khỏe.",
+          no_show: "Khách vắng mặt nên không thể ghi chỉ số sức khỏe.",
+        };
+        return `
+          <section class="panel" aria-label="Ghi nhận cân nặng và nhiệt độ">
+            <div class="panel-header"><h2>Ghi nhận cân nặng &amp; nhiệt độ</h2></div>
+            <div class="panel-body">
+              <p class="text-muted">${esc(reasonMap[booking.status] || "Trạng thái lịch hiện tại không cho phép ghi chỉ số sức khỏe.")}</p>
+            </div>
+          </section>`;
+      }
+
+      return `
+        <section class="panel" aria-label="Ghi nhận cân nặng và nhiệt độ">
+          <div class="panel-header"><h2>Ghi nhận cân nặng &amp; nhiệt độ</h2></div>
+          <div class="panel-body">
+            <form id="vitalsForm" novalidate>
+              <div class="form-alert form-alert-error" id="vitFormAlert" role="alert" hidden></div>
+              <div class="form-group">
+                <label for="vit_weightKg">Cân nặng (kg)</label>
+                <input type="number" id="vit_weightKg" name="weightKg" class="form-control" inputmode="decimal" step="0.001" min="0.005" max="150" placeholder="Ví dụ: 8.5">
+                <div class="form-error" id="vit_weightKg_err" role="alert"></div>
+              </div>
+              <div class="form-group">
+                <label for="vit_temperatureC">Nhiệt độ cơ thể (°C)</label>
+                <input type="number" id="vit_temperatureC" name="temperatureC" class="form-control" inputmode="decimal" step="0.1" min="30" max="45" placeholder="Ví dụ: 38.5">
+                <div class="form-error" id="vit_temperatureC_err" role="alert"></div>
+              </div>
+              <div class="form-group">
+                <label for="vit_measuredOn">Ngày đo</label>
+                <input type="date" id="vit_measuredOn" name="measuredOn" class="form-control" max="${esc(todayVnIso())}" value="${esc(todayVnIso())}">
+                <div class="form-error" id="vit_measuredOn_err" role="alert"></div>
+              </div>
+              <p class="form-hint">Có thể nhập một trong hai hoặc cả cân nặng và nhiệt độ. Cân nặng sẽ cập nhật vào biểu đồ sức khỏe của chủ nuôi.</p>
+              <button type="submit" class="btn btn-primary" id="vitSubmitBtn">Lưu chỉ số</button>
+            </form>
+          </div>
+        </section>`;
     }
 
     function renderMedicalRecordSection(booking, existingMr, petDeleted) {
@@ -153,6 +300,14 @@
               <p><strong>Đánh giá (A):</strong> ${esc(existingMr.assessment)}</p>
               <p><strong>Kế hoạch (P):</strong> ${esc(existingMr.plan)}</p>
               ${existingMr.nextVisitDate ? `<p><strong>Ngày tái khám:</strong> ${esc(Fmt.dateLong(existingMr.nextVisitDate))}</p>` : ''}
+              ${renderAddenda(existingMr)}
+              <form id="addendumForm">
+                <div class="form-group"><label for="ad_reason">Lý do đính chính</label>
+                  <input id="ad_reason" name="reason" class="form-control" maxlength="300" required></div>
+                <div class="form-group"><label for="ad_content">Nội dung đúng / bổ sung</label>
+                  <textarea id="ad_content" name="content" class="form-control" rows="3" maxlength="2000" required></textarea></div>
+                <button type="submit" class="btn btn-secondary">Thêm đính chính</button>
+              </form>
             </div>
           </section>`;
       }
@@ -313,7 +468,11 @@
         ? data.vaccinations
         : [];
       const weights = Array.isArray(data.weights) ? data.weights : [];
+      const temperatures = Array.isArray(data.temperatures)
+        ? data.temperatures
+        : [];
       const existingMr =
+        data.bookingMedicalRecord ||
         data.medicalRecord ||
         medicalRecords.find((m) => m.bookingId === booking.id) ||
         null;
@@ -341,12 +500,21 @@
 
         <section class="panel" aria-label="Hồ sơ thú cưng">
           <div class="panel-header"><h2>Hồ sơ thú cưng</h2></div>
-          <div class="panel-body">${renderPetProfile(pet, petDeleted)}</div>
+          <div class="panel-body">${renderPetProfile(pet, petDeleted, { weights, temperatures })}</div>
         </section>
+
+        ${data.historyRestricted ? '<div class="form-alert" role="status">Lịch này đã đóng quá thời hạn xem hồ sơ, nên lịch sử sức khỏe của thú cưng không còn hiển thị.</div>' : ""}
+        ${renderOwnerHealthSnapshot(pet, petDeleted, { weights, temperatures, vaccinations })}
 
         ${isBookingInFuture(booking) ? '<div class="form-alert" role="status" id="vetTooEarlyNotice">Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; Ghi bệnh án và tiêm chủng sẽ mở sau giờ hẹn.</div>' : ""}
         ${renderMedicalRecordSection(booking, existingMr, petDeleted)}
+        ${renderVitalsSection(booking, petDeleted)}
         ${renderVaccinationSection(booking, petDeleted)}
+
+        <section class="panel" aria-label="Đơn thuốc, xét nghiệm và tệp">
+          <div class="panel-header"><h2>Đơn thuốc, xét nghiệm và tệp gửi chủ nuôi</h2></div>
+          <div class="panel-body" id="bookingDocsBody"></div>
+        </section>
 
         <section class="panel" aria-label="Lịch sử tiêm chủng">
           <div class="panel-header"><h2>Lịch sử tiêm chủng</h2></div>
@@ -360,8 +528,16 @@
 
         <section class="panel" aria-label="Lịch sử cân nặng">
           <div class="panel-header"><h2>Lịch sử cân nặng</h2></div>
-          <div class="panel-body">${renderWeightHistory(weights)}</div>
+          <div class="panel-body" id="weightHistoryBody">${renderWeightHistory(weights)}</div>
+        </section>
+
+        <section class="panel" aria-label="Lịch sử nhiệt độ">
+          <div class="panel-header"><h2>Lịch sử nhiệt độ</h2></div>
+          <div class="panel-body" id="temperatureHistoryBody">${renderTemperatureHistory(temperatures)}</div>
         </section>`;
+
+      const docsBody = document.getElementById("bookingDocsBody");
+      if (docsBody && window.BookingDocs) window.BookingDocs.mountRecords(docsBody, booking.id);
 
       const completeBtn = document.getElementById("completeBookingBtn");
       if (completeBtn) {
@@ -411,6 +587,25 @@
             if (err && err.status === 409) {
               await loadDetail();
             }
+          }
+        });
+      }
+
+      const addendumForm = document.getElementById("addendumForm");
+      if (addendumForm) {
+        addendumForm.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const button = addendumForm.querySelector("button");
+          button.disabled = true;
+          try {
+            await Api.post(`/vet/bookings/${encodeURIComponent(bookingId)}/medical-record/addenda`, {
+              reason: addendumForm.reason.value.trim(),
+              content: addendumForm.content.value.trim(),
+            });
+            loadDetail();
+          } catch (err) {
+            button.disabled = false;
+            Toast.show({ title: "Không thể lưu đính chính", message: err.message, type: "warning" });
           }
         });
       }
@@ -482,6 +677,70 @@
             }
             Toast.show({
               title: "Lỗi lưu bệnh án",
+              message: (err && err.message) || "Vui lòng thử lại.",
+              type: "danger",
+            });
+          }
+        });
+      }
+
+      const vitForm = document.getElementById("vitalsForm");
+      if (vitForm) {
+        vitForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById("vitSubmitBtn");
+          btn.disabled = true;
+          showFieldErrors("vit", null);
+          showFormAlert("vitFormAlert", "");
+
+          const payload = {};
+          if (vitForm.weightKg && vitForm.weightKg.value !== "") {
+            payload.weightKg = Number(vitForm.weightKg.value);
+          }
+          if (vitForm.temperatureC && vitForm.temperatureC.value !== "") {
+            payload.temperatureC = Number(vitForm.temperatureC.value);
+          }
+          if (vitForm.measuredOn && vitForm.measuredOn.value) {
+            payload.measuredOn = vitForm.measuredOn.value;
+          }
+
+          try {
+            await Api.post(
+              `/vet/bookings/${encodeURIComponent(bookingId)}/vitals`,
+              payload,
+            );
+            Toast.show({
+              title: "Đã lưu chỉ số",
+              message: "Cân nặng / nhiệt độ của thú cưng đã được ghi nhận.",
+              type: "success",
+            });
+            loadDetail();
+          } catch (err) {
+            btn.disabled = false;
+            if (err && err.status === 422 && err.errors) {
+              showFieldErrors("vit", err.errors);
+              Toast.show({
+                title: "Dữ liệu chưa hợp lệ",
+                message: err.message,
+                type: "danger",
+              });
+              return;
+            }
+            if (err && err.status === 409 && err.code === "too_early") {
+              showFormAlert("vitFormAlert", err.message || "Chưa đến giờ hẹn.");
+              return;
+            }
+            if (err && err.status === 409) {
+              Toast.show({
+                title: "Không thể lưu chỉ số",
+                message: err.message,
+                type: "warning",
+              });
+              loadDetail();
+              return;
+            }
+            Toast.show({
+              title: "Lỗi lưu chỉ số",
               message: (err && err.message) || "Vui lòng thử lại.",
               type: "danger",
             });

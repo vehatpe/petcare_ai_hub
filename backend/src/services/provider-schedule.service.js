@@ -3,7 +3,9 @@
 const { AppError, notFound, validation, conflict } = require('../utils/errors');
 const { TIME_SLOTS } = require('../utils/time-slots');
 const { todayInTz, isValidYmd, addDays } = require('../utils/time');
-const { WEEKDAY_LABELS, isSlotOpen } = require('../utils/schedule');
+const { WEEKDAY_LABELS, isSlotOpen, toScheduleCheck } = require('../utils/schedule');
+
+const { rowsFor, findOverlaps, overlapKey } = require('../utils/schedule-integrity');
 
 const LIMITS = {
   reasonMax: 200,
@@ -105,6 +107,48 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
     };
   }
 
+  // Khóa chung thay đổi lịch/liên kết trước khóa từng bác sĩ, tránh hai cơ sở cùng mở ca.
+  async function prepareChange(providerId, tx) {
+    if (!(await models.schedule.acquireIntegrityLock(tx))) throw conflict('Hệ thống đang bận, vui lòng thử lại.', null, 'busy_retry');
+    const vetIds = await models.vetFacilities.listLinkedVetIds(providerId, tx);
+    for (const id of [...new Set(vetIds)].sort()) {
+      if (!(await models.vetSchedule.acquireVetLock(tx, id))) throw conflict('Hệ thống đang bận, vui lòng thử lại.', null, 'busy_retry');
+    }
+    return { vetIds, old: await models.schedule.getForProvider(providerId, todayInTz(clock(), config.timezone), tx) };
+  }
+
+  async function assertNoNewOverlaps(providerId, context, next, tx, datesOnly = null) {
+    const today = todayInTz(clock(), config.timezone);
+    const conflicts = [];
+    for (const vetId of context.vetIds) {
+      const here = await models.vetSchedule.getForVetFacility(vetId, providerId, tx);
+      if (!here) continue;
+      const links = await models.vetFacilities.listActiveByVet(vetId, tx);
+      for (const link of links.filter((l) => l.providerId !== providerId && l.isActive)) {
+        const other = await models.vetSchedule.getForVetFacility(vetId, link.providerId, tx);
+        if (!other) continue;
+        const fac = await models.schedule.getForProvider(link.providerId, today, tx);
+        const before = new Set(findOverlaps(context.old, here, fac, other, datesOnly).map(overlapKey));
+        for (const x of findOverlaps(next, here, fac, other, datesOnly)) {
+          // Không tạo giao ca mới; vẫn cho sửa từng phần dữ liệu cũ đã trùng.
+          if (!before.has(overlapKey(x))) conflicts.push({ ...x, vetId });
+        }
+      }
+    }
+    if (conflicts.length) throw conflict('Giờ mở cửa mới làm trùng ca của bác sĩ tại cơ sở khác. Vui lòng điều chỉnh ca làm trước.', null, 'schedule_overlap', {
+      conflicts: conflicts.slice(0, 30), conflictTotal: conflicts.length
+    });
+  }
+
+  function withOverrides(raw, changes) {
+    const byDate = new Map((raw.daysOff || []).map((d) => [d.date, d]));
+    for (const [date, value] of changes) {
+      if (value) byDate.set(date, value);
+      else byDate.delete(date);
+    }
+    return { ...raw, daysOff: [...byDate.values()] };
+  }
+
   async function updateSchedule(actor, body) {
     await assertFacilityActive(actor.providerId);
     const { errors, value } = validateScheduleInput(body);
@@ -117,6 +161,17 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
       openCounts[wd] = value.custom ? (found ? found.slots.length : 0) : TIME_SLOTS.length;
     }
     await models.transaction(async (tx) => {
+      const context = await prepareChange(actor.providerId, tx);
+      const next = { ...context.old, custom: value.custom, weeklyRows: rowsFor(value.weekly) };
+      await assertNoNewOverlaps(actor.providerId, context, next, tx);
+      // Không đóng khung tuần nếu lịch hẹn đã tiếp nhận sẽ bị ảnh hưởng.
+      const today = todayInTz(clock(), config.timezone);
+      const oldSchedule = toScheduleCheck(context.old), newSchedule = toScheduleCheck(next);
+      const bookings = await models.schedule.listActiveBookingTimes(actor.providerId, today, null, tx);
+      const affected = bookings.filter((b) => isSlotOpen(oldSchedule, b.date, b.time) && !isSlotOpen(newSchedule, b.date, b.time));
+      if (affected.length) throw conflict('Có lịch hẹn đang chờ hoặc đã xác nhận trong khung giờ bị đóng. Vui lòng điều phối hoặc hủy lịch trước khi lưu.', null, 'schedule_affected_bookings', {
+        affectedTotal: affected.length, affectedBookings: affected.slice(0, 20)
+      });
       await models.schedule.replaceWeekly(actor.providerId, value, tx);
       await models.audit.log({
         actorUserId: actor.id,
@@ -279,6 +334,7 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
 
     const rowsToInsert = dates.map((d) => ({ date: d, mode, slots, reason }));
     const created = await models.transaction(async (tx) => {
+      const context = await prepareChange(actor.providerId, tx);
       const existing = await models.schedule.listDaysOff(actor.providerId, from, tx);
       const existingSet = new Set(existing.filter((e) => e.date <= to).map((e) => e.date));
       const dupDates = dates.filter((d) => existingSet.has(d));
@@ -289,6 +345,7 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
           'day_off_exists'
         );
       }
+      await assertNoNewOverlaps(actor.providerId, context, withOverrides(context.old, rowsToInsert.map((r) => [r.date, r])), tx, dates);
       const inserted = await models.schedule.addDaysOff(actor.providerId, rowsToInsert, tx);
       await models.audit.log({
         actorUserId: actor.id,
@@ -318,6 +375,7 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
 
     const today = todayInTz(clock(), config.timezone);
     const dayOff = await models.transaction(async (tx) => {
+      const context = await prepareChange(actor.providerId, tx);
       const existing = await models.schedule.getDayOffById(actor.providerId, dayOffId, tx);
       if (!existing) {
         throw notFound('Không tìm thấy ngày ngoại lệ.');
@@ -329,6 +387,7 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
           'day_off_past'
         );
       }
+      await assertNoNewOverlaps(actor.providerId, context, withOverrides(context.old, [[existing.date, { date: existing.date, mode, slots, reason }]]), tx, [existing.date]);
       const updated = await models.schedule.updateDayOff(actor.providerId, dayOffId, { mode, slots, reason }, tx);
       await models.audit.log({
         actorUserId: actor.id,
@@ -353,6 +412,12 @@ function createProviderScheduleService({ models, config, clock = () => new Date(
     }
 
     await models.transaction(async (tx) => {
+      const context = await prepareChange(actor.providerId, tx);
+      const existing = await models.schedule.getDayOffById(actor.providerId, dayOffId, tx);
+      if (!existing) throw notFound('Không tìm thấy ngày nghỉ.');
+      if (existing.date >= todayInTz(clock(), config.timezone)) {
+        await assertNoNewOverlaps(actor.providerId, context, withOverrides(context.old, [[existing.date, null]]), tx, [existing.date]);
+      }
       const removed = await models.schedule.removeDayOff(actor.providerId, dayOffId, tx);
       if (!removed) {
         throw notFound('Không tìm thấy ngày nghỉ.');

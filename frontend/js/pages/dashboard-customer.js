@@ -50,7 +50,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const nextVisits = Array.isArray(d.nextVisits) ? d.nextVisits : [];
     const nextVisitFact = nextVisits.length
-      ? `<div class="today-fact nvis-fact"><h2 class="today-label">Lịch tái khám</h2><ul class="nvis-list">${nextVisits.map((nv) => `<li><a class="nvis-link" href="booking.html?pet=${encodeURIComponent(nv.petId)}">Tái khám: ${esc(nv.petName)} — ${esc(Fmt.date(nv.date))}</a></li>`).join('')}</ul></div>`
+      ? `<div class="today-fact nvis-fact"><h2 class="today-label">Lịch tái khám</h2><ul class="nvis-list">${nextVisits.map((nv) => `<li><a class="nvis-link" href="booking.html?pet=${encodeURIComponent(nv.petId)}">Tái khám: ${esc(nv.petName)} — ${esc(Fmt.dateShort(nv.date))}</a></li>`).join('')}</ul></div>`
       : '';
 
     todayEl.innerHTML = `
@@ -227,11 +227,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let cancelNote = '';
     if (cancelled) {
-      if (b.cancelledBy === 'system') {
+      if (b.cancelledBy === 'system' && /xác nhận/.test(b.cancelReason || 'xác nhận')) {
         // R3: hệ thống tự hủy vì cơ sở chưa xác nhận kịp (lý do cố định, không in thêm).
         cancelNote = '<p class="booking-meta">Tự hủy: quá hạn xác nhận</p>';
       } else {
-        const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : 'Bạn đã hủy';
+        const byLabel = b.cancelledBy === 'provider' ? 'Cơ sở đã hủy' : b.cancelledBy === 'system' ? 'Hệ thống hủy' : 'Bạn đã hủy';
         cancelNote = `<p class="booking-meta">${esc(byLabel)}${b.cancelReason ? `: ${esc(b.cancelReason)}` : ''}</p>`;
       }
     }
@@ -247,7 +247,7 @@ document.addEventListener('DOMContentLoaded', () => {
       : '';
 
     const transferredNote = b.transferredFrom
-      ? `<p class="booking-meta">Đã chuyển từ ${esc(b.transferredFrom.providerName || 'cơ sở khác')}</p>`
+      ? `<p class="booking-meta">${b.transferredFrom.providerId===b.providerId?'Đã đổi ngày giờ':'Đã chuyển từ '+esc(b.transferredFrom.providerName || 'cơ sở khác')}</p>`
       : '';
 
     const prefVetNote = b.preferredVet && !b.vet
@@ -276,6 +276,19 @@ document.addEventListener('DOMContentLoaded', () => {
       actionHtml = `<button type="button" class="btn btn-primary btn-sm" data-action="open-review" data-booking-id="${esc(b.id)}">Đánh giá dịch vụ</button>`;
     }
 
+    if (b.checkedInAt && b.status === 'confirmed') actionHtml = '<span class="badge badge-warning">Đã đến · Đang thực hiện</span>';
+    if (b.proposal && !b.checkedInAt) {
+      actionHtml += `<span class="booking-meta">Cơ sở đề xuất đổi sang ${esc(b.proposal.time)} ngày ${esc(Fmt.dateLong(b.proposal.date))}: ${esc(b.proposal.reason)}</span>
+        <button type="button" class="btn btn-primary btn-sm" data-care="accept-proposal" data-id="${esc(b.proposal.id)}">Đồng ý</button>
+        <button type="button" class="btn btn-outline btn-sm" data-care="decline-proposal" data-id="${esc(b.proposal.id)}">Từ chối và hủy</button>`;
+    }
+    if (b.status === 'no_show') actionHtml += `<button type="button" class="btn btn-ghost btn-sm" data-care="complain-no_show" data-id="${esc(b.id)}">Khiếu nại vắng mặt</button>`;
+    if (b.status === 'completed') actionHtml += `<button type="button" class="btn btn-ghost btn-sm" data-care="complain-charge" data-id="${esc(b.id)}">Khiếu nại phí</button>`;
+    actionHtml += `<button type="button" class="btn btn-outline btn-sm" data-booking-payments="${esc(b.id)}">Thanh toán</button>`;
+    if (b.status === 'confirmed' || b.status === 'completed') {
+      actionHtml += `<button type="button" class="btn btn-outline btn-sm" data-booking-records="${esc(b.id)}">Hồ sơ khám</button>`;
+    }
+
     return `
       <li class="booking-item${cancelled ? ' is-cancelled' : ''}" data-booking-id="${esc(b.id)}"${skipReveal ? ' data-no-reveal' : ''}>
         <div class="booking-date" aria-hidden="true"><strong>${day}</strong><span>${month}</span></div>
@@ -283,6 +296,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <p class="booking-title">${esc(b.serviceName)}</p>
           <p class="booking-meta">${esc(b.petName)} · ${esc(Fmt.dateLong(b.date))} lúc ${esc(b.time)}</p>
           ${etaNote(b)}
+          ${b.checkoutDate?`<p class="booking-meta">Trả thú cưng: ${esc(Fmt.dateLong(b.checkoutDate))} · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
+          ${b.stayHours?`<p class="booking-meta">Lưu trú trong ngày: ${esc(String(b.stayHours))} giờ · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
           <p class="booking-meta">${esc(b.providerName)}</p>
           ${transferredNote}
           ${prefVetNote}
@@ -358,6 +373,8 @@ document.addEventListener('DOMContentLoaded', () => {
       host.innerHTML = transferPanel.section(b);
       const openBtn = li.querySelector('[data-action="xfer-open"]');
       if (openBtn) openBtn.hidden = transferPanel.isOpenFor(id);
+      const rescheduleBtn=li.querySelector('[data-action="xfer-reschedule"]');
+      if (rescheduleBtn) rescheduleBtn.hidden=transferPanel.isOpenFor(id);
     }
   }
 
@@ -521,6 +538,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   bookingListEl.addEventListener('click', async (e) => {
+    const payBtn = e.target.closest('[data-booking-payments]');
+    if (payBtn) { window.BookingDocs.openPayments(payBtn.dataset.bookingPayments, 'customer'); return; }
+    const recordsBtn = e.target.closest('[data-booking-records]');
+    if (recordsBtn) { window.BookingDocs.openRecords(recordsBtn.dataset.bookingRecords); return; }
     const moreBtn = e.target.closest('[data-action="load-more-bookings"]');
     if (moreBtn) {
       if (bookingState.loadingMore) return;

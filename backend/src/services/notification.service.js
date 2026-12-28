@@ -99,12 +99,14 @@ function createNotificationService({ models, config, clock = () => new Date(), l
             const r = await models.notifications.insert(row, opts?.tx);
             if (r.inserted) created += 1;
           } catch (e) {
+            if (opts.strict) throw e;
             if (!firstError) firstError = e;
           }
         }
         if (firstError) warn(type, firstError);
         return { created };
       } catch (e) {
+        if (opts.strict) throw e;
         warn(type, e);
         return { created: 0 };
       }

@@ -50,7 +50,7 @@
         <div>${Fmt.richText(res.text || '')}</div>
         ${res.grounded
           ? (sources.length ? `<p><strong>Nguồn tham khảo:</strong> ${sources.join('; ')}</p>` : '')
-          : '<p><strong>Lưu ý:</strong> Câu trả lời này không dựa trên tài liệu nào trong cơ sở kiến thức của hệ thống.</p>'}
+          : '<p><strong>Lưu ý:</strong> Đây là thông tin tham khảo chung, chưa dựa trên tài liệu đã được duyệt của hệ thống.</p>'}
         <div class="ai-source-note"><strong>Cảnh báo an toàn y tế:</strong> ${esc(disclaimer)}</div>`;
     },
 

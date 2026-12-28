@@ -52,7 +52,7 @@ function createReviewService({ models, config, clock = () => new Date() }) {
       }
 
       const today = todayInTz(clock(), config.timezone);
-      if (!isWithinReviewWindow(booking.date, today)) {
+      if (!isWithinReviewWindow(booking.checkoutDate || booking.date, today)) {
         throw conflict('Đã quá thời hạn 30 ngày để đánh giá lịch hẹn này.', null, 'review_window_closed');
       }
 

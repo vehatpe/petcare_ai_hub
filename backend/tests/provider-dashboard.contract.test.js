@@ -211,6 +211,21 @@ test('S32 provider-dashboard contract', async (t) => {
     assert.equal(page.el('providerLockBanner').hidden, true);
   });
 
+  await t.test('cơ sở spa/hotel: ẩn phần bác sĩ và nút Liên kết bác sĩ trên trang tổng quan', async () => {
+    for (const orgType of ['spa', 'hotel']) {
+      const page = openPage(app, { token: P.token, user: { ...P.user, orgType } });
+      await page.boot();
+      const html = page.el('providerOverviewContainer')._html;
+      assert.ok(html.includes('<h2 id="pdTeamHeading">Dịch vụ</h2>'), orgType);
+      assert.ok(html.includes('Quản lý dịch vụ'), orgType);
+      assert.ok(!html.includes('provider-vet-links.html'), `${orgType}: ẩn nút Liên kết bác sĩ`);
+      assert.ok(!html.includes('Bác sĩ đang hoạt động'), `${orgType}: ẩn số bác sĩ hoạt động`);
+      assert.ok(!html.includes('Bác sĩ bị khóa'), `${orgType}: ẩn số bác sĩ bị khóa`);
+      assert.ok(html.includes('Dịch vụ đang bán'), orgType);
+      assert.ok(html.includes('Dịch vụ đang ẩn'), orgType);
+    }
+  });
+
   await t.test('người không phải provider: trang không gọi API', async () => {
     const c = await app.registerCustomer({});
     const page = openPage(app, { token: c.token, user: { id: c.user.id, role: 'customer' } });

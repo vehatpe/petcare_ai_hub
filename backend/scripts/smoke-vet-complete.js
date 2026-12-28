@@ -187,6 +187,7 @@ async function req(baseUrl, method, path, token, body) {
     assert.equal(tooEarly.body.code, 'too_early');
 
     // (c) Vet A completes past booking -> 200
+    await req(baseUrl, 'POST', `/vet/bookings/${pastBookingId}/medical-record`, vetATok, { subjective: 'Smoke', objective: 'o', assessment: 'a', plan: 'p' });
     const comp = await req(baseUrl, 'PATCH', `/vet/bookings/${pastBookingId}/complete`, vetATok, {});
     assert.equal(comp.status, 200);
     assert.equal(comp.body.data.status, 'completed');
@@ -219,6 +220,7 @@ async function req(baseUrl, method, path, token, body) {
     if (server) await new Promise((r) => server.close(r));
     try {
       for (const bid of created.bookings) {
+        await db.query(`DELETE FROM dbo.Medical_Records WHERE BookingId = @id`, { id: [T.guid, bid] });
         await db.query(`DELETE FROM dbo.Bookings WHERE BookingId = @id`, { id: [T.guid, bid] });
       }
       for (const pid of created.pets) {

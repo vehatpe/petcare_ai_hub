@@ -59,6 +59,7 @@ async function setupEnv(clockFn) {
     const b = res.data;
     if (status === 'completed' && providerToken) {
       await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: providerToken });
+      app.testHelpers.addClinicalRecord(b.id);
       await app.call('PATCH', `/bookings/${b.id}/complete`, { token: providerToken });
     } else if (status === 'confirmed' && providerToken) {
       await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: providerToken });
@@ -83,6 +84,7 @@ test('Reviews API: S36 full suite', async (t) => {
     // chuyển sang sau giờ hẹn để provider complete
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(b.id);
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const beforeList = await app.call('GET', '/bookings', { token: c1.token });
@@ -134,6 +136,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(b.id);
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const r1 = await app.call('POST', `/bookings/${b.id}/review`, { token: c2.token, body: { rating: 5 } });
@@ -148,6 +151,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(b.id);
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const [r1, r2] = await Promise.all([
@@ -187,6 +191,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-11-01', time: '08:30', status: 'pending' });
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-11-01T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(b.id);
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     // Ngày thứ 30 (2026-12-01) -> còn hạn
@@ -210,6 +215,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(b.id);
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     for (const bad of [0, 6, 1.5, '5', undefined, null]) {
@@ -240,6 +246,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const b2 = await mkBooking({ customer: c2, serviceId: pA.serviceId, date: '2026-12-02', time: '08:30', status: 'pending' });
     for (const b of [b1, b2]) await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    for (const b of [b1, b2]) app.testHelpers.addClinicalRecord(b.id);
     for (const b of [b1, b2]) await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
     await app.call('POST', `/bookings/${b1.id}/review`, { token: c1.token, body: { rating: 5, comment: 'Rất tốt' } });
     await app.call('POST', `/bookings/${b2.id}/review`, { token: c2.token, body: { rating: 4, comment: 'Ổn' } });
@@ -269,6 +276,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const bA = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     await app.call('PATCH', `/bookings/${bA.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(bA.id);
     await app.call('PATCH', `/bookings/${bA.id}/complete`, { token: pA.token });
     await app.call('POST', `/bookings/${bA.id}/review`, { token: c1.token, body: { rating: 5, comment: 'Tuyệt' } });
 
@@ -303,6 +311,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const bA = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     await app.call('PATCH', `/bookings/${bA.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(bA.id);
     await app.call('PATCH', `/bookings/${bA.id}/complete`, { token: pA.token });
     await app.call('POST', `/bookings/${bA.id}/review`, { token: c1.token, body: { rating: 5 } });
 
@@ -323,6 +332,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(b.id);
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
 
     const res = await app.call('POST', `/bookings/${b.id}/review`, {
@@ -345,6 +355,7 @@ test('Reviews API: S36 full suite', async (t) => {
     const b = await mkBooking({ customer: c1, serviceId: pA.serviceId, date: '2026-12-02', status: 'pending' });
     await app.call('PATCH', `/bookings/${b.id}/confirm`, { token: pA.token });
     now = new Date('2026-12-02T12:00:00+07:00');
+    app.testHelpers.addClinicalRecord(b.id);
     await app.call('PATCH', `/bookings/${b.id}/complete`, { token: pA.token });
     const rev = await app.call('POST', `/bookings/${b.id}/review`, { token: c1.token, body: { rating: 5, comment: 'Tốt' } });
     assert.equal(rev.status, 201);

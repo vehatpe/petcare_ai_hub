@@ -46,7 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function ring(sum) {
     const frac = sum.total ? sum.upToDate / sum.total : 0;
     return `
-      <div class="ring" role="img" aria-label="${sum.upToDate} trên ${sum.total} loại vắc-xin còn hạn hoặc đã ghi nhận">
+      <div class="ring" role="img" aria-label="${sum.upToDate} trên ${sum.total} loại vắc-xin chưa quá hạn">
         <svg viewBox="0 0 44 44" aria-hidden="true">
           <circle class="ring-track" cx="22" cy="22" r="18"/>
           <circle class="ring-value" cx="22" cy="22" r="18" pathLength="1" data-offset="${(1 - frac).toFixed(3)}"/>
@@ -147,7 +147,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const rows = d.weights.slice().reverse().map((w) => `
       <li><span>${esc(Fmt.dateShort(w.measuredOn))}</span><strong>${esc(Fmt.kg(w.weightKg))}</strong>
-        <button type="button" class="btn btn-ghost btn-sm" data-del-weight="${esc(w.id)}" aria-label="Xóa số đo ${esc(Fmt.kg(w.weightKg))} ngày ${esc(Fmt.dateShort(w.measuredOn))}">Xóa</button></li>`).join('');
+        ${w.source === 'clinic'
+          ? '<span class="badge badge-info">Cơ sở ghi</span>'
+          : `<button type="button" class="btn btn-ghost btn-sm" data-del-weight="${esc(w.id)}" aria-label="Xóa số đo ${esc(Fmt.kg(w.weightKg))} ngày ${esc(Fmt.dateShort(w.measuredOn))}">Xóa</button>`}</li>`).join('');
 
     return `
       <section class="health-card" aria-labelledby="hWeight">
@@ -174,7 +176,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const sum = d.vaccineSummary;
     const items = d.vaccinations.map((v) => {
       const st = HealthService.VACCINE_STATUS[v.status] || HealthService.VACCINE_STATUS.recorded;
-      const origin = v.source === 'clinic' ? 'Do cơ sở ghi nhận' : 'Do bạn tự nhập, chưa được cơ sở xác nhận';
+      const origin = v.source === 'clinic' ? 'Do cơ sở ghi nhận'
+        : v.reference ? 'Do bạn tự nhập, chỉ để tham khảo. Lịch nhắc tính theo mũi cơ sở ghi nhận'
+          : 'Do bạn tự nhập, chưa được cơ sở xác nhận';
       return `
         <li class="vax-item">
           <div>
@@ -192,7 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const attention = sum.overdue + sum.dueSoon;
     const summary = sum.total
       ? `<div class="vax-summary">${ring(sum)}<div>
-           <p><strong>${sum.upToDate}</strong> trên <strong>${sum.total}</strong> loại vắc-xin còn hạn hoặc đã ghi nhận.</p>
+           <p><strong>${sum.upToDate}</strong> trên <strong>${sum.total}</strong> loại vắc-xin chưa quá hạn.</p>
            ${attention ? `<p class="vax-attn">${sum.overdue ? `${sum.overdue} quá hạn` : ''}${sum.overdue && sum.dueSoon ? ', ' : ''}${sum.dueSoon ? `${sum.dueSoon} sắp đến hạn` : ''}${sum.nextDue ? `. Gần nhất: ${esc(sum.nextDue.vaccineName)}, hạn ${esc(Fmt.dateShort(sum.nextDue.dueOn))}` : ''}.</p>` : ''}
          </div></div>`
       : '';
@@ -228,6 +232,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <div><dt>Đánh giá</dt><dd>${esc(r.assessment || '')}</dd></div>
           <div><dt>Hướng xử trí</dt><dd>${esc(r.plan || '')}</dd></div>
           ${r.nextVisitDate ? `<div><dt>Ngày tái khám</dt><dd>${esc(Fmt.dateLong(r.nextVisitDate))}</dd></div>` : ''}
+          ${r.bookingId ? `<div><dt>Đơn thuốc, xét nghiệm, tệp</dt><dd><button type="button" class="btn btn-outline btn-sm" data-visit-records="${esc(r.bookingId)}">Xem hồ sơ khám</button></dd></div>` : ''}
+          ${(r.addenda || []).map((a) => `<div><dt>Đính chính (${esc(a.reason)})</dt><dd>${esc(a.content)}</dd></div>`).join('')}
         </dl>
       </li>`).join('');
     const mrTotal = (d.medicalRecordsMeta && d.medicalRecordsMeta.total) ?? d.medicalRecords.length;
@@ -248,9 +254,32 @@ document.addEventListener('DOMContentLoaded', () => {
     visit: { icon: '🩺', cls: 'tl-visit' }
   };
 
+  function formatTempC(c) {
+    const n = Number(c);
+    return Number.isFinite(n) ? `${n.toFixed(1).replace('.', ',')} °C` : '';
+  }
+
+  function temperatureSection(d) {
+    const temps = Array.isArray(d.temperatures) ? d.temperatures : [];
+    const latest = temps[temps.length - 1];
+    const rows = temps.slice().reverse().map((t) => `
+      <li><span>${esc(Fmt.dateShort(t.measuredOn))}</span><strong>${esc(formatTempC(t.temperatureC))}</strong>
+        <span class="badge badge-info">Cơ sở ghi</span></li>`).join('');
+    return `
+      <section class="health-card" aria-labelledby="hTemp">
+        <h2 id="hTemp">Nhiệt độ cơ thể</h2>
+        ${latest
+          ? `<p class="weight-trend-line">Lần đo gần nhất: <strong>${esc(formatTempC(latest.temperatureC))}</strong> (${esc(Fmt.dateShort(latest.measuredOn))})</p>`
+          : '<div class="empty-state"><h3>Chưa có số đo nhiệt độ</h3><p>Nhiệt độ cơ thể do bác sĩ thú y ghi nhận trong quá trình khám.</p></div>'}
+        ${rows ? `<ul class="record-list weight-list">${rows}</ul>` : ''}
+      </section>`;
+  }
+
   function timelineSection(d) {
+    const temps = Array.isArray(d.temperatures) ? d.temperatures : [];
     const events = [
       ...d.weights.map((w) => ({ date: w.measuredOn, type: 'weight', label: `Cân nặng: ${Fmt.kg(w.weightKg)}` })),
+      ...temps.map((t) => ({ date: t.measuredOn, type: 'weight', label: `Nhiệt độ: ${formatTempC(t.temperatureC)}` })),
       ...d.vaccinations.map((v) => ({ date: v.administeredOn, type: 'vax', label: `Tiêm: ${v.vaccineName}` })),
       ...d.medicalRecords.map((r) => ({ date: r.visitDate, type: 'visit', label: `Khám bệnh${r.vetName ? ` · ${r.vetName}` : ''}` }))
     ].filter((e) => e.date).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -279,7 +308,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function render(d) {
-    body.innerHTML = overviewSection(d) + timelineSection(d) + weightSection(d) + vaccineSection(d) + recordsSection(d);
+    body.innerHTML = overviewSection(d) + timelineSection(d) + weightSection(d) + temperatureSection(d) + vaccineSection(d) + recordsSection(d);
 
     body.querySelectorAll('[data-offset]').forEach((el) => el.style.setProperty('--ring-offset', el.dataset.offset));
     body.querySelector('[data-focus-weight]')?.addEventListener('click', () => document.getElementById('wKg').focus());
@@ -376,4 +405,10 @@ document.addEventListener('DOMContentLoaded', () => {
     renderToolbar();
     load();
   }, { loading: 'Đang tải…' });
+});
+
+// Mở đơn thuốc, xét nghiệm và tệp của đúng lần khám trong bệnh án.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-visit-records]');
+  if (btn) window.BookingDocs.openRecords(btn.dataset.visitRecords);
 });

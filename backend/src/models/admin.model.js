@@ -278,7 +278,9 @@ module.exports = (db) => ({
       { providerId: [T.vstr(50), providerId] }
     );
     await tx.query(
-      `UPDATE dbo.Users SET Status = 'disabled', TokenVersion = TokenVersion + 1 WHERE ProviderId = @providerId AND Role = 'vet'`,
+      `UPDATE dbo.Users SET Status = 'disabled', TokenVersion = TokenVersion + 1 WHERE ProviderId = @providerId AND Role = 'vet'
+         AND NOT EXISTS (SELECT 1 FROM dbo.Vet_Facilities vf JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
+                         WHERE vf.VetId = dbo.Users.UserId AND vf.Status = 'active' AND vf.ProviderId <> @providerId AND p.IsActive = 1)`,
       { providerId: [T.vstr(50), providerId] }
     );
   },

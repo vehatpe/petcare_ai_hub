@@ -150,11 +150,20 @@
     return { href: url(item.file), text: item.text, active: isCurrent(item, currentFile) };
   }
 
+  function isNonClinicProvider(user) {
+    return Boolean(user && user.role === 'provider' && (user.orgType === 'spa' || user.orgType === 'hotel'));
+  }
+
   /** Resolves NAV_BY_ROLE entries into { type, text, href|items, active } for the current page. */
-  function buildRoleEntries(role, currentFile) {
+  function buildRoleEntries(role, currentFile, user) {
+    const hideVetLinks = isNonClinicProvider(user);
     return (NAV_BY_ROLE[role] || []).map((entry) => {
       if (entry.type === 'group') {
-        const items = entry.items.map((item) => leaf(item, currentFile));
+        const rawItems = hideVetLinks
+          ? entry.items.filter((item) => fileOf(item.file) !== 'provider-vet-links.html')
+          : entry.items;
+        const items = rawItems.map((item) => leaf(item, currentFile));
+        if (hideVetLinks && items.length === 1) return Object.assign({ type: 'link' }, items[0]);
         return { type: 'group', id: entry.id, text: entry.text, items, active: items.some((i) => i.active) };
       }
       return Object.assign({ type: 'link' }, leaf(entry, currentFile));
@@ -224,7 +233,7 @@
       text: 'Trang chủ',
       active: currentFile === '' || currentFile === 'index.html'
     };
-    navModel = [home].concat(buildRoleEntries(user.role, currentFile));
+    navModel = [home].concat(buildRoleEntries(user.role, currentFile, user));
     nav.innerHTML = navModel.map(entryMarkup).join('\n        ');
   }
 
@@ -233,7 +242,7 @@
 
   function headerSignatureOf(user) {
     if (!user) return 'guest';
-    return JSON.stringify([user.id, user.role, user.fullName, user.email, user.avatarUrl || '', Boolean(user.mustChangePassword), user.status || '']);
+    return JSON.stringify([user.id, user.role, user.orgType || '', user.fullName, user.email, user.avatarUrl || '', Boolean(user.mustChangePassword), user.status || '']);
   }
 
   function renderHeader() {

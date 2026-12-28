@@ -80,7 +80,7 @@ test('R1-V1 cancel: cơ sở khóa -> bỏ qua cửa sổ hủy; cơ sở hoạt
     assert.equal(w.row(b.data.id).status, 'confirmed');
   });
 
-  await t.test('cơ sở khóa: lịch confirmed sát giờ hủy được, CancelledBy=customer, lý do mặc định của hệ thống', async () => {
+  await t.test('cơ sở khóa: lịch confirmed sát giờ hủy được, CancelledBy=system, lý do mặc định của hệ thống', async () => {
     const b = await w.book(w.cust.token, w.pet.id, { date: TODAY, time: '14:00' });
     await w.confirm(b.data.id);
     // 14:00 còn 4h > 2h: dùng lịch sát giờ khác bằng cách đổi sang ngay-sát-giờ trực tiếp trên dữ liệu giả
@@ -90,7 +90,7 @@ test('R1-V1 cancel: cơ sở khóa -> bỏ qua cửa sổ hủy; cơ sở hoạt
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const row = w.row(b.data.id);
     assert.equal(row.status, 'cancelled');
-    assert.equal(row.cancelledBy, 'customer');
+    assert.equal(row.cancelledBy, 'system');
     assert.equal(row.cancelReason, 'Cơ sở tạm ngừng hoạt động');
   });
 
@@ -99,7 +99,7 @@ test('R1-V1 cancel: cơ sở khóa -> bỏ qua cửa sổ hủy; cơ sở hoạt
     const r = await w.cancel(b.data.id, w.cust.token, { reason: 'Đổi kế hoạch' });
     assert.equal(r.status, 200);
     assert.equal(w.row(b.data.id).cancelReason, 'Đổi kế hoạch');
-    assert.equal(w.row(b.data.id).cancelledBy, 'customer');
+    assert.equal(w.row(b.data.id).cancelledBy, 'system');
   });
 
   await t.test('trạng thái cơ sở đọc TRONG transaction hủy: cơ sở vừa được mở lại sau lần đọc lịch -> áp lại cửa sổ hủy', async () => {

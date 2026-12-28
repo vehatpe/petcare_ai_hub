@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="../css/animations.css">
   <link rel="stylesheet" href="../css/pages.css">
   <link rel="stylesheet" href="../css/dashboard.css">
+  <link rel="stylesheet" href="../css/booking-docs.css">
   <script src="../js/components/motion.js" defer></script>
 </head>
 <body data-page-auth="vet">
@@ -53,7 +54,8 @@
       </div>
     </div>
 
-    <div id="vetBookingRoot"></div>
+    <div id="careVet" data-care-slot></div>
+        <div id="vetBookingRoot"></div>
   </main>
 
   <footer class="site-footer">
@@ -74,6 +76,8 @@
   <script src="../js/components/auth-gate.js"></script>
   <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
+  <script src="../js/components/booking-docs.js"></script>
   <script src="../js/pages/vet-booking.js"></script>
+  <script src="../js/components/care-panel.js"></script>
 </body>
 </html>

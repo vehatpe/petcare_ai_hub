@@ -324,6 +324,7 @@ test('hoàn tất lịch đã qua tại cơ sở không phải chính của vet 
     serviceId: 'sv-b', serviceName: 'Khám', petName: 'Bơ', priceVnd: 100000, date: '2026-06-09', time: '08:30', status: 'confirmed'
   };
   state.bookings.push(bk);
+  app.testHelpers.addClinicalRecord(bk.id);
   const done = await app.call('PATCH', `/vet/bookings/${bk.id}/complete`, { token, body: {} });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.equal(state.bookings.find((b) => b.id === bk.id).status, 'completed');

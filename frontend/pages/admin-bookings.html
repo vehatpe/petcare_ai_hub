@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="../css/pages.css">
   <link rel="stylesheet" href="../css/dashboard.css">
   <script src="../js/components/motion.js" defer></script>
+  <link rel="stylesheet" href="../css/booking-docs.css">
 </head>
 <body data-page-auth="admin">
 
@@ -98,6 +99,9 @@
         </form>
         <p class="form-error" id="filterError" role="alert"></p>
 
+        <div id="careComplaints" data-care-slot></div>
+        <div id="careReviews" data-care-slot></div>
+        <div id="moneyTasks" class="bdocs-tasks" hidden></div>
         <div id="bookingListContainer"></div>
 
         <div class="u-center-mt" id="pagerWrap" hidden></div>
@@ -166,6 +170,9 @@
   <script src="../js/components/auth-gate.js"></script>
   <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
+  <script src="../js/components/dialog.js"></script>
+  <script src="../js/components/booking-docs.js"></script>
   <script src="../js/pages/admin-bookings.js"></script>
+  <script src="../js/components/care-panel.js"></script>
 </body>
 </html>

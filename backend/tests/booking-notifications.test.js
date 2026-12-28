@@ -190,6 +190,9 @@ test('lý do hủy của provider thiếu/sai (422) hoặc lịch cơ sở khác
   assert.equal(w.state.notifications.length, before);
 });
 
+/** Không tính thông báo nhắc thanh toán đi kèm khi hoàn tất. */
+const lifecycleCount = (w) => w.state.notifications.filter((n) => n.type !== 'booking.payment_due').length;
+
 test('booking.completed (provider): khách nhận, provider không tự nhận; hoàn tất lại (409) không phát; no-show không phát gì', async (t) => {
   const w = await world();
   t.after(w.app.close);
@@ -198,17 +201,18 @@ test('booking.completed (provider): khách nhận, provider không tự nhận; 
   await w.call('PATCH', `/bookings/${id}/confirm`, w.provB1a);
   await w.call('PATCH', `/bookings/${id2}/confirm`, w.provB1a);
   w.app.clock.current = new Date('2026-06-15T09:00:00.000Z'); // 16:00 VN, sau giờ hẹn
-  const before = w.state.notifications.length;
+  const before = lifecycleCount(w);
+  w.app.testHelpers.addClinicalRecord(id);
   assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provB1a)).status, 200);
   const n = w.inbox(w.c1.user).filter((x) => x.type === 'booking.completed');
   assert.equal(n.length, 1);
   assert.equal(n[0].title, 'Lịch hẹn đã hoàn tất — đánh giá dịch vụ');
   assert.equal(n[0].linkUrl, 'customer-dashboard.html#bookingList');
-  assert.equal(w.state.notifications.length, before + 1);
+  assert.equal(lifecycleCount(w), before + 1);
   assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provB1a)).status, 409);
-  assert.equal(w.state.notifications.length, before + 1);
+  assert.equal(lifecycleCount(w), before + 1);
   assert.equal((await w.call('PATCH', `/bookings/${id2}/no-show`, w.provB1a)).status, 200);
-  assert.equal(w.state.notifications.length, before + 1, 'no_show không nằm trong 8 sự kiện');
+  assert.equal(lifecycleCount(w), before + 1, 'no_show không nằm trong 8 sự kiện');
 });
 
 test('booking.completed (bác sĩ): khách nhận, bác sĩ thực hiện không nhận; chưa đến giờ (409) không phát', async (t) => {
@@ -217,16 +221,18 @@ test('booking.completed (bác sĩ): khách nhận, bác sĩ thực hiện không
   const id = await w.book(w.c1);
   await w.call('PATCH', `/bookings/${id}/vet`, w.provB1a, { vetId: w.vet1.id });
   await w.call('PATCH', `/bookings/${id}/confirm`, w.provB1a);
-  const before = w.state.notifications.length;
+  const before = lifecycleCount(w);
   assert.equal((await w.call('PATCH', `/vet/bookings/${id}/complete`, w.vet1)).status, 409, 'chưa đến giờ');
-  assert.equal(w.state.notifications.length, before);
+  assert.equal(lifecycleCount(w), before);
   w.app.clock.current = new Date('2026-06-15T09:00:00.000Z');
+  w.app.testHelpers.addClinicalRecord(id);
   assert.equal((await w.call('PATCH', `/vet/bookings/${id}/complete`, w.vet1)).status, 200);
   assert.equal(w.inbox(w.c1.user).filter((n) => n.type === 'booking.completed').length, 1);
   assert.ok(!w.types(w.vet1).includes('booking.completed'));
-  assert.equal(w.state.notifications.length, before + 1);
+  assert.equal(w.inbox(w.c1.user).filter((n) => n.type === 'booking.payment_due').length, 1, 'nhắc khoản còn thiếu');
+  assert.equal(lifecycleCount(w), before + 1);
   assert.equal((await w.call('PATCH', `/vet/bookings/${id}/complete`, w.vet1)).status, 409);
-  assert.equal(w.state.notifications.length, before + 1);
+  assert.equal(lifecycleCount(w), before + 1);
 });
 
 test('booking.transferred: provider cơ sở cũ và mới nhận, khách (người khởi xướng) không nhận; chuyển lần hai vẫn phát', async (t) => {

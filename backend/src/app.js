@@ -24,6 +24,10 @@ const { createStorageService } = require('./services/storage.service');
 const { createVetDocumentService } = require('./services/vet-document.service');
 const { createKnowledgeReviewService } = require('./services/knowledge-review.service');
 const { createNotificationService } = require('./services/notification.service');
+const { createPaymentService } = require('./services/payment.service');
+const { createChainService } = require('./services/chain.service');
+const { createCareService } = require('./services/care.service');
+const { createClinicalService } = require('./services/clinical.service');
 const { createMailer } = require('./services/mailer');
 
 /**
@@ -66,7 +70,14 @@ function createApp({ models, config, ai, storageService, mailer, clock = () => n
   deps.vetDocumentService = vetDocumentService;
   const chatService = createChatService(deps);
   const aiRagService = createAiRagService({ ...deps, ai, chatService });
+  const paymentService = createPaymentService(deps);
+  deps.paymentService = paymentService;
+  const chainService = createChainService({ ...deps, settlement: paymentService.settlement });
+  deps.chainService = chainService;
   const services = {
+    paymentService,
+    chainService,
+    clinicalService: createClinicalService(deps),
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),
     petService: createPetService(deps),
@@ -86,6 +97,7 @@ function createApp({ models, config, ai, storageService, mailer, clock = () => n
     storageService: resolvedStorage,
     knowledgeReviewService: createKnowledgeReviewService({ ...deps, aiRagService })
   };
+  services.careService = createCareService({ ...deps, paymentService, bookingService: services.bookingService, petService: services.petService });
   const mw = createAuth({ models, config });
 
   app.use('/api/v1', createRouter({ services, mw, config, models }));

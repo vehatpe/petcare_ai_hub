@@ -8,14 +8,14 @@ const SERVICE_SELECT = `
          p.Address AS ProviderAddress, p.Phone AS ProviderPhone, p.Description AS ProviderDescription,
          p.IsSample AS ProviderIsSample,
          rv.RatingAvg AS ProviderRatingAvg, rv.RatingCount AS ProviderRatingCount,
-         s.Name, s.Description, s.PriceVnd, s.Unit, s.SlotCapacity, s.DurationMinutes, s.IsSample
+         s.Name, s.Description, s.PriceVnd, s.Unit, s.SlotCapacity, s.DurationMinutes, s.DepositPercent, s.IsSample
   FROM dbo.Services s
   JOIN dbo.Providers p ON p.ProviderId = s.ProviderId
   OUTER APPLY (
     SELECT COUNT(*) AS RatingCount,
            CASE WHEN COUNT(*) = 0 THEN NULL ELSE ROUND(AVG(CAST(r.Rating AS FLOAT)), 1) END AS RatingAvg
     FROM dbo.Reviews r
-    WHERE r.ProviderId = p.ProviderId
+    WHERE r.ProviderId = p.ProviderId AND r.HiddenAt IS NULL
   ) rv
   WHERE s.IsActive = 1 AND p.IsActive = 1`;
 
@@ -26,7 +26,7 @@ const mapService = (r) => r && ({
   providerRatingAvg: (r.ProviderIsSample || r.IsSample || !r.ProviderRatingCount) ? null : Number(r.ProviderRatingAvg),
   providerRatingCount: (r.ProviderIsSample || r.IsSample) ? 0 : (Number(r.ProviderRatingCount) || 0),
   name: r.Name, description: r.Description,
-  priceVnd: r.PriceVnd, unit: r.Unit, isSample: !!r.IsSample, slotCapacity: r.SlotCapacity, durationMinutes: r.DurationMinutes
+  priceVnd: r.PriceVnd, unit: r.Unit, isSample: !!r.IsSample, slotCapacity: r.SlotCapacity, durationMinutes: r.DurationMinutes, depositPercent: r.DepositPercent || 0
 });
 
 module.exports = (db) => ({
@@ -39,7 +39,7 @@ module.exports = (db) => ({
          SELECT COUNT(*) AS RatingCount,
                 CASE WHEN COUNT(*) = 0 THEN NULL ELSE ROUND(AVG(CAST(r.Rating AS FLOAT)), 1) END AS RatingAvg
          FROM dbo.Reviews r
-         WHERE r.ProviderId = p.ProviderId
+         WHERE r.ProviderId = p.ProviderId AND r.HiddenAt IS NULL
        ) rv
        WHERE p.IsActive = 1
        ORDER BY p.Name, p.ProviderId`,

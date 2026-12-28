@@ -76,6 +76,7 @@ const isAwaitingVet = ({ status, category, vetId }) => status === 'confirmed' &&
 const REASSIGN_NOTE = 'Bác sĩ đã báo vắng vào thời gian này';
 const REASSIGN_NOTES = {
   absence: REASSIGN_NOTE,
+  vet_disabled: 'Tài khoản bác sĩ đã bị khóa',
   license_expired: 'Chứng chỉ hành nghề của bác sĩ đã hết hạn vào thời điểm này'
 };
 
@@ -105,12 +106,21 @@ function LICENSE_EXPIRED_EXISTS_SQL(alias = 'b') {
  * SQL fragment (alias bảng lịch, tham số `@today`): lịch còn hiệu lực mà bác sĩ giữ chỗ đã báo vắng đúng ngày/giờ
  * HOẶC có CCHN hết hạn trước ngày hẹn. Tính động trong MỘT câu truy vấn (EXISTS), không N+1. `@today` NULL => luôn false.
  */
+/** Bác sĩ đang giữ chỗ đã bị khóa tài khoản. */
+function VET_DISABLED_EXISTS_SQL(alias = 'b') {
+  return `EXISTS (
+      SELECT 1 FROM dbo.Users vd
+      WHERE vd.UserId = ${HELD_VET_SQL(alias)}
+        AND vd.Status = 'disabled'
+    )`;
+}
+
 function NEEDS_REASSIGN_SQL(alias = 'b') {
   const p = alias ? `${alias}.` : '';
   return `(${p}Status IN ('pending','confirmed')
     AND ${p}BookingDate >= CAST(@today AS DATE)
     AND ${HELD_VET_SQL(alias)} IS NOT NULL
-    AND (${LICENSE_EXPIRED_EXISTS_SQL(alias)} OR ${ABSENCE_EXISTS_SQL(alias)}))`;
+    AND (${VET_DISABLED_EXISTS_SQL(alias)} OR ${LICENSE_EXPIRED_EXISTS_SQL(alias)} OR ${ABSENCE_EXISTS_SQL(alias)}))`;
 }
 
 function NEEDS_REASSIGN_REASON_SQL(alias = 'b') {
@@ -118,6 +128,7 @@ function NEEDS_REASSIGN_REASON_SQL(alias = 'b') {
   return `CASE
     WHEN ${p}Status IN ('pending','confirmed') AND ${p}BookingDate >= CAST(@today AS DATE) AND ${HELD_VET_SQL(alias)} IS NOT NULL THEN
       CASE
+        WHEN ${VET_DISABLED_EXISTS_SQL(alias)} THEN 'vet_disabled'
         WHEN ${LICENSE_EXPIRED_EXISTS_SQL(alias)} THEN 'license_expired'
         WHEN ${ABSENCE_EXISTS_SQL(alias)} THEN 'absence'
         ELSE NULL
@@ -159,9 +170,9 @@ const ETA_APPLY_SQL = `
     FROM dbo.Bookings o
     WHERE o.BookingDate = b.BookingDate AND o.BookingTime = b.BookingTime
       AND o.Status IN ('pending','confirmed','completed') AND o.BookingId <> b.BookingId
-      AND (o.CreatedAt < b.CreatedAt OR (o.CreatedAt = b.CreatedAt AND o.BookingId < b.BookingId))
+      AND (COALESCE(o.QueueEnteredAt,o.CreatedAt) < COALESCE(b.QueueEnteredAt,b.CreatedAt) OR (COALESCE(o.QueueEnteredAt,o.CreatedAt) = COALESCE(b.QueueEnteredAt,b.CreatedAt) AND o.BookingId < b.BookingId))
       AND (
-        (COALESCE(b.VetId, b.PreferredVetId) IS NOT NULL AND COALESCE(o.VetId, o.PreferredVetId) = COALESCE(b.VetId, b.PreferredVetId))
+        (COALESCE(b.VetId, b.PreferredVetId) IS NOT NULL AND COALESCE(o.VetId, o.PreferredVetId) = COALESCE(b.VetId, b.PreferredVetId) AND o.ProviderId=b.ProviderId)
         OR (COALESCE(b.VetId, b.PreferredVetId) IS NULL AND o.VetId IS NULL AND o.PreferredVetId IS NULL
             AND o.ProviderId = b.ProviderId AND o.ServiceId = b.ServiceId)
       )
@@ -169,10 +180,10 @@ const ETA_APPLY_SQL = `
 /** Cột ETA trong SELECT: null khi lịch không còn hiệu lực hoặc là lưu trú (hotel không tính phút). */
 const ETA_COLUMNS_SQL = `
   CASE WHEN b.Status IN ('pending','confirmed','completed')
-        AND NOT EXISTS (SELECT 1 FROM dbo.Services es WHERE es.ServiceId = b.ServiceId AND es.Category = 'hotel')
+        AND (COALESCE(b.VetId,b.PreferredVetId) IS NOT NULL OR EXISTS(SELECT 1 FROM dbo.Services es WHERE es.ServiceId=b.ServiceId AND es.Category<>'hotel' AND es.SlotCapacity=1))
        THEN eta.Ahead ELSE NULL END AS QueueAhead,
   CASE WHEN b.Status IN ('pending','confirmed','completed')
-        AND NOT EXISTS (SELECT 1 FROM dbo.Services es WHERE es.ServiceId = b.ServiceId AND es.Category = 'hotel')
+        AND (COALESCE(b.VetId,b.PreferredVetId) IS NOT NULL OR EXISTS(SELECT 1 FROM dbo.Services es WHERE es.ServiceId=b.ServiceId AND es.Category<>'hotel' AND es.SlotCapacity=1))
        THEN eta.Minutes ELSE NULL END AS QueueMinutes`;
 
 module.exports = {

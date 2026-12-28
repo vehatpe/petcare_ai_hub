@@ -929,3 +929,59 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 **DTO lịch hẹn** (khách `GET /bookings`, cơ sở `GET /provider/bookings`, bác sĩ `GET /vet/bookings`) thêm `durationMinutes`, `queueOrder` (thứ tự trong làn, từ 1) và `etaTime` (`'HH:mm'` ước tính, tính khi đọc, KHÔNG lưu; `null` khi lịch không còn hiệu lực hoặc là `hotel`). Làn = bác sĩ giữ chỗ nếu có, ngược lại dịch vụ + cơ sở; thứ tự = (`CreatedAt`, `BookingId`). `time` giữ nguyên là mốc khung. Nhắc hẹn (R4) thêm "Dự kiến có mặt khoảng HH:mm (ước tính)" khi có ETA.
 
 **Lịch vắng của bác sĩ:** số lịch bị ảnh hưởng vẫn đếm theo lịch (một khung có thể có nhiều lịch cùng bác sĩ); thông báo `schedule.absence_affected` gom theo khách và liệt kê mỗi mốc giờ một lần.
+
+## Thanh toán, phí phát sinh (migration 038, demo, không nối cổng thanh toán)
+
+| Method | Đường dẫn (dưới `/api/v1`) | Vai trò | Nội dung |
+| --- | --- | --- | --- |
+| GET | `/bookings/:id/payments` | customer, provider, admin | Tổng hợp: `totalVnd`, `paidVnd`, `charges`, `payments`, `pendingClaim` |
+| POST | `/bookings/:id/payments` | customer | `{ purpose: deposit\|full, reference? }`: báo đã chuyển khoản, trạng thái `pending` |
+| PATCH | `/bookings/:id/payments/:paymentId/decision` | provider | `{ decision: confirm\|reject, reason? }` |
+| POST | `/bookings/:id/payments/cash` | provider | `{ method?: cash\|transfer\|card, amountVnd?, reference?, note? }` |
+| POST | `/bookings/:id/payments/:paymentId/void` | provider | `{ reason }`: hủy phiếu thu ghi nhầm |
+| PATCH | `/bookings/:id/payments/:paymentId/refunded` | provider, admin | `{ method?, reference? }`: xác nhận đã hoàn |
+| POST | `/bookings/:id/charges` | provider | `{ category, description, quantity?, unitPriceVnd }` |
+| POST | `/bookings/:id/charges/:chargeId/void` | provider | `{ reason }` |
+
+- Chỉ khoản `confirmed` được tính là đã nhận. Khoản hoàn được lập ở trạng thái `pending` (chờ hoàn).
+- Phí chỉ thêm cho lịch `confirmed`/`completed`, từ ngày hẹn, trước khi phát hành phiếu thanh toán.
+- `GET /bookings/:id/records` trả thêm `history` (bản đơn thuốc, xét nghiệm trước khi sửa).
+- Tiêm chủng và chỉ số do bác sĩ ghi: khóa sau 7 ngày kể từ ngày khám của lịch đã hoàn tất; ngày tiêm không được trước ngày khám.
+
+### Bổ sung: chuyển chi nhánh và cơ sở bị khóa
+- Đổi/chuyển lịch đã xác nhận trong vòng 24 giờ: tiền cọc giữ đúng số ban đầu (không vượt giá mới).
+- Đối chiếu, hoàn, hủy phiếu chỉ do chi nhánh đã thu; chi nhánh đó vẫn gọi được `GET /bookings/:id/payments` (`formerBranch: true`).
+- Admin được `PATCH .../decision` khi cơ sở đã thu bị khóa.
+- `GET /provider/money-tasks`, `GET /admin/money-tasks`: khoản chờ đối chiếu hoặc chờ hoàn.
+- Thông báo mới: `booking.payment_claimed` (cơ sở), `booking.refund_done` (khách).
+
+## Chuyển tiền thu hộ giữa chi nhánh (migration 039)
+- `GET /provider/settlements?from=&to=`: `payableVnd`, `receivableVnd`, `inTransitOutVnd`, `collectedVnd`, `transferredOutVnd`, `transferredInVnd`, `heldVnd`, `items`, `moved`.
+- `PATCH /provider/settlements/:id/send` `{ method, reference?, amountVnd? }` (chỉ bên gửi); `.../receive`, `.../not-received` `{ reason }` (chỉ bên nhận). Không phải bên liên quan: 404.
+- `GET /bookings/:id/transfer-quote?serviceId=&units=` (khách).
+- Phiếu chỉ lập cho lịch hoàn tất. Số tiền = min(tiền bên thu hộ đang giữ, phần bên làm còn thiếu), chia lần lượt khi có nhiều bên thu hộ.
+- Chỉ phiếu `received` làm đổi `heldVnd`.
+
+## Liên kết chi nhánh (migration 040)
+- `GET /provider/chain`; `POST /provider/chain/requests` `{ parentProviderId }`; `PATCH /provider/chain/requests/:id` `{ decision: approve|reject|cancel, reason? }`.
+- `DELETE /provider/chain/branches/:id` (cơ sở cha). `GET /provider/chain/report?from=&to=` (cơ sở cha, chỉ xem).
+- `PATCH /admin/providers/:id/parent` chỉ còn nhận `parentProviderId: null` (gỡ); giá trị khác trả 403.
+- Gỡ bị chặn (409) khi còn phiếu chưa đóng (`chain_open_slips`) hoặc lịch đã chuyển đang hoạt động (`chain_active_transfers`).
+- Phiếu quá 7 ngày chưa đóng: đánh dấu trong báo cáo và nhắc một lần (tác vụ `overdueTransfers`).
+
+## Rời chuỗi (migration 041)
+- `POST /provider/chain/leave` (chi nhánh); cơ sở cha duyệt/từ chối qua `PATCH /provider/chain/requests/:id`.
+- `GET /admin/chain/overdue-leaves`: yêu cầu rời chuỗi quá 7 ngày chưa trả lời.
+- Thông báo `chain.requested|approved|rejected|removed`, mở `provider-dashboard.html#providerChain`.
+- Đối soát trả thêm `balanceVnd` (số dư lũy kế đến ngày `to`); `heldVnd` hiển thị là "Chênh lệch dòng tiền trong kỳ".
+
+## Tiếp đón, tại quầy, đổi giờ, khiếu nại, đánh giá (migration 042–045)
+- `POST|DELETE /bookings/:id/check-in`. Cấu hình `BOOKING_REQUIRE_CHECKIN` (mặc định `true`).
+- Quá giờ chưa check-in: nhắc ở 2, 24, 48 giờ (48 giờ báo Admin), hủy ở 72 giờ (`cancelledBy = system`, hoàn đủ).
+- `POST /bookings/:id/proposals` (cơ sở); `PATCH /proposals/:id` `{ accept }` (khách). `POST /vet/bookings/:id/swap` `{ reason }`.
+- `POST /provider/counter/lookup|customers|bookings`; `GET /provider/source-report`.
+- `POST /bookings/:id/complaints`; `GET /complaints`; `PATCH /complaints/:id` `{ action: reply|accept|escalate|resolve }`.
+- `GET /provider/review-replies`; `POST /provider/reviews/:id/reply`; `GET /admin/reviews`; `POST /admin/reviews/:id/hide`.
+- `POST /bookings/:id/charges` thêm `consent: in_person|phone` (trừ giảm giá).
+
+- Đề xuất đổi giờ tự đóng khi lịch được đổi, chuyển chi nhánh, hủy, hoàn tất hoặc ghi vắng mặt. Không trả lời đến giờ cũ: đề xuất `expired`, lịch giữ nguyên, báo cơ sở.

@@ -9,6 +9,9 @@ const crypto = require('node:crypto');
 const ROOT = path.resolve(__dirname, '../..');
 
 const EXPECTED_HASHES = {
+  'database/migrations/035_Payments_Deposits.sql': '7d897fc4704713ea04c181418ad78471922ca9991c8ee50b614ebd8f380e7277',
+  'database/migrations/036_Clinical_Documents.sql': '77fec85724b204902f3ef3676a3b15b0df7b7db2532a248dee42fb5fcbaa0616',
+  'database/migrations/037_Invoice_Issue.sql': '5073ead6256d25242c6c2da793eb54970a20711059b6cee2755120bdc50c9ac4',
   'database/scripts/001_Create_Schema.sql': '563870c7c804c4c6822311a6d4c7cc9f628aebf3c024f6d7b12a43c7c68bab09',
   'database/scripts/002_Create_AI_Knowledge.sql': '68702cd78dedff38ff24228b658c8d5ace3297a2f629e278440c3773dda0327e',
   'database/migrations/003_Expand_Pet_Species_And_Weight.sql': '62a0e0482428cca9abfa63e0f4506bb8e2f83845c9c8dfdf9920cfb397e3a908',

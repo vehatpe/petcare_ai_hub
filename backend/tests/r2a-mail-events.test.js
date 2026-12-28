@@ -166,6 +166,7 @@ test('không gửi email cho khách đã bị khóa hoặc không có email; ho�
   assert.equal(w.mailer.sent.length, 0);
   w.state.users.find((u) => u.email === 'khach-dat-lich@example.com').status = 'active';
   w.app.clock.current = new Date('2026-06-15T09:30:00Z'); // 17:00 giờ VN: lịch 14:00 đã qua
+  w.app.testHelpers.addClinicalRecord(id1);
   assert.equal((await w.provCall('PATCH', `/bookings/${id1}/complete`)).status, 200);
   await flush();
   assert.equal(w.mailer.sent.length, 0);

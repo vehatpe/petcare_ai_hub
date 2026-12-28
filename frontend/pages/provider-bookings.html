@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="../css/animations.css">
   <link rel="stylesheet" href="../css/pages.css">
   <link rel="stylesheet" href="../css/dashboard.css">
+  <link rel="stylesheet" href="../css/booking-docs.css">
   <script src="../js/components/motion.js" defer></script>
 </head>
 <body data-page-auth="provider">
@@ -56,6 +57,7 @@
           <div class="page-head-actions">
             <button type="button" class="btn btn-outline btn-sm" id="quickNeedsReassignBtn" data-action="filter-needs-reassign">Cần điều phối</button>
             <button type="button" class="btn btn-outline btn-sm" id="quickAwaitingVetBtn" data-action="filter-awaiting-vet">Chưa có bác sĩ</button>
+            <button type="button" class="btn btn-outline btn-sm" id="quickUnpaidBtn" aria-pressed="false">Cần xử lý tiền</button>
             <button type="button" class="btn btn-outline btn-sm" id="quickAwaitingCloseBtn" data-action="filter-awaiting-close">Chờ hoàn tất</button>
             <button type="button" class="btn btn-outline btn-sm" id="refreshBookingsBtn">Làm mới</button>
           </div>
@@ -66,6 +68,10 @@
     <section class="section">
       <div class="container">
         <div id="providerLockBanner" class="form-alert form-alert-error" hidden></div>
+
+        <div id="careCounter" data-care-slot></div>
+        <div id="careComplaints" data-care-slot></div>
+        <div id="moneyTasks" class="bdocs-tasks" hidden></div>
 
         <div id="bookingSummaryStrip" class="today-strip" aria-label="Thống kê lịch hẹn"></div>
 
@@ -154,6 +160,8 @@
   <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/services/pet.service.js"></script>
+  <script src="../js/components/booking-docs.js"></script>
   <script src="../js/pages/provider-bookings.js"></script>
+  <script src="../js/components/care-panel.js"></script>
 </body>
 </html>

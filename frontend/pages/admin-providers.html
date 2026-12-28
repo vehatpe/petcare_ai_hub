@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="../css/pages.css">
   <link rel="stylesheet" href="../css/dashboard.css">
   <script src="../js/components/motion.js" defer></script>
+  <link rel="stylesheet" href="../css/booking-docs.css">
 </head>
 <body data-page-auth="admin">
 
@@ -46,7 +47,7 @@
     <section class="page-header-banner">
       <div class="container">
         <h1 class="page-title">Chuỗi chi nhánh</h1>
-        <p class="page-subtitle">Gán, đổi hoặc gỡ cơ sở khỏi chuỗi. Chuỗi tối đa 2 cấp; cơ sở mẫu không tham gia chuỗi.</p>
+        <p class="page-subtitle">Xem và gỡ liên kết chi nhánh. Chi nhánh gửi yêu cầu, cơ sở cha duyệt; chuỗi tối đa 2 cấp.</p>
       </div>
     </section>
 
@@ -71,6 +72,7 @@
           </div>
         </div>
 
+        <div id="adminLeaveRequests" class="bdocs-tasks" hidden></div>
         <div id="chainRoot">
           <div id="chainList"></div>
           <div id="chainPager"></div>
@@ -129,5 +131,6 @@
   <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/admin-providers.js"></script>
+  <script src="../js/components/chain-leave-alerts.js"></script>
 </body>
 </html>

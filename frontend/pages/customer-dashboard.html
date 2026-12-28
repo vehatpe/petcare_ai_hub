@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="../css/animations.css">
   <link rel="stylesheet" href="../css/pages.css">
   <link rel="stylesheet" href="../css/dashboard.css">
+  <link rel="stylesheet" href="../css/booking-docs.css">
   <script src="../js/components/motion.js" defer></script>
 </head>
 <body data-page-auth="customer">
@@ -68,7 +69,8 @@
             <h2 id="bookingsHeading">Lịch hẹn</h2>
             <a href="booking.html" class="btn btn-outline btn-sm" id="newBookingBtn" hidden>Đặt lịch mới</a>
           </div>
-          <div id="bookingList"></div>
+          <div id="careComplaints" data-care-slot></div>
+        <div id="bookingList"></div>
         </section>
       </div>
     </div>
@@ -141,7 +143,9 @@
   <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/config/time-slots.js"></script>
+  <script src="../js/components/booking-docs.js"></script>
   <script src="../js/pages/booking-transfer-panel.js"></script>
   <script src="../js/pages/dashboard-customer.js"></script>
+  <script src="../js/components/care-panel.js"></script>
 </body>
 </html>

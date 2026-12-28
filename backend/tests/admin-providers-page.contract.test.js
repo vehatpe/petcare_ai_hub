@@ -96,10 +96,8 @@ test('B3b admin-providers page contract (b–h)', async (t) => {
     return html.slice(start, next < 0 ? html.length : next);
   };
   const count = (html, needle) => html.split(needle).length - 1;
-  const patchApp = (id, parentProviderId) => app.call('PATCH', `/admin/providers/${id}/parent`, { token: admin.token, body: { parentProviderId } });
   const dialogOf = (page, n = 0) => page.dialogs[n];
   const pressDialog = (page, n, act) => { const d = dialogOf(page, n); d.fire('click', { target: d.querySelector(`[data-act="${act}"]`) }); };
-  const pick = (page, value) => page.fire(ROOT, 'change', { dataset: { action: 'pick-parent' }, value });
 
   const chainRows = () => [
     { id: 'r1', name: 'Chuỗi Một' },
@@ -127,12 +125,12 @@ test('B3b admin-providers page contract (b–h)', async (t) => {
 
     const b1 = rowOf(html, 'b1');
     assert.ok(b1.includes('Chi nhánh của Chuỗi Một'), b1);
-    assert.ok(b1.includes('Gỡ khỏi chuỗi') && b1.includes('Đổi chuỗi'));
+    assert.ok(b1.includes('Gỡ khỏi chuỗi') && !b1.includes('Đổi chuỗi'));
     assert.ok(!b1.includes('assign-chain'));
     assert.ok(rowOf(html, 'b2').includes('Tạm khóa'));
 
     const s1 = rowOf(html, 's1');
-    assert.ok(s1.includes('Độc lập') && s1.includes('Gán vào chuỗi'));
+    assert.ok(s1.includes('Độc lập') && !s1.includes('Gán vào chuỗi'), 'admin không còn gán');
     assert.ok(!s1.includes('toggle-branches'));
 
     const sm = rowOf(html, 'sm');
@@ -153,78 +151,6 @@ test('B3b admin-providers page contract (b–h)', async (t) => {
     await page.settle(50);
     assert.ok(!rowOf(page.el(LIST).innerHTML, 'r1').includes('chain-branches'), 'thu gọn');
     assert.equal(page.getCalls('GET', '/admin/providers/r1/branches').length, 1);
-  });
-
-  // ---------- (c) gán ----------
-  await t.test('(c) gán: chọn cha → ĐÚNG MỘT PATCH {parentProviderId}; Toast; tải lại GIỮ bộ lọc; options loại chính nó/cơ sở mẫu', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.el('chainFilter').value = 'standalone';
-    page.el('chainFilter').fire('change');
-    await page.settle();
-    assert.ok(listCalls(page).pop().url.includes('chain=standalone'));
-
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    const optCall = listCalls(page).pop();
-    assert.ok(optCall.url.includes('chain=root') && optCall.url.includes('limit=50'), optCall.url);
-    const html = page.el(LIST).innerHTML;
-    assert.ok(html.includes('chain-editor'));
-    assert.ok(html.includes('<option value="r1"') && html.includes('<option value="s2"'));
-    assert.ok(!html.includes('<option value="s1"'), 'loại chính nó');
-    assert.ok(!html.includes('<option value="sm"'), 'loại cơ sở mẫu');
-    assert.ok(!html.includes('<option value="b1"'), 'chi nhánh không phải ứng viên cha');
-
-    // chưa chọn → không gọi API
-    page.click(ROOT, 'save-parent');
-    await page.settle(50);
-    assert.equal(page.getCalls('PATCH').length, 0);
-    assert.ok(page.el(LIST).innerHTML.includes('Vui lòng chọn cơ sở chuỗi cha'));
-
-    pick(page, 'r1');
-    page.click(ROOT, 'save-parent');
-    page.click(ROOT, 'save-parent'); // bấm đúp
-    await page.settle();
-    const patches = page.getCalls('PATCH', '/admin/providers/s1/parent');
-    assert.equal(patches.length, 1);
-    assert.deepEqual(patches[0].body, { parentProviderId: 'r1' });
-    assert.ok(page.toastTitles().includes('Đã cập nhật chuỗi'));
-    const after = listCalls(page).pop().url;
-    assert.ok(after.includes('chain=standalone'), `giữ bộ lọc: ${after}`);
-    const html2 = page.el(LIST).innerHTML;
-    assert.ok(!html2.includes('Độc Lập Một'), 's1 đã là chi nhánh nên rời bộ lọc Độc lập');
-    assert.ok(!html2.includes('chain-editor'), 'đóng hàng soạn thảo');
-    assert.equal(state.providers.find((p) => p.id === 's1').parentProviderId, 'r1');
-  });
-
-  await t.test('(c2) Đổi chuỗi: options loại cha hiện tại; PATCH body cha mới', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.click(ROOT, 'change-chain', { providerId: 'b1' });
-    await page.settle();
-    const html = page.el(LIST).innerHTML;
-    assert.ok(html.includes('<option value="s1"') && html.includes('<option value="s2"'));
-    assert.ok(!html.includes('<option value="r1"'), 'loại cha hiện tại');
-    assert.ok(!html.includes('<option value="b1"'));
-    pick(page, 's2');
-    page.click(ROOT, 'save-parent');
-    await page.settle();
-    const patches = page.getCalls('PATCH', '/admin/providers/b1/parent');
-    assert.equal(patches.length, 1);
-    assert.deepEqual(patches[0].body, { parentProviderId: 's2' });
-    assert.equal(state.providers.find((p) => p.id === 'b1').parentProviderId, 's2');
-  });
-
-  await t.test('(c3) Hủy hàng soạn thảo: 0 lệnh PATCH', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    assert.ok(page.el(LIST).innerHTML.includes('chain-editor'));
-    page.click(ROOT, 'cancel-edit');
-    await page.settle(50);
-    assert.ok(!page.el(LIST).innerHTML.includes('chain-editor'));
-    assert.equal(page.getCalls('PATCH').length, 0);
   });
 
   // ---------- (d) gỡ ----------
@@ -271,82 +197,6 @@ test('B3b admin-providers page contract (b–h)', async (t) => {
     assert.ok(r1.includes('Nhánh Một') && !r1.includes('Nhánh Hai'), 'danh sách chi nhánh tải lại');
   });
 
-  // ---------- (e) lỗi server ----------
-  await t.test('(e) 409 chain_depth: hiện thông điệp server, không đóng hàng soạn thảo', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    pick(page, 's2');
-    assert.equal((await patchApp('s2', 'r1')).status, 200); // s2 thành chi nhánh sau khi trang đã nạp
-    page.click(ROOT, 'save-parent');
-    await page.settle();
-    assert.equal(page.getCalls('PATCH', '/admin/providers/s1/parent').length, 1);
-    const html = page.el(LIST).innerHTML;
-    assert.ok(html.includes('Chuỗi chi nhánh chỉ hỗ trợ tối đa 2 cấp.'), html);
-    assert.ok(html.includes('chain-editor'), 'giữ hàng soạn thảo');
-    assert.equal(state.providers.find((p) => p.id === 's1').parentProviderId || null, null);
-  });
-
-  await t.test('(e2) 409 chain_has_branches', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    pick(page, 'r1');
-    assert.equal((await patchApp('s2', 's1')).status, 200); // s1 có chi nhánh sau khi trang đã nạp
-    page.click(ROOT, 'save-parent');
-    await page.settle();
-    const html = page.el(LIST).innerHTML;
-    assert.ok(html.includes('Cơ sở đang có chi nhánh con, không thể trở thành chi nhánh của cơ sở khác.'), html);
-    assert.ok(html.includes('chain-editor'));
-  });
-
-  await t.test('(e3) 409 sample_provider', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    pick(page, 'r1');
-    state.providers.find((p) => p.id === 'r1').isSample = true;
-    page.click(ROOT, 'save-parent');
-    await page.settle();
-    const html = page.el(LIST).innerHTML;
-    assert.ok(html.includes('Cơ sở mẫu không tham gia chuỗi chi nhánh.'), html);
-    assert.ok(html.includes('chain-editor'));
-  });
-
-  await t.test('(e4) 422 errors.parentProviderId gắn vào ô chọn, không đóng hàng soạn thảo', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    pick(page, 's2');
-    state.providers.splice(state.providers.findIndex((p) => p.id === 's2'), 1); // cha biến mất
-    page.click(ROOT, 'save-parent');
-    await page.settle();
-    const html = page.el(LIST).innerHTML;
-    assert.ok(/class="chain-field-error"[^>]*>Cơ sở cha không tồn tại\./.test(html), html);
-    assert.ok(html.includes('aria-invalid="true"'));
-    assert.ok(html.includes('chain-editor'));
-  });
-
-  await t.test('(e5) 404 (cơ sở không còn): Toast thông điệp + tải lại danh sách', async () => {
-    reset(chainRows());
-    const page = await open();
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    pick(page, 'r1');
-    state.providers.splice(state.providers.findIndex((p) => p.id === 's1'), 1);
-    const before = listCalls(page).length;
-    page.click(ROOT, 'save-parent');
-    await page.settle();
-    assert.ok(page.toastMessages().includes('Không tìm thấy cơ sở.') || page.toastTitles().includes('Không tìm thấy cơ sở.'));
-    assert.equal(listCalls(page).length, before + 1, 'tải lại danh sách');
-    const html = page.el(LIST).innerHTML;
-    assert.ok(!html.includes('Độc Lập Một') && !html.includes('chain-editor'));
-  });
-
   // ---------- (f) bộ lọc, tìm kiếm, phân trang ----------
   await t.test('(f) q và chain gửi đúng query; về trang 1', async () => {
     reset(chainRows());
@@ -382,36 +232,15 @@ test('B3b admin-providers page contract (b–h)', async (t) => {
     assert.ok(listCalls(page).pop().url.includes('page=2'));
     assert.equal(count(page.el(LIST).innerHTML, '<li class="chain-row"'), 1);
 
-    page.click(ROOT, 'assign-chain', { providerId: 'cs-21' });
-    await page.settle();
-    pick(page, 'cs-01');
-    page.click(ROOT, 'save-parent');
+    state.providers.splice(state.providers.findIndex((p) => p.id === 'cs-21'), 1);
+    page.el('chainRefresh').fire('click');
     await page.settle();
     const urls = listCalls(page).map((c) => c.url);
     const tail = urls.slice(-2);
     assert.ok(tail[0].includes('page=2') && tail[1].includes('page=1'), tail.join('\n'));
-    assert.equal(count(page.el(LIST).innerHTML, '<li class="chain-row"'), 19);
     assert.equal(page.el('chainPager').innerHTML, '');
-    assert.equal(page.el('chainTotal').textContent, '19');
   });
 
-  await t.test('(f3) nhiều hơn một trang cha → ô lọc trong hàng soạn thảo gọi lại API qua q', async () => {
-    const rows = [];
-    for (let i = 1; i <= 55; i += 1) rows.push({ id: `cs-${String(i).padStart(2, '0')}`, name: `Cơ sở ${String(i).padStart(2, '0')}` });
-    reset(rows);
-    const page = await open();
-    page.click(ROOT, 'assign-chain', { providerId: 'cs-01' });
-    await page.settle();
-    assert.ok(page.el(LIST).innerHTML.includes('id="chainEditorSearch"'));
-    assert.equal(count(page.el(LIST).innerHTML, '<option value="cs-'), 49, '50 dòng trừ chính nó');
-    page.fire(ROOT, 'input', { dataset: { action: 'editor-search' }, value: 'cs-07' });
-    await page.settle(450);
-    const last = listCalls(page).pop().url;
-    assert.ok(last.includes('chain=root') && last.includes('q=cs-07'), last);
-    assert.ok(page.el(LIST).innerHTML.includes('<option value="cs-07"'));
-  });
-
-  // ---------- (g) lỗi mạng / trống / vai trò sai ----------
   await t.test('(g) lỗi mạng → "Thử lại" rồi tải được; trống; vai trò sai → 0 lệnh gọi API', async () => {
     reset(chainRows());
     let fail = true;
@@ -446,7 +275,7 @@ test('B3b admin-providers page contract (b–h)', async (t) => {
   });
 
   // ---------- (h) XSS ----------
-  await t.test('(h) XSS: tên cơ sở hiện thành chữ ở danh sách, <option> và danh sách chi nhánh', async () => {
+  await t.test('(h) XSS: tên cơ sở hiện thành chữ ở danh sách và danh sách chi nhánh', async () => {
     reset([
       { id: 'r1', name: XSS },
       { id: 'b1', name: `${XSS} nhánh`, parentProviderId: 'r1' },
@@ -458,13 +287,6 @@ test('B3b admin-providers page contract (b–h)', async (t) => {
     assert.ok(!html.includes('<img src=x'), 'không có thẻ img thô');
     assert.ok(rowOf(html, 'b1').includes(`Chi nhánh của ${XSS_ESCAPED}`));
 
-    page.click(ROOT, 'assign-chain', { providerId: 's1' });
-    await page.settle();
-    html = page.el(LIST).innerHTML;
-    assert.ok(html.includes(`<option value="r1">${XSS_ESCAPED}`), 'option');
-    assert.ok(!html.includes('<img src=x'));
-
-    page.click(ROOT, 'cancel-edit');
     page.click(ROOT, 'toggle-branches', { providerId: 'r1' });
     await page.settle();
     html = page.el(LIST).innerHTML;

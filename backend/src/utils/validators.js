@@ -330,6 +330,33 @@ function validatePet(input, today) {
   };
 }
 
+function parseTemperature(raw, errors) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 30 || n > 45) {
+    errors.temperatureC = 'Nhiệt độ hợp lệ từ 30 đến 45 °C.';
+    return null;
+  }
+  return Math.round(n * 100) / 100;
+}
+
+function validateVitals(input, today) {
+  const errors = {};
+  const hasWeight = input.weightKg !== undefined && input.weightKg !== null && input.weightKg !== '';
+  const hasTemp = input.temperatureC !== undefined && input.temperatureC !== null && input.temperatureC !== '';
+  if (!hasWeight && !hasTemp) {
+    errors.weightKg = 'Vui lòng nhập ít nhất cân nặng hoặc nhiệt độ.';
+  }
+  const weightKg = hasWeight ? parseWeight(input.weightKg, errors) : null;
+  const temperatureC = hasTemp ? parseTemperature(input.temperatureC, errors) : null;
+  let measuredOn = today;
+  if (input.measuredOn !== undefined && input.measuredOn !== null && input.measuredOn !== '') {
+    measuredOn = str(input.measuredOn);
+    if (!isValidYmd(measuredOn)) errors.measuredOn = 'Ngày đo chưa hợp lệ.';
+    else if (measuredOn > today) errors.measuredOn = 'Ngày đo không thể ở tương lai.';
+  }
+  return { errors, value: { weightKg, temperatureC, measuredOn } };
+}
+
 function validateWeight(input, today) {
   const errors = {};
   if (input.weightKg === undefined || input.weightKg === null || input.weightKg === '') errors.weightKg = 'Vui lòng nhập cân nặng.';
@@ -430,7 +457,7 @@ function validateHealthDeclaration(input, category) {
   return { errors, value: { healthDeclaration: true, healthNotes } };
 }
 
-function validateBooking(input, now) {
+function validateBooking(input, now, maxAdvanceDays = 90) {
   const errors = {};
   const petId = str(input.petId);
   if (!isUuid(petId)) errors.petId = 'Vui lòng chọn thú cưng.';
@@ -439,6 +466,7 @@ function validateBooking(input, now) {
   const date = str(input.date);
   if (!isValidYmd(date)) errors.date = 'Vui lòng chọn ngày hẹn hợp lệ.';
   else if (date < now.date) errors.date = 'Không thể đặt lịch cho ngày đã qua.';
+  else if (date > addDays(now.date, maxAdvanceDays)) errors.date = `Chỉ được đặt lịch trước tối đa ${maxAdvanceDays} ngày.`;
   const time = str(input.time);
   if (!TIME_SLOTS.includes(time)) errors.time = 'Vui lòng chọn một khung giờ có sẵn.';
   else if (!errors.date && date === now.date && time <= now.time) errors.time = 'Khung giờ này đã qua. Vui lòng chọn giờ khác.';
@@ -571,6 +599,14 @@ function validateServiceInput(input = {}, isUpdate = false) {
     value.slotCapacity = 3;
   }
 
+  // depositPercent: % đặt cọc, số nguyên 0-100 (thiếu khi tạo → 0).
+  if (input.depositPercent !== undefined) {
+    const pct = Number(input.depositPercent);
+    if (!Number.isInteger(pct) || pct < 0 || pct > 100 || input.depositPercent === null || input.depositPercent === '') {
+      errors.depositPercent = 'Tỷ lệ đặt cọc phải là số nguyên từ 0 đến 100.';
+    } else value.depositPercent = pct;
+  }
+
   // durationMinutes (SLOT-A): số nguyên 5-90, bội của 5; thiếu khi tạo → 30. Hotel không dùng nhưng vẫn lưu.
   if (input.durationMinutes !== undefined) {
     const rawDur = typeof input.durationMinutes === 'string' ? Number(input.durationMinutes.trim() === '' ? NaN : input.durationMinutes) : Number(input.durationMinutes);
@@ -591,7 +627,7 @@ function validateServiceInput(input = {}, isUpdate = false) {
 
 module.exports = {
   EMAIL_RE, TIME_SLOTS, PROVIDER_TYPES, isUuid, normalizePhone, parseLegalInfo, parseLegalField, validateRegister, validateProfileUpdate, validateVetInput, validateChangePassword, validateResetPassword, validatePet,
-  validateWeight, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
+  validateWeight, validateVitals, validateVaccination, validateMedicalRecord, validateBooking, validateHealthDeclaration, checkNextVisitRange,
   HEALTH_CATEGORIES, NEXT_VISIT_MAX_DAYS,
   SERVICE_CATEGORIES, SERVICE_LIMITS, getServiceOptions, validateServiceInput
 };

@@ -268,3 +268,25 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 ### Migration 023: Đặt lại mật khẩu (`Password_Resets`)
 
 `migrations/023_Password_Resets.sql` (chạy lại được, mỗi lệnh DDL một batch `GO`): bảng `dbo.Password_Resets` lưu **chỉ SHA-256 của token** (dùng một lần, hạn 30 phút), `FK_Password_Resets_Users` **ON DELETE CASCADE** (xóa tài khoản thì yêu cầu đi theo, dọn dữ liệu thử không cần xóa trước), `UX_Password_Resets_TokenHash` unique, `IX_Password_Resets_User (UserId, CreatedAt DESC)` cho bộ đếm 3 yêu cầu/giờ. Chưa chạy trên SQL Server thật trong phiên viết (chờ `migrate.js` và `smoke-password-reset.js`).
+
+### 031–032 — Giai đoạn 2–3
+
+- **031_Booking_Stay_And_Reschedule.sql:** cột ngày trả lưu trú nullable (giữ nguyên dữ liệu cũ), kiểm 1–30 đêm, chỉ mục theo dịch vụ, cột QueueEnteredAt cho thứ tự sau đổi lịch. Thay constraint nhật ký chuyển để chấp nhận cùng cơ sở nếu ngày/giờ thay đổi. Không reset database.
+- **032_Clinical_Vaccination_Booking.sql:** liên kết Vaccinations.BookingId với Bookings, chỉ nguồn clinic được liên kết, chống ghi trùng cùng lịch/tên vắc-xin/ngày. Dữ liệu cũ giữ null.
+- Sao lưu DB trước khi migrate và chạy theo trình tự. Đọc GIAI_DOAN_2_3.md ở thư mục gốc để kiểm thử nghiệp vụ mới.
+
+### 038_Payment_Workflow.sql
+- `Booking_Payments`: thêm `Status`, `ProviderId` (chi nhánh đã thu), `Reference`, `Note`, `StatusReason`, `DecidedAt`, `DecidedByUserId`; phương thức thêm `transfer`, `card`. Bỏ `UX_Payments_OneRefund`, thêm `UX_Payments_OnePendingClaim`.
+- `Bookings.DepositForfeitLocked`; bảng mới `Booking_Charges`, `Record_Revisions`.
+
+### 039_Branch_Transfers.sql
+- Bảng `Branch_Transfers`: phiếu chuyển tiền thu hộ giữa chi nhánh (`pending|sent|received|cancelled`), một phiếu chờ cho mỗi (lịch, bên gửi, bên nhận).
+
+### 040_Chain_Requests.sql
+- Bảng `Chain_Requests`: chi nhánh xin liên kết, cơ sở cha duyệt. Không đổi liên kết đang có.
+
+### 041_Chain_Leave_Requests.sql
+- `Chain_Requests.Kind`: `join` | `leave`.
+
+### 042–045
+- 042 check-in (lịch đã xác nhận từ trước được miễn). 043 `Bookings.Source`. 044 `Reschedule_Proposals`. 045 `Complaints`, `Booking_Charges.Consent`, phản hồi/ẩn `Reviews`.

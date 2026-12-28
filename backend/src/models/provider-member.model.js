@@ -1,5 +1,6 @@
 'use strict';
 const { T, lc, iso } = require('./db');
+const { CHARGES_SQL } = require('./money-sql');
 const { AWAITING_CLOSE_SQL } = require('./booking.model');
 const { NEEDS_REASSIGN_SQL } = require('../utils/vet-availability');
 const { buildMeta } = require('../utils/pagination');
@@ -169,6 +170,40 @@ module.exports = (db) => ({
     };
   },
 
+  async getRevenue(providerId, { fromDate, toDate }, runner = db) {
+    const rows = await runner.query(
+      `SELECT CONVERT(CHAR(10), BookingDate, 23) AS RevenueDate,
+              COUNT(*) AS CompletedCount,
+              COALESCE(SUM(t.Total), 0) AS RevenueVnd
+       FROM dbo.Bookings
+       CROSS APPLY (SELECT CAST(Bookings.PriceVnd + ${CHARGES_SQL('Bookings')} AS BIGINT) AS Total) t
+       WHERE ProviderId = @id
+         AND Status = 'completed'
+         AND BookingDate >= CAST(@fromDate AS DATE)
+         AND BookingDate <= CAST(@toDate AS DATE)
+       GROUP BY BookingDate
+       ORDER BY BookingDate`,
+      { id: [T.vstr(50), providerId], fromDate: [T.ymd, fromDate], toDate: [T.ymd, toDate] }
+    );
+    const [all] = await runner.query(
+      `SELECT COUNT(*) AS CompletedCount,
+              COALESCE(SUM(t.Total), 0) AS RevenueVnd
+       FROM dbo.Bookings
+       CROSS APPLY (SELECT CAST(Bookings.PriceVnd + ${CHARGES_SQL('Bookings')} AS BIGINT) AS Total) t
+       WHERE ProviderId = @id AND Status = 'completed'`,
+      { id: [T.vstr(50), providerId] }
+    );
+    return {
+      daily: rows.map((r) => ({
+        date: r.RevenueDate,
+        completedCount: Number(r.CompletedCount || 0),
+        revenueVnd: Number(r.RevenueVnd || 0)
+      })),
+      allTimeCompletedCount: Number(all?.CompletedCount || 0),
+      allTimeRevenueVnd: Number(all?.RevenueVnd || 0)
+    };
+  },
+
   async listServiceCategories(providerId, runner = db) {
     const rows = await runner.query(
       `SELECT Category, MAX(CategoryLabel) AS CategoryLabel, COUNT(*) AS Cnt
@@ -264,7 +299,7 @@ module.exports = (db) => ({
     const total = countRow ? countRow.total : 0;
 
     const dataSql = `
-      SELECT ServiceId, ProviderId, Category, CategoryLabel, Name, Description, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive, IsSample, CreatedAt
+      SELECT ServiceId, ProviderId, Category, CategoryLabel, Name, Description, PriceVnd, Unit, SlotCapacity, DurationMinutes, DepositPercent, IsActive, IsSample, CreatedAt
       FROM dbo.Services
       WHERE ProviderId = @providerId
       ORDER BY CreatedAt DESC, ServiceId ASC
@@ -282,6 +317,7 @@ module.exports = (db) => ({
         priceVnd: r.PriceVnd,
         unit: r.Unit,
         slotCapacity: r.SlotCapacity,
+        depositPercent: r.DepositPercent || 0,
         durationMinutes: r.DurationMinutes,
         isActive: Boolean(r.IsActive),
         isSample: Boolean(r.IsSample),
@@ -301,7 +337,7 @@ module.exports = (db) => ({
 
   async getServiceForUpdate(tx, serviceId) {
     const rows = await tx.query(
-      `SELECT ServiceId, ProviderId, Category, CategoryLabel, Name, Description, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive, IsSample, CreatedAt
+      `SELECT ServiceId, ProviderId, Category, CategoryLabel, Name, Description, PriceVnd, Unit, SlotCapacity, DurationMinutes, DepositPercent, IsActive, IsSample, CreatedAt
        FROM dbo.Services WITH (UPDLOCK, HOLDLOCK)
        WHERE ServiceId = @id`,
       { id: [T.vstr(50), serviceId] }
@@ -318,6 +354,7 @@ module.exports = (db) => ({
       priceVnd: r.PriceVnd,
       unit: r.Unit,
       slotCapacity: r.SlotCapacity,
+      depositPercent: r.DepositPercent || 0,
         durationMinutes: r.DurationMinutes,
       isActive: Boolean(r.IsActive),
       isSample: Boolean(r.IsSample),
@@ -350,8 +387,8 @@ module.exports = (db) => ({
 
   async createService(tx, service) {
     await tx.query(
-      `INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, Description, PriceVnd, Unit, SlotCapacity, DurationMinutes, IsActive, IsSample, CreatedAt)
-       VALUES (@id, @providerId, @category, @categoryLabel, @name, @description, @priceVnd, @unit, @slotCapacity, @durationMinutes, @isActive, @isSample, @createdAt)`,
+      `INSERT INTO dbo.Services (ServiceId, ProviderId, Category, CategoryLabel, Name, Description, PriceVnd, Unit, SlotCapacity, DurationMinutes, DepositPercent, IsActive, IsSample, CreatedAt)
+       VALUES (@id, @providerId, @category, @categoryLabel, @name, @description, @priceVnd, @unit, @slotCapacity, @durationMinutes, @depositPercent, @isActive, @isSample, @createdAt)`,
       {
         id: [T.vstr(50), service.id],
         providerId: [T.vstr(50), service.providerId],
@@ -363,6 +400,7 @@ module.exports = (db) => ({
         unit: [T.str(30), service.unit],
         slotCapacity: [T.int, service.slotCapacity],
         durationMinutes: [T.int, service.durationMinutes],
+        depositPercent: [T.int, service.depositPercent || 0],
         isActive: [T.bool, service.isActive ? 1 : 0],
         isSample: [T.bool, service.isSample ? 1 : 0],
         createdAt: [T.dt, service.createdAt]
@@ -374,7 +412,7 @@ module.exports = (db) => ({
     await tx.query(
       `UPDATE dbo.Services
        SET Category = @category, CategoryLabel = @categoryLabel, Name = @name,
-           Description = @description, PriceVnd = @priceVnd, Unit = @unit, SlotCapacity = @slotCapacity, DurationMinutes = @durationMinutes
+           Description = @description, PriceVnd = @priceVnd, Unit = @unit, SlotCapacity = @slotCapacity, DurationMinutes = @durationMinutes, DepositPercent = @depositPercent
        WHERE ServiceId = @id`,
       {
         id: [T.vstr(50), serviceId],
@@ -385,7 +423,8 @@ module.exports = (db) => ({
         priceVnd: [T.int, fields.priceVnd],
         unit: [T.str(30), fields.unit],
         slotCapacity: [T.int, fields.slotCapacity],
-        durationMinutes: [T.int, fields.durationMinutes]
+        durationMinutes: [T.int, fields.durationMinutes],
+        depositPercent: [T.int, fields.depositPercent || 0]
       }
     );
   },

@@ -39,7 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let healthToken = 0;     // ignore out-of-order vaccination summary responses
   const requiresHealthScreening = (service) => Boolean(service && (service.category === 'grooming' || service.category === 'hotel'));
 
-  const state = { step: 1, petId: null, serviceId: null, vetId: null, date: Fmt.todayIso(), time: null, notes: '', healthDeclaration: false, healthNotes: '' };
+  const state = { step: 1, petId: null, serviceId: null, vetId: null, date: Fmt.todayIso(), checkoutDate: '', stayHours: 1, time: null, notes: '', healthDeclaration: false, healthNotes: '' };
 
   const stepperItems = document.querySelectorAll('.stepper-item');
   const panes = document.querySelectorAll('.wizard-step-pane');
@@ -137,7 +137,55 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ---------- Step 3: date & time ---------- */
   const dateInput = document.getElementById('bookingDateInput');
   dateInput.min = Fmt.todayIso();
+  dateInput.max = new Date(Date.parse(Fmt.todayIso() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10);
   dateInput.value = state.date;
+  const checkoutInput = document.getElementById('checkoutDateInput');
+  const checkoutWrap = document.getElementById('checkoutDateWrap');
+  const stayHoursWrap = document.getElementById('stayHoursWrap');
+  const stayHoursInput = document.getElementById('stayHoursInput');
+  const stayHoursHint = document.getElementById('stayHoursHint');
+  const timeSlotsLegend = document.getElementById('timeSlotsLegend');
+  const HOURLY_UNIT_RE = /(?:^|[\s/(-])(?:giờ|gio|hour|hr|h)(?:$|[\s/)-])/i;
+  const isAnyHotel = () => serviceById(state.serviceId)?.category === 'hotel';
+  const isHourlyHotel = () => isAnyHotel() && HOURLY_UNIT_RE.test(String(serviceById(state.serviceId)?.unit || '').trim());
+  const isOvernightHotel = () => isAnyHotel() && !isHourlyHotel();
+  const plusDays = (date, n) => date ? new Date(Date.parse(date + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10) : '';
+  const nights = () => (Date.parse(state.checkoutDate + 'T00:00:00Z') - Date.parse(state.date + 'T00:00:00Z')) / 86400000;
+  const stayValid = () => Number.isInteger(nights()) && nights() >= 1 && nights() <= 30;
+  const stayHoursValid = () => Number.isInteger(Number(state.stayHours)) && Number(state.stayHours) >= 1 && Number(state.stayHours) <= 12;
+  function hourlyEndTime(time, hours) {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(time || ''));
+    const h = Number(hours);
+    if (!m || !Number.isInteger(h) || h < 1 || h > 12) return null;
+    const total = Number(m[1]) * 60 + Number(m[2]) + h * 60;
+    if (total >= 24 * 60) return null;
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  }
+  function updateCheckout() {
+    const anyHotel = isAnyHotel();
+    const overnight = isOvernightHotel();
+    const hourly = isHourlyHotel();
+    if (timeSlotsLegend) timeSlotsLegend.textContent = anyHotel ? 'Khung giờ đến' : 'Khung giờ';
+    if (checkoutWrap) checkoutWrap.hidden = !overnight;
+    if (stayHoursWrap) stayHoursWrap.hidden = !hourly;
+    if (!overnight) state.checkoutDate = '';
+    if (overnight && state.date) {
+      if (!stayValid()) state.checkoutDate = plusDays(state.date, 1);
+      if (checkoutInput) { checkoutInput.min = plusDays(state.date, 1); checkoutInput.max = plusDays(state.date, 30); checkoutInput.value = state.checkoutDate; }
+    }
+    if (hourly) {
+      if (!stayHoursValid()) state.stayHours = 1;
+      if (stayHoursInput) stayHoursInput.value = String(state.stayHours);
+      const svc = serviceById(state.serviceId);
+      const end = state.time ? hourlyEndTime(state.time, state.stayHours) : null;
+      if (stayHoursHint) {
+        stayHoursHint.textContent = end && svc
+          ? `Dự kiến đón lúc ${end} (${state.stayHours} giờ) · Tạm tính: ${Fmt.vnd(svc.priceVnd * state.stayHours)}.`
+          : 'Lưu trú theo giờ trong ngày (1–12 giờ). Giá tính theo số giờ gửi.';
+      }
+    }
+  }
+
 
   // SLOT-0: nhãn khung = giờ mở khung; nhóm Sáng/Chiều nằm ở tiêu đề nhóm (lưới 6 khung × 90 phút từ config/time-slots.js).
   const TimeSlots = window.TimeSlots;
@@ -162,7 +210,8 @@ document.addEventListener('DOMContentLoaded', () => {
     past: 'đã qua giờ',
     full: 'Hết chỗ',
     closed: 'cơ sở không nhận lịch',
-    day_off: 'cơ sở nghỉ'
+    day_off: 'cơ sở nghỉ',
+    stay_overflow: 'vượt quá cuối ngày'
   };
 
   // Khi khách chọn một bác sĩ: nhãn theo `reason` do máy chủ trả (không tự suy luật ở client).
@@ -171,6 +220,7 @@ document.addEventListener('DOMContentLoaded', () => {
     full: 'Hết chỗ',
     closed: 'cơ sở không nhận lịch',
     day_off: 'cơ sở nghỉ',
+    stay_overflow: 'vượt quá cuối ngày',
     vet_off: 'Bác sĩ không làm việc',
     vet_busy: 'Bác sĩ đã có lịch'
   };
@@ -272,7 +322,12 @@ document.addEventListener('DOMContentLoaded', () => {
     slotsState = 'loading';
     paintSlots();
     try {
-      const data = await Catalog.slots(state.serviceId, state.date);
+      const data = await Catalog.slots(
+        state.serviceId,
+        state.date,
+        isOvernightHotel() && stayValid() ? state.checkoutDate : null,
+        isHourlyHotel() && stayHoursValid() ? state.stayHours : null
+      );
       if (token !== slotsToken) return;
       slots = data;
       slotsState = 'ready';
@@ -477,10 +532,10 @@ document.addEventListener('DOMContentLoaded', () => {
         <ul class="hscr-vax-list">
           ${list.map((v) => {
             const st = HealthService.VACCINE_STATUS[v.status] || HealthService.VACCINE_STATUS.recorded;
-            const due = v.nextDueOn ? Fmt.date(v.nextDueOn) : '—';
+            const due = v.nextDueOn ? Fmt.dateShort(v.nextDueOn) : '—';
             return `<li class="hscr-vax-item">
               <span class="hscr-vax-name">${esc(v.vaccineName)}</span>
-              <span class="hscr-vax-dates">Tiêm: ${esc(Fmt.date(v.administeredOn))} · Hạn: ${esc(due)}</span>
+              <span class="hscr-vax-dates">Tiêm: ${esc(Fmt.dateShort(v.administeredOn))} · Hạn: ${esc(due)}</span>
               <span class="badge ${esc(st.badge)}">${esc(st.label)}</span>
             </li>`;
           }).join('')}
@@ -505,14 +560,25 @@ document.addEventListener('DOMContentLoaded', () => {
     if (vetLine) vetLine.textContent = chosen ? chosen.fullName : 'Cơ sở sắp xếp';
     const vetHint = document.getElementById('summaryVetHint');
     if (vetHint) vetHint.hidden = !(chosen && vetChoiceVisible());
-    document.getElementById('summaryDateTime').textContent = `${Fmt.dateLong(state.date)} lúc ${state.time}`;
+    const endTime = isHourlyHotel() ? hourlyEndTime(state.time, state.stayHours) : null;
+    document.getElementById('summaryDateTime').textContent = isOvernightHotel()
+      ? `${Fmt.dateLong(state.date)} lúc ${state.time} – trả ${Fmt.dateLong(state.checkoutDate)} (${nights()} đêm)`
+      : (isHourlyHotel()
+        ? `${Fmt.dateLong(state.date)} đến lúc ${state.time} (${state.stayHours} giờ${endTime ? `, dự kiến đón ${endTime}` : ''})`
+        : `${Fmt.dateLong(state.date)} lúc ${state.time}`);
     // SLOT-C: thời lượng dịch vụ (không áp dụng cho lưu trú). Giờ dự kiến có mặt chỉ có SAU khi đặt (máy chủ chưa tính được trước đó).
     const durRow = document.getElementById('summaryDurationRow');
     const durLine = document.getElementById('summaryDuration');
     const dur = service && service.category !== 'hotel' ? serviceDuration() : null;
     if (durRow) durRow.hidden = dur === null;
     if (durLine) durLine.textContent = dur === null ? '' : `${dur} phút`;
-    document.getElementById('summaryTotal').textContent = service ? `${Fmt.vnd(service.priceVnd)} / ${service.unit}` : '';
+    document.getElementById('summaryTotal').textContent = service
+      ? (isOvernightHotel()
+        ? `${Fmt.vnd(service.priceVnd * nights())} / ${nights()} đêm`
+        : (isHourlyHotel()
+          ? `${Fmt.vnd(service.priceVnd * state.stayHours)} / ${state.stayHours} giờ`
+          : `${Fmt.vnd(service.priceVnd)} / ${service.unit}`))
+      : '';
     const needHealth = requiresHealthScreening(service);
     if (hscrBox) hscrBox.hidden = !needHealth;
     if (needHealth) {
@@ -533,7 +599,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (step === 2 && !state.serviceId) return 'Vui lòng chọn một dịch vụ.';
     if (step === 3) {
       if (!state.date || state.date < Fmt.todayIso()) return 'Vui lòng chọn ngày từ hôm nay trở đi.';
-      if (!state.time) return 'Vui lòng chọn một khung giờ.';
+      if (isOvernightHotel() && !stayValid()) return 'Vui lòng chọn ngày trả sau ngày nhận từ 1–30 đêm.';
+      if (isHourlyHotel() && !stayHoursValid()) return 'Vui lòng chọn số giờ gửi trong ngày (1–12 giờ).';
+      if (!state.time) return isAnyHotel() ? 'Vui lòng chọn khung giờ đến.' : 'Vui lòng chọn một khung giờ.';
+      if (isHourlyHotel() && !hourlyEndTime(state.time, state.stayHours)) return 'Giờ đón dự kiến vượt quá cuối ngày (23:59). Hãy chọn khung giờ đến sớm hơn hoặc giảm số giờ gửi.';
     }
     return '';
   }
@@ -559,7 +628,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     btnPrev.hidden = n === 1;
     btnNext.textContent = NEXT_LABEL[n];
-    if (n === 3) { loadSlots(); loadVets(); }
+    if (n === 3) { updateCheckout(); loadSlots(); loadVets(); }
     if (n === 4) renderSummary();
 
     const heading = document.querySelector(`#stepPane${n} .wizard-title`);
@@ -587,6 +656,8 @@ document.addEventListener('DOMContentLoaded', () => {
         notes: state.notes,
         preferredVetId: vetChoiceVisible() ? state.vetId : null
       };
+      if (isOvernightHotel()) payload.checkoutDate = state.checkoutDate;
+      if (isHourlyHotel()) payload.stayHours = Number(state.stayHours);
       if (needHealth) {
         payload.healthDeclaration = true;
         payload.healthNotes = state.healthNotes;
@@ -604,7 +675,7 @@ document.addEventListener('DOMContentLoaded', () => {
         state.vetId = null;
         resetVets();
         showMessage(err.message || 'Dịch vụ này không cần bác sĩ thú y.');
-      } else if (err.status === 409 && (err.code === 'vet_slot_taken' || err.code === 'vet_unavailable')) {
+      } else if (err.status === 409 && (err.code === 'vet_slot_taken' || err.code === 'vet_unavailable' || err.code === 'no_vet_capacity')) {
         // Bác sĩ vừa kín lịch hoặc vắng: giữ các lựa chọn khác, bỏ giờ, tải lại bác sĩ + khung giờ của ngày đó.
         state.time = null;
         goToStep(3);
@@ -633,7 +704,13 @@ document.addEventListener('DOMContentLoaded', () => {
   function scheduleNoteHtml(b) {
     const service = serviceById(state.serviceId);
     const parts = [];
+    if (b.checkoutDate) parts.push(`<p>Ngày trả: <strong>${esc(Fmt.dateLong(b.checkoutDate))}</strong> · Tổng tiền: <strong>${esc(Fmt.vnd(b.priceVnd))}</strong>.</p>`);
+    if (b.stayHours) {
+      const end = hourlyEndTime(b.time, b.stayHours);
+      parts.push(`<p>Lưu trú trong ngày: <strong>${esc(String(b.stayHours))} giờ</strong>${end ? ` (dự kiến đón <strong>${esc(end)}</strong>)` : ''} · Tổng tiền: <strong>${esc(Fmt.vnd(b.priceVnd))}</strong>.</p>`);
+    }
     const dur = Number(b.durationMinutes);
+    if (service && service.depositPercent > 0) parts.push(`<p>Cần đặt cọc <strong>${esc(String(service.depositPercent))}%</strong> để cơ sở xác nhận. Đặt cọc ngay bên dưới, hoặc vào Tổng quan và chọn <strong>Thanh toán</strong> ở lịch này.</p>`);
     if (service && service.category !== 'hotel' && Number.isFinite(dur) && dur > 0) parts.push(`<p>Thời lượng: <strong>${esc(String(dur))} phút</strong>.</p>`);
     const live = b.status === 'pending' || b.status === 'confirmed';
     if (live && typeof b.etaTime === 'string' && ETA_RE.test(b.etaTime)) {
@@ -645,6 +722,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function showConfirmation(b) {
+    const chosen = serviceById(state.serviceId);
+    const needsDeposit = Boolean(chosen && chosen.depositPercent > 0 && window.BookingDocs);
     card.innerHTML = `
       <div class="booking-done" role="status">
         <h2 tabindex="-1" id="doneTitle">Đã ghi nhận yêu cầu đặt lịch</h2>
@@ -652,11 +731,17 @@ document.addEventListener('DOMContentLoaded', () => {
         ${scheduleNoteHtml(b)}
         <p>Trạng thái hiện tại: <strong>${esc(BookingService.STATUS[b.status].label)}</strong>. Cơ sở sẽ xác nhận lại với bạn qua số điện thoại đã đăng ký.</p>
         <div class="booking-done-actions">
-          <a href="customer-dashboard.html" class="btn btn-primary">Xem lịch hẹn của tôi</a>
+          ${needsDeposit ? '<button type="button" class="btn btn-primary" data-deposit-now>Đặt cọc ngay</button>' : ''}
+          <a href="customer-dashboard.html" class="btn ${needsDeposit ? 'btn-outline' : 'btn-primary'}">Xem lịch hẹn của tôi</a>
           <a href="booking.html" class="btn btn-outline">Đặt thêm lịch</a>
         </div>
       </div>`;
     document.getElementById('doneTitle').focus();
+    if (needsDeposit) {
+      const open = () => window.BookingDocs.openPayments(b.id, 'customer');
+      card.querySelector('[data-deposit-now]').addEventListener('click', open);
+      open();
+    }
     Toast.show({ title: 'Đã ghi nhận yêu cầu', message: `Mã lịch hẹn: ${b.code || b.id}`, type: 'success', duration: 5000 });
   }
 
@@ -674,20 +759,23 @@ document.addEventListener('DOMContentLoaded', () => {
     let notice = '';
     showMessage('');
     if (t.name === 'pet') { state.petId = t.value; resetHealthScreeningState(); }
-    else if (t.name === 'service') { state.serviceId = t.value; state.time = null; resetVets(); resetHealthScreeningState(); }
+    else if (t.name === 'service') { state.serviceId = t.value; state.time = null; state.checkoutDate = ''; state.stayHours = 1; resetVets(); resetHealthScreeningState(); }
     else if (t.name === 'healthDeclaration') {
       state.healthDeclaration = Boolean(t.checked);
       if (state.healthDeclaration) setFieldError(healthDeclErr, '');
     }
-    else if (t.name === 'time') state.time = t.value;
+    else if (t.name === 'time') { state.time = t.value; updateCheckout(); }
+    else if (t.name === 'stayHours') { state.stayHours = Number(t.value) || 1; state.time = null; updateCheckout(); loadSlots(); }
     else if (t.name === 'preferredVet') {
       state.vetId = t.value || null;
       // Chọn bác sĩ: dùng ngay khung giờ của bác sĩ (paintSlots tự bỏ giờ không còn khả dụng và báo).
       // Về "Để cơ sở sắp xếp": tải lại khung giờ của cơ sở từ máy chủ.
       if (state.vetId) paintSlots(); else loadSlots();
     }
+    else if (t.name === 'checkoutDate') { state.checkoutDate=t.value; state.time=null; if (stayValid()) loadSlots(); else showMessage('Chọn ngày trả từ 1–30 đêm.'); }
     else if (t.name === 'date') {
       state.date = t.value;
+      updateCheckout();
       if (state.time) notice = 'Bạn đã đổi ngày; vui lòng chọn lại khung giờ.';
       state.time = null;
       loadSlots();

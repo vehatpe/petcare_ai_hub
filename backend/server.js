@@ -22,6 +22,11 @@ async function main() {
     scheduler.every('expirePending', config.jobs.pendingExpiryEveryMs, () => app.app_services.bookingService.expirePending());
     // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (mỗi lịch một lần; an toàn khi nhiều instance nhờ cờ ReminderSentAt).
     scheduler.every('sendReminders', config.jobs.reminderEveryMs, () => app.app_services.bookingService.sendDueReminders());
+    scheduler.every('healthReminders', config.jobs.reminderEveryMs, () => app.app_services.healthService.sendHealthReminders());
+    // Phiếu chuyển tiền thu hộ quá 7 ngày chưa đóng: nhắc (mỗi phiếu một lần).
+    scheduler.every('overdueTransfers', config.jobs.reminderEveryMs, () => app.app_services.chainService.remindOverdue());
+    // Lịch quá giờ (nhắc 2/24/48 giờ, hủy ở 72 giờ), đề xuất hết hạn, khiếu nại quá 3 ngày.
+    scheduler.every('careOverdue', config.jobs.pendingExpiryEveryMs, () => app.app_services.careService.runOverdue());
     scheduler.start();
   }
 

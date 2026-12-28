@@ -49,6 +49,7 @@ async function run() {
   const config = loadConfig({
     ...process.env,
     RAG_REQUIRE_APPROVED: 'true',
+    RAG_GENERAL_FALLBACK: 'false', // chế độ nghiêm ngặt: chưa duyệt tài liệu thì 503, không trả lời chung
     RAG_CACHE_TTL_MS: '60000',
     RAG_MIN_SCORE: '0.6'
   });

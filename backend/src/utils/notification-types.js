@@ -28,14 +28,52 @@ const NOTIFICATION_TYPES = Object.freeze({
   BOOKING_CANCELLED_BY_PROVIDER: 'booking.cancelled_by_provider',
   BOOKING_COMPLETED: 'booking.completed',
   BOOKING_TRANSFERRED: 'booking.transferred',
+  BOOKING_RESCHEDULED: 'booking.rescheduled',
   BOOKING_VET_ASSIGNED: 'booking.vet_assigned',
   BOOKING_VET_UNASSIGNED: 'booking.vet_unassigned',
+  // Bác sĩ vừa gửi đơn thuốc / kết quả xét nghiệm / tệp cho chủ nuôi
+  BOOKING_RECORD_UPDATED: 'booking.record_updated',
+  // Cơ sở xác nhận hóa đơn / lịch đã hoàn tất còn thiếu tiền
+  BOOKING_INVOICE_ISSUED: 'booking.invoice_issued',
+  BOOKING_PAYMENT_DUE: 'booking.payment_due',
+  // Khách báo đã chuyển khoản -> cơ sở cần đối chiếu; cơ sở đã trả tiền hoàn -> báo khách
+  BOOKING_PAYMENT_CLAIMED: 'booking.payment_claimed',
+  BOOKING_REFUND_DONE: 'booking.refund_done',
+  // Phiếu chuyển tiền thu hộ giữa các chi nhánh
+  TRANSFER_CREATED: 'transfer.created',
+  TRANSFER_SENT: 'transfer.sent',
+  TRANSFER_NOT_RECEIVED: 'transfer.not_received',
+  TRANSFER_RECEIVED: 'transfer.received',
+  TRANSFER_OVERDUE: 'transfer.overdue',
+  // Liên kết chuỗi chi nhánh
+  CHAIN_REQUESTED: 'chain.requested',
+  CHAIN_APPROVED: 'chain.approved',
+  CHAIN_REJECTED: 'chain.rejected',
+  CHAIN_REMOVED: 'chain.removed',
+  VISIT_CHECKED_IN: 'visit.checked_in',
+  VISIT_OVERDUE: 'visit.overdue',
+  VISIT_OVERDUE_ADMIN: 'visit.overdue_admin',
+  VISIT_UNFINISHED: 'visit.unfinished',
+  VISIT_CANCELLED_OVERDUE: 'visit.system_cancelled',
+  PROPOSAL_CREATED: 'proposal.created',
+  PROPOSAL_ANSWERED: 'proposal.answered',
+  VET_SWAP_UNRESOLVED: 'vet.swap_unresolved',
+  COMPLAINT_NEW: 'complaint.new',
+  COMPLAINT_UPDATE: 'complaint.update',
+  COMPLAINT_CLOSED: 'complaint.closed',
+  COMPLAINT_ESCALATED: 'complaint.escalated',
+  CHARGE_ADDED: 'charge.added',
+  REVIEW_REPLIED: 'review.replied',
+  VET_NEEDED: 'vet.needed',
+  PROPOSAL_EXPIRED: 'proposal.expired',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
   BOOKING_EXPIRED: 'booking.expired',
   // R4: nhắc lịch `confirmed` sắp tới giờ hẹn (khách và bác sĩ được gắn)
   BOOKING_REMINDER: 'booking.reminder',
+  HEALTH_VACCINE_DUE:'health.vaccine_due',
+  HEALTH_FOLLOWUP_DUE:'health.followup_due',
   // F6-C: liên kết bác sĩ, giấy tờ, đăng ký, lịch vắng
   VETLINK_REQUESTED: 'vetlink.requested',
   VETLINK_APPROVED: 'vetlink.approved',
@@ -136,7 +174,9 @@ function optName(params, key, max = 40) {
  * Liên kết theo vai trò người nhận. Chỉ dùng trang và tham số ĐÃ CÓ ở frontend (không đoán):
  * customer-dashboard.html#bookingList, provider-bookings.html[?status=pending], vet-bookings.html, vet-booking.html?id=.
  */
-function bookingLink(audience, bookingId, { pending = false, list = false } = {}) {
+function bookingLink(audience, bookingId, { pending = false, list = false, settlement = false } = {}) {
+  // Phiếu thu hộ: nút xử lý nằm ở mục đối soát của trang doanh thu.
+  if (settlement && audience === 'provider') return 'provider-dashboard.html#revSettlements';
   if (audience === 'customer') return 'customer-dashboard.html#bookingList';
   if (audience === 'provider') return pending ? 'provider-bookings.html?status=pending' : 'provider-bookings.html';
   return list ? 'vet-bookings.html' : `vet-booking.html?id=${bookingId}`;
@@ -166,6 +206,18 @@ function bookingDef({ title, link, extraAllowed = [], lead }) {
         entityType: 'booking',
         entityId: bookingId
       };
+    }
+  });
+}
+
+/** Hóa đơn: bấm thông báo mở thẳng bản hóa đơn. */
+function invoiceDef() {
+  const base = bookingDef({ title: 'Cơ sở đã gửi phiếu thanh toán', link: () => ({}) });
+  return Object.freeze({
+    ...base,
+    build(params) {
+      const out = base.build(params);
+      return { ...out, linkUrl: `print.html?type=invoice&booking=${out.entityId}` };
     }
   });
 }
@@ -268,7 +320,42 @@ function simpleDef({ title, allowed = [], body, link, entityType = null, entityI
 
 const LINK_KIND = ['vet', 'provider'];
 
+const chainDef = (title, body) => simpleDef({
+  title: (p) => title(p.kind === 'leave' ? 'rời chuỗi' : 'liên kết chi nhánh'),
+  allowed: ['actorName', 'kind'],
+  body: (p) => body(reqName(p, 'actorName'), p.kind === 'leave' ? 'rời chuỗi' : 'liên kết chi nhánh'),
+  link: 'provider-dashboard.html#providerChain'
+});
+
+// Thông báo một người nhận, nội dung = nhãn (dịch vụ · mã) + câu hướng dẫn cố định.
+const careDef = (title, hint, link) => simpleDef({ title, allowed: ['label'], body: (p) => `${reqName(p, 'label')}. ${hint}.`, link });
+
 const F6C_DEFINITIONS = {
+  [NOTIFICATION_TYPES.VISIT_CHECKED_IN]: careDef('Cơ sở đã tiếp nhận thú cưng', 'Lịch đang được thực hiện', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.VISIT_OVERDUE]: careDef('Lịch quá giờ chưa được xử lý', 'Hãy check-in, ghi vắng mặt hoặc hủy lịch', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.VISIT_OVERDUE_ADMIN]: careDef('Cơ sở bỏ lịch quá 48 giờ', 'Lịch sẽ tự hủy ở mốc 72 giờ', 'admin-bookings.html'),
+  [NOTIFICATION_TYPES.VISIT_UNFINISHED]: careDef('Lịch đã tiếp nhận chưa hoàn tất', 'Hãy hoàn tất lịch', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.VISIT_CANCELLED_OVERDUE]: careDef('Lịch hẹn đã được hệ thống hủy', 'Tiền đã trả được lập phiếu hoàn', 'notifications.html'),
+  [NOTIFICATION_TYPES.PROPOSAL_CREATED]: careDef('Cơ sở đề xuất giờ hẹn mới', 'Vui lòng đồng ý hoặc từ chối trước giờ cũ', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.PROPOSAL_ANSWERED]: careDef('Khách đã trả lời đề xuất đổi giờ', 'Xem lại lịch hẹn', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.VET_SWAP_UNRESOLVED]: careDef('Bác sĩ xin đổi ca, chưa có người thay', 'Hãy gán bác sĩ khác hoặc đề xuất giờ mới', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_NEW]: careDef('Có khiếu nại mới', 'Hãy trả lời trong 3 ngày', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_UPDATE]: careDef('Khiếu nại đã có phản hồi', 'Xem kết quả xử lý', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_CLOSED]: careDef('Khiếu nại đã đóng', 'Kiểm tra khoản cần hoàn nếu có', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_ESCALATED]: careDef('Khiếu nại cần quản trị viên quyết định', 'Xem và ra quyết định', 'admin-bookings.html'),
+  [NOTIFICATION_TYPES.CHARGE_ADDED]: careDef('Cơ sở thêm phí vào lịch hẹn', 'Kiểm tra khung thanh toán', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.PROPOSAL_EXPIRED]: careDef('Đề xuất đổi giờ đã hết hạn', 'Lịch cũ được giữ nguyên, nếu không phục vụ được hãy hủy để khách được hoàn đủ', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.VET_NEEDED]: careDef('Lịch đổi giờ chưa có bác sĩ', 'Hãy gán bác sĩ cho giờ mới', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.REVIEW_REPLIED]: careDef('Cơ sở đã trả lời đánh giá của bạn', 'Xem phản hồi', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.CHAIN_REQUESTED]: chainDef((what) => `Có yêu cầu ${what}`, (name, what) => `${name} gửi yêu cầu ${what}.`),
+  [NOTIFICATION_TYPES.CHAIN_APPROVED]: chainDef((what) => `Yêu cầu ${what} đã được duyệt`, (name, what) => `${name} đã duyệt yêu cầu ${what}.`),
+  [NOTIFICATION_TYPES.CHAIN_REJECTED]: chainDef((what) => `Yêu cầu ${what} bị từ chối`, (name, what) => `${name} đã từ chối yêu cầu ${what}.`),
+  [NOTIFICATION_TYPES.CHAIN_REMOVED]: simpleDef({
+    title: 'Liên kết chi nhánh đã được gỡ',
+    allowed: ['actorName'],
+    body: (p) => `${reqName(p, 'actorName')} đã gỡ liên kết chi nhánh.`,
+    link: 'provider-dashboard.html#providerChain'
+  }),
   [NOTIFICATION_TYPES.VETLINK_REQUESTED]: simpleDef({
     title: 'Có yêu cầu liên kết từ bác sĩ',
     allowed: ['vetName', 'providerName', 'vetId'],
@@ -461,6 +548,10 @@ const DEFINITIONS = Object.freeze({
     extraAllowed: ['fromProviderName', 'toProviderName'],
     lead: (p) => `Từ ${reqName(p, 'fromProviderName')} sang ${reqName(p, 'toProviderName')}`
   }),
+  [NOTIFICATION_TYPES.BOOKING_RESCHEDULED]: bookingDef({
+    title: 'Lịch hẹn được đổi ngày hoặc giờ',
+    link: () => ({})
+  }),
   [NOTIFICATION_TYPES.BOOKING_VET_ASSIGNED]: bookingDef({
     title: 'Bạn được giao một lịch hẹn',
     link: () => ({})
@@ -469,6 +560,28 @@ const DEFINITIONS = Object.freeze({
     title: 'Lịch hẹn không còn giao cho bạn',
     link: () => ({ list: true })
   }),
+  [NOTIFICATION_TYPES.BOOKING_RECORD_UPDATED]: bookingDef({
+    title: 'Bác sĩ đã gửi hồ sơ khám',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_INVOICE_ISSUED]: invoiceDef(),
+  [NOTIFICATION_TYPES.BOOKING_PAYMENT_DUE]: bookingDef({
+    title: 'Lịch hẹn còn khoản chưa thanh toán',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_PAYMENT_CLAIMED]: bookingDef({
+    title: 'Khách báo đã chuyển khoản',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.BOOKING_REFUND_DONE]: bookingDef({
+    title: 'Cơ sở đã hoàn tiền cho bạn',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.TRANSFER_CREATED]: bookingDef({ title: 'Có phiếu chuyển tiền thu hộ mới', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_SENT]: bookingDef({ title: 'Chi nhánh đã chuyển tiền thu hộ', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_NOT_RECEIVED]: bookingDef({ title: 'Chi nhánh báo chưa nhận được tiền', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_RECEIVED]: bookingDef({ title: 'Chi nhánh đã nhận tiền thu hộ', link: () => ({ settlement: true }) }),
+  [NOTIFICATION_TYPES.TRANSFER_OVERDUE]: bookingDef({ title: 'Phiếu chuyển tiền quá 7 ngày chưa đóng', link: () => ({ settlement: true }) }),
   [NOTIFICATION_TYPES.BOOKING_FACILITY_SUSPENDED]: FACILITY_SUSPENDED_DEF,
   [NOTIFICATION_TYPES.BOOKING_EXPIRED]: bookingDef({
     title: (audience) => (audience === 'customer'
@@ -477,6 +590,14 @@ const DEFINITIONS = Object.freeze({
     link: () => ({})
   }),
   [NOTIFICATION_TYPES.BOOKING_REMINDER]: BOOKING_REMINDER_DEF,
+  [NOTIFICATION_TYPES.HEALTH_VACCINE_DUE]: {testOnly:false,allowed:['petId','petName','whenText'],build: p => ({
+    title:'Nhắc lịch tiêm chủng',body:`${reqName(p,'petName')} · Ngày đến hạn: ${reqWhen(p,'whenText')}`,
+    linkUrl:`health-records.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
+  })},
+  [NOTIFICATION_TYPES.HEALTH_FOLLOWUP_DUE]: {testOnly:false,allowed:['petId','petName','whenText'],build: p => ({
+    title:'Nhắc lịch tái khám',body:`${reqName(p,'petName')} · Ngày tái khám: ${reqWhen(p,'whenText')}`,
+    linkUrl:`booking.html?pet=${reqId(p,'petId')}`,entityType:'pet',entityId:reqId(p,'petId')
+  })},
   ...F6C_DEFINITIONS
 });
 

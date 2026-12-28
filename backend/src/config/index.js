@@ -149,9 +149,20 @@ function loadConfig(env = process.env) {
 
   // R3: lịch `pending` treo tự hủy. Hằng `graceMinutes` (ân hạn cho lịch đặt gấp) cố định, không đọc từ môi trường.
   const booking = {
+    durableNotifications: bool(env.BOOKING_DURABLE_NOTIFICATIONS, true),
+    autoAllocate: bool(env.BOOKING_AUTO_ALLOCATE, true),
+    // Phải bấm "Khách đã đến" trước khi ghi bệnh án / hoàn tất.
+    requireCheckin: bool(env.BOOKING_REQUIRE_CHECKIN, true),
+    travelMinutes: strictInt(env, 'BOOKING_VET_TRAVEL_MINUTES', 30, 0, 90),
+    requireStayDates: bool(env.BOOKING_REQUIRE_STAY_DATES, true),
+    protectActivePets: bool(env.BOOKING_PROTECT_ACTIVE_PETS, true),
     pendingTtlHours: strictInt(env, 'BOOKING_PENDING_TTL_HOURS', 24, 1, 168),
     minLeadMinutes: strictInt(env, 'BOOKING_MIN_LEAD_MINUTES', 120, 0, 1440),
     graceMinutes: 30,
+    // Chống giữ chỗ hàng loạt: số lịch `pending` tối đa một khách được giữ cùng lúc.
+    maxPendingPerCustomer: strictInt(env, 'BOOKING_MAX_PENDING', 10, 1, 500),
+    // Số ngày tối đa được đặt trước (tính từ hôm nay).
+    maxAdvanceDays: strictInt(env, 'BOOKING_MAX_ADVANCE_DAYS', 90, 1, 730),
     // R4: nhắc lịch `confirmed` MỘT lần khi còn <= reminderLeadHours giờ và còn > reminderMinMinutes phút tới giờ hẹn.
     reminderLeadHours: strictInt(env, 'BOOKING_REMINDER_LEAD_HOURS', 24, 2, 168),
     reminderMinMinutes: strictInt(env, 'BOOKING_REMINDER_MIN_MINUTES', 60, 0, 720),
@@ -183,6 +194,8 @@ function loadConfig(env = process.env) {
     port: int(env.PORT, 3000),
     timezone: env.APP_TIMEZONE || 'Asia/Ho_Chi_Minh',
     vetLicenseExpiringDays: parseBoundedInt(env.VET_LICENSE_EXPIRING_DAYS, 30, 1, 365, 'VET_LICENSE_EXPIRING_DAYS'),
+    // Số ngày sau lịch hoàn tất mà bác sĩ còn xem được toàn bộ lịch sử thú cưng.
+    vetHistoryDays: parseBoundedInt(env.VET_HISTORY_DAYS, 90, 1, 3650, 'VET_HISTORY_DAYS'),
     vetScheduleNoticeDays: parseBoundedInt(env.VET_SCHEDULE_NOTICE_DAYS, 7, 1, 60, 'VET_SCHEDULE_NOTICE_DAYS'),
     bookingCancelWindowHours,
     booking,
@@ -200,6 +213,7 @@ function loadConfig(env = process.env) {
       meMax: int(env.ME_RATE_LIMIT_MAX, 300),
       aiMax: int(env.AI_RATE_LIMIT_MAX, 20),
       uploadMax: int(env.UPLOAD_RATE_LIMIT_MAX, 30),
+      bookingMax: int(env.BOOKING_RATE_LIMIT_MAX, 30),
       notificationMax,
       profileMax,
       profileWindowMs
@@ -227,16 +241,19 @@ function loadConfig(env = process.env) {
     },
     gemini: {
       apiKey: env.GEMINI_API_KEY || '',
-      model: env.GEMINI_MODEL || 'gemini-2.5-flash',
+      model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
       embedModel: env.GEMINI_EMBED_MODEL || 'gemini-embedding-001',
       embedDim: int(env.GEMINI_EMBED_DIM, 768),
-      timeoutMs: int(env.GEMINI_TIMEOUT_MS, 25000)
+      maxOutputTokens: int(env.GEMINI_MAX_OUTPUT_TOKENS, 32768),
+      timeoutMs: int(env.GEMINI_TIMEOUT_MS, 90000)
     },
     rag: {
       topK: int(env.RAG_TOP_K, 4),
       minScore: Number(env.RAG_MIN_SCORE || 0.6),
       cacheTtlMs: int(env.RAG_CACHE_TTL_MS, 60000),
-      requireApproved: bool(env.RAG_REQUIRE_APPROVED, false)
+      requireApproved: bool(env.RAG_REQUIRE_APPROVED, true),
+      // Mặc định chỉ trả lời theo tài liệu đã duyệt. true = cho Gemini trả lời kiến thức chung khi không có tài liệu khớp.
+      generalFallback: bool(env.RAG_GENERAL_FALLBACK, false)
     },
     chat,
     mail,

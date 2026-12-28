@@ -41,6 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (q.get('awaitingClose') === '1') { out.awaitingClose = true; out.any = true; }
     if (q.get('needsReassign') === '1') { out.needsReassign = true; out.any = true; }
     if (q.get('awaitingVet') === '1') { out.awaitingVet = true; out.any = true; }
+    if (q.get('unpaid') === '1') out.any = true;
     const date = q.get('date');
     if (isRealYmd(date)) { out.from = date; out.to = date; out.any = true; return out; }
     if (isRealYmd(q.get('from'))) { out.from = q.get('from'); out.any = true; }
@@ -60,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeStatus = urlFilters.status;
   let awaitingCloseFilter = Boolean(urlFilters.awaitingClose);
   let needsReassignFilter = Boolean(urlFilters.needsReassign);
+  let unpaidFilter = new URLSearchParams(window.location.search).get('unpaid') === '1';
   let awaitingVetFilter = Boolean(urlFilters.awaitingVet);
   let screeningToken = 0;
   let activeVets = [];
@@ -100,6 +102,12 @@ document.addEventListener('DOMContentLoaded', () => {
       quickNeedsReassignBtn.classList.toggle('is-active', needsReassignFilter);
       quickNeedsReassignBtn.setAttribute('aria-pressed', String(needsReassignFilter));
     }
+    const unpaidBtn = document.getElementById('quickUnpaidBtn');
+    if (unpaidBtn) {
+      unpaidBtn.textContent = `Cần xử lý tiền (${Number(s.unpaid || 0)})`;
+      unpaidBtn.classList.toggle('is-active', unpaidFilter);
+      unpaidBtn.setAttribute('aria-pressed', String(unpaidFilter));
+    }
     if (quickAwaitingVetBtn) {
       // Số thật từ máy chủ (summary.awaitingVet): lịch đã xác nhận, dịch vụ y tế, chưa gắn bác sĩ.
       quickAwaitingVetBtn.textContent = `Chưa có bác sĩ (${Number(s.awaitingVet || 0)})`;
@@ -127,12 +135,22 @@ document.addEventListener('DOMContentLoaded', () => {
       btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">${assignLabel}</button>`);
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-action="cancel" data-id="${esc(b.id)}">Từ chối</button>`);
     } else if (b.status === 'confirmed') {
+      btns.push(b.checkedInAt
+        ? `<span class="badge badge-warning">Đang thực hiện</span> <button type="button" class="btn btn-ghost btn-sm" data-care="undo-check-in" data-id="${esc(b.id)}">Hoàn tác đến</button>`
+        : `<button type="button" class="btn btn-primary btn-sm" data-care="check-in" data-id="${esc(b.id)}">Khách đã đến</button>`);
       btns.push(`<button type="button" class="btn btn-primary btn-sm" data-action="complete" data-id="${esc(b.id)}">Hoàn tất</button>`);
       if (isHealthGroup) btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="health-screening" data-id="${esc(b.id)}">Xem sức khỏe</button>`);
       btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">${assignLabel}</button>`);
-      btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="no-show" data-id="${esc(b.id)}">Vắng mặt</button>`);
+      if (!b.checkedInAt) btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="no-show" data-id="${esc(b.id)}">Vắng mặt</button>`);
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-action="cancel" data-id="${esc(b.id)}">Hủy lịch</button>`);
     }
+    if ((b.status === 'pending' || b.status === 'confirmed') && !b.checkedInAt && !b.checkoutDate && !b.stayHours) {
+      btns.push(b.proposal
+        ? `<span class="badge badge-warning">Chờ khách trả lời giờ ${esc(b.proposal.time)} ${esc(b.proposal.date)}</span>`
+        : `<button type="button" class="btn btn-ghost btn-sm" data-care="propose" data-id="${esc(b.id)}">Đề xuất giờ khác</button>`);
+    }
+    if (b.source === 'counter') btns.push('<span class="badge">Tại quầy</span>');
+    btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="payments" data-id="${esc(b.id)}">Thanh toán</button>`);
     return btns.join(' ');
   }
 
@@ -185,14 +203,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const needsReconfirm = Boolean(from) && b.status === 'pending';
     const fromWhen = from && from.at ? Fmt.dateTime(from.at) : '';
     const transferHtml = from
-      ? `<p class="pet-summary"><strong>Chuyển từ</strong> ${esc(from.providerName || 'cơ sở khác')}${fromWhen ? ` lúc ${esc(fromWhen)}` : ''}</p>`
+      ? `<p class="pet-summary">${from.sameFacility?'<strong>Đổi ngày giờ</strong>':'<strong>Chuyển từ</strong> '+esc(from.providerName || 'cơ sở khác')}${fromWhen ? ` lúc ${esc(fromWhen)}` : ''}</p>`
       : '';
     // R3: hạn cơ sở phải xác nhận (máy chủ tính); hủy hệ thống hiện nhãn riêng thay vì lý do.
     const expiresText = b.status === 'pending' && b.expiresAt ? Fmt.dateTime(b.expiresAt).replace(/\/\d{4}/, '') : '';
     const expiryHtml = expiresText
       ? `<p class="pet-summary"><strong>Cơ sở cần xác nhận trước</strong> ${esc(expiresText)}</p>`
       : '';
-    const cancelHtml = b.cancelledBy === 'system'
+    const cancelHtml = b.cancelledBy === 'system' && /xác nhận/.test(b.cancelReason || 'xác nhận')
       ? '<p class="pet-summary"><strong>Tự hủy:</strong> quá hạn xác nhận</p>'
       : (b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : '');
     const customerParts = [];
@@ -210,17 +228,23 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="booking-foot">
             <strong>${esc(b.time)}</strong> · <span>${esc(Fmt.dateShort(b.date))}</span>
             <span class="badge ${st.badge}">${esc(st.label)}</span>
-            ${from ? '<span class="badge badge-cream">Chuyển từ chi nhánh khác</span>' : ''}
+            ${from ? '<span class="badge badge-cream">'+(from.sameFacility?'Đã đổi lịch':'Chuyển từ chi nhánh khác')+'</span>' : ''}
             ${needsReconfirm ? '<span class="badge badge-warning">Cần xác nhận lại</span>' : ''}
             ${b.awaitingClose ? '<span class="badge badge-warning">Chờ hoàn tất</span>' : ''}
             ${b.awaitingVet ? '<span class="badge badge-warning">Chưa có bác sĩ</span>' : ''}
-            ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
+            ${b.status === 'completed' && (b.totalVnd ?? b.priceVnd) > (b.paidVnd || 0) ? '<span class="badge badge-danger">Chưa thu đủ</span>' : ''}
+            ${b.pendingClaim ? '<span class="badge badge-warning">Chờ đối chiếu chuyển khoản</span>' : ''}
+            ${b.pendingRefund ? '<span class="badge badge-danger">Chờ hoàn tiền</span>' : ''}
+            ${b.status === 'completed' && !b.invoiceIssued && b.paidVnd > 0 && b.paidVnd >= (b.totalVnd ?? b.priceVnd) ? '<span class="badge badge-warning">Chờ gửi phiếu thanh toán</span>' : ''}
+            ${b.needsReassign ? `<span class="badge badge-danger reas-badge ${b.reassignReason === 'license_expired' ? 'reas-badge--license-expired' : 'reas-badge--absence'}">${b.reassignReason === 'license_expired' ? 'CCHN bác sĩ hết hạn' : b.reassignReason === 'vet_disabled' ? 'Bác sĩ bị khóa' : 'Cần điều phối lại bác sĩ'}</span>` : ''}
             ${b.healthDeclaration ? '<span class="badge badge-mint">Đã cam kết sức khỏe</span>' : ''}
             ${needsVet ? '<span class="badge badge-warning">Cần gán bác sĩ</span>' : ''}
             <span class="booking-code">Mã ${esc(b.code || b.id)}</span>
           </div>
           <h3 class="pet-name">${esc(b.serviceName)} — ${esc(Fmt.vnd(b.priceVnd))}</h3>
           ${slotLineHtml(b)}
+          ${b.checkoutDate?`<p class="pet-summary">Trả: ${esc(Fmt.dateLong(b.checkoutDate))} · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
+          ${b.stayHours?`<p class="pet-summary">Lưu trú trong ngày: ${esc(String(b.stayHours))} giờ · Tổng: ${esc(Fmt.vnd(b.priceVnd))}</p>`:''}
           <p class="pet-summary"><strong>Thú cưng:</strong> ${petLabel} · <strong>Bác sĩ:</strong> ${vetText}</p>
           ${b.needsReassign ? `<p class="pet-summary reas-note ${b.reassignReason === 'license_expired' ? 'reas-note--license-expired' : 'reas-note--absence'}">${esc(b.reassignNote || (b.reassignReason === 'license_expired' ? 'Chứng chỉ hành nghề của bác sĩ đã hết hạn' : 'Bác sĩ đã báo vắng vào thời gian này'))}</p>` : ''}
           ${transferHtml}
@@ -279,6 +303,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const quickUnpaidBtn = document.getElementById('quickUnpaidBtn');
+  if (quickUnpaidBtn) {
+    quickUnpaidBtn.addEventListener('click', () => {
+      unpaidFilter = !unpaidFilter;
+      if (unpaidFilter) {
+        if (fromInput) fromInput.value = '';
+        if (toInput) toInput.value = '';
+      }
+      const u = new URL(window.location.href);
+      if (unpaidFilter) u.searchParams.set('unpaid', '1');
+      else u.searchParams.delete('unpaid');
+      if (window.history && window.history.replaceState) window.history.replaceState(null, '', u.toString());
+      loadBookings(1);
+    });
+  }
+
   const quickAwaitingCloseBtn = document.getElementById('quickAwaitingCloseBtn');
   if (quickAwaitingCloseBtn) {
     quickAwaitingCloseBtn.addEventListener('click', () => {
@@ -304,6 +344,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (activeStatus) params.set('status', activeStatus);
     if (awaitingCloseFilter) params.set('awaitingClose', '1');
     if (needsReassignFilter) params.set('needsReassign', '1');
+    if (unpaidFilter) params.set('unpaid', '1');
     if (awaitingVetFilter) params.set('awaitingVet', '1');
     if (fromInput && fromInput.value) params.set('from', fromInput.value);
     if (toInput && toInput.value) params.set('to', toInput.value);
@@ -592,7 +633,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const action = btn.dataset.action;
     const booking = bookings.find((b) => b.id === id);
 
-    if (action === 'confirm') {
+    if (action === 'payments') {
+      window.BookingDocs.openPayments(id, 'provider', () => { loadBookings(); refreshMoneyTasks(); });
+    } else if (action === 'confirm') {
       await runAction(btn, async () => {
         const confirmed = await Api.patch(`/bookings/${encodeURIComponent(id)}/confirm`, {});
         const autoVet = confirmed && confirmed.vet && confirmed.vet.name && !(booking && booking.vet) ? confirmed.vet.name : '';
@@ -771,7 +814,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  if (refreshBtn) refreshBtn.addEventListener('click', loadBookings);
+  function refreshMoneyTasks() { window.BookingDocs?.mountMoneyTasks?.(document.getElementById('moneyTasks'), 'provider'); }
+  if (refreshBtn) refreshBtn.addEventListener('click', () => { loadBookings(); refreshMoneyTasks(); });
 
   loadInitial();
+  refreshMoneyTasks();
 });

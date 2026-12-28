@@ -232,4 +232,33 @@ describe('S40 frontend contract tests', () => {
     assert.ok(html.includes('vet-bookings.html?awaitingClose=1'));
     assert.match(html, /<a href="vet-bookings\.html\?awaitingClose=1">3<\/a>/);
   });
+
+  it('vet-booking.js: hiển thị thông số sức khỏe chủ nuôi đã nhập ngay phía trên form ghi bệnh án', async () => {
+    const state = {
+      gets: 0,
+      patches: [],
+      detail: {
+        ...detailPayload({ awaitingClose: true }),
+        pet: { name: 'Miu', species: 'cat', breed: 'Mèo ta', weightKg: 4.1, conditions: 'Dị ứng hải sản' },
+        weights: [
+          { id: 'w1', weightKg: 4.1, measuredOn: '2026-06-01', source: 'owner' },
+          { id: 'w2', weightKg: 4.3, measuredOn: '2026-06-08', source: 'clinic' }
+        ],
+        temperatures: [{ id: 't1', temperatureC: 38.4, measuredOn: '2026-06-08', source: 'clinic' }],
+        vaccinations: [{ id: 'v1', vaccineName: 'FVRCP', administeredOn: '2026-05-01', status: 'ok', source: 'owner' }]
+      }
+    };
+    const { globals, byId } = vetBookingGlobals({}, state);
+    await runPage('js/pages/vet-booking.js', globals);
+    const html = byId.get('vetBookingRoot').innerHTML;
+    const snapPos = html.indexOf('id="petHealthSnapshotPanel"');
+    const mrPos = html.indexOf('id="medicalRecordForm"');
+    assert.ok(snapPos > -1 && mrPos > -1 && snapPos < mrPos, 'khung thông số sức khỏe nằm ngay phía trên form ghi bệnh án');
+    assert.ok(html.includes('Dị ứng hải sản'));
+    assert.ok(html.includes('4.1 kg'));
+    assert.ok(html.includes('Chủ nuôi nhập'));
+    assert.ok(html.includes('Cơ sở ghi'));
+    assert.ok(html.includes('FVRCP'));
+    assert.ok(html.includes('38,4 °C'));
+  });
 });

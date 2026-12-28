@@ -114,7 +114,9 @@ function createPetService({ models, config, storageService, logger = console, cl
     },
 
     async remove(ownerId, id) {
-      const res = await models.pets.remove(id, ownerId);
+      const res = await models.pets.remove(id, ownerId, {protectActive:config?.booking?.protectActivePets === true});
+      if (res?.busy) throw conflict('Hệ thống đang bận, vui lòng thử lại.',undefined,'busy_retry');
+      if (res?.active) throw conflict('Thú cưng đang có lịch hẹn chưa kết thúc. Hãy xử lý lịch trước khi xóa hồ sơ.',undefined,'pet_has_active_booking');
       if (!res || !res.deleted) throw notFound('Không tìm thấy hồ sơ thú cưng này.');
       if (res.photoPublicId) {
         await removeQuietly(storageService, logger, res.photoPublicId, 'pet_remove_cleanup');

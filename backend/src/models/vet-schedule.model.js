@@ -419,8 +419,8 @@ module.exports = (db) => {
     return { vetCustom, vetWeekSlots, vetAbsences };
   }
 
-  async function listActiveVetsForProvider(providerId, date) {
-    const vets = await db.query(
+  async function listActiveVetsForProvider(providerId, date, tx = db) {
+    const vets = await tx.query(
       `SELECT TOP 50 u.UserId AS VetId, u.FullName, vf.ScheduleCustom,
               u.Specialty, u.ExperienceYears, u.Bio, u.AvatarUrl, u.Qualifications
        FROM dbo.Vet_Facilities vf
@@ -439,7 +439,7 @@ module.exports = (db) => {
     const customVetIds = vets.filter((v) => v.ScheduleCustom).map((v) => v.VetId);
     const weekSlotsByVet = new Map();
     if (customVetIds.length) {
-      const schedRows = await db.query(
+      const schedRows = await tx.query(
         `SELECT vs.VetId, vs.SlotTime
          FROM dbo.Vet_Schedules vs
          JOIN dbo.Vet_Facilities vf ON vf.VetId = vs.VetId AND vf.ProviderId = vs.ProviderId
@@ -452,7 +452,7 @@ module.exports = (db) => {
       }
     }
 
-    const absRows = await db.query(
+    const absRows = await tx.query(
       `SELECT a.AbsenceId, a.VetId,
               CONVERT(VARCHAR(10), a.FromDate, 23) AS FromDate,
               CONVERT(VARCHAR(10), a.ToDate, 23) AS ToDate,
@@ -465,7 +465,7 @@ module.exports = (db) => {
     );
     const absSlotsMap = new Map();
     if (absRows.some((a) => a.Mode === 'custom')) {
-      const sr = await db.query(
+      const sr = await tx.query(
         `SELECT s.AbsenceId, s.SlotTime
          FROM dbo.Vet_AbsenceSlots s
          JOIN dbo.Vet_Absences a ON a.AbsenceId = s.AbsenceId
@@ -495,7 +495,7 @@ module.exports = (db) => {
     // hiện trong modal "Xem hồ sơ" ở bước chọn bác sĩ. Không phải dữ liệu lịch (date), nên gom 1 lần
     // cho cả danh sách thay vì lặp lại theo từng vet.
     const vetIds = vets.map((v) => v.VetId);
-    const facRows = await db.query(
+    const facRows = await tx.query(
       `SELECT vf.VetId, p.ProviderId, p.Name
        FROM dbo.Vet_Facilities vf
        JOIN dbo.Providers p ON p.ProviderId = vf.ProviderId
@@ -508,7 +508,7 @@ module.exports = (db) => {
       if (!facilitiesByVet.has(r.VetId)) facilitiesByVet.set(r.VetId, []);
       facilitiesByVet.get(r.VetId).push({ providerId: r.ProviderId, name: r.Name });
     }
-    const completedRows = await db.query(
+    const completedRows = await tx.query(
       `SELECT VetId, COUNT(*) AS Cnt
        FROM dbo.Bookings
        WHERE VetId IN (${vetIds.map((_, i) => `@c${i}`).join(',')}) AND CompletedAt IS NOT NULL

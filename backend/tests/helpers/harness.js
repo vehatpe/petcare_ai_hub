@@ -9,7 +9,7 @@ const { createFakeModels } = require('./fake-models');
 async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, env = {}, clock: clockFn, config: configOverride, logger: loggerOverride, mailer } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test', JWT_SECRET: 'test-secret-test-secret-test-secret-123', BCRYPT_COST: '4', AUTH_RATE_LIMIT_MAX: '1000',
-    SERVE_FRONTEND: 'false', RAG_MIN_SCORE: '0.6', RAG_TOP_K: '3', RAG_CACHE_TTL_MS: '0', FORGOT_PASSWORD_MIN_MS: '0', ...env
+    SERVE_FRONTEND: 'false', BOOKING_DURABLE_NOTIFICATIONS: 'false', BOOKING_REQUIRE_CHECKIN: 'false', BOOKING_AUTO_ALLOCATE: 'false', BOOKING_VET_TRAVEL_MINUTES: '0', BOOKING_REQUIRE_STAY_DATES: 'false', BOOKING_PROTECT_ACTIVE_PETS: 'false', RAG_MIN_SCORE: '0.6', RAG_TOP_K: '3', RAG_CACHE_TTL_MS: '0', RAG_GENERAL_FALLBACK: 'false', RAG_REQUIRE_APPROVED: 'false', BOOKING_MAX_ADVANCE_DAYS: '730', BOOKING_MAX_PENDING: '500', BOOKING_RATE_LIMIT_MAX: '10000', FORGOT_PASSWORD_MIN_MS: '0', ...env
   });
   if (configOverride) {
     Object.keys(configOverride).forEach((k) => {
@@ -73,7 +73,7 @@ async function startTestApp({ now = '2026-06-10T03:00:00Z', ai, storageService, 
     const r = await call('POST', '/auth/login', { body: { identifier: mail, password } });
     return { token: r.data.token, user: r.data.user, res: r };
   }
-  return { call, req: call, registerAndLogin, baseUrl: base, registerCustomer, createPet, validPet, loginStaff, clock, testHelpers, models, config, close: () => new Promise((r) => server.close(r)) };
+  return { app, call, req: call, registerAndLogin, baseUrl: base, registerCustomer, createPet, validPet, loginStaff, clock, testHelpers, models, config, close: () => new Promise((r) => server.close(r)) };
 }
 
 module.exports = { startTestApp };

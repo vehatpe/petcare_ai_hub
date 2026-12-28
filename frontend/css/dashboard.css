@@ -53,6 +53,123 @@
   color: var(--color-dark-forest);
 }
 
+/* ---------- Provider Revenue Bar Chart ---------- */
+
+.rev-section {
+  margin-top: 24px;
+}
+
+.rev-head {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.rev-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rev-period-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rev-period-btn {
+  min-height: 36px;
+}
+
+.rev-select {
+  width: auto;
+  min-width: 112px;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.875rem;
+}
+
+.rev-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.rev-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-muted);
+  border: var(--border-hairline);
+}
+
+.rev-kpi-label {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.rev-kpi-value {
+  font-family: var(--font-family-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--color-dark-forest);
+}
+
+.rev-kpi-sub {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.rev-chart-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.rev-svg {
+  display: block;
+  width: 100%;
+  min-width: 520px;
+  height: auto;
+}
+
+.rev-grid {
+  stroke: rgba(16, 16, 8, 0.1);
+  stroke-width: 1;
+}
+
+.rev-tick {
+  font-family: var(--font-family-body);
+  font-size: 11px;
+  fill: var(--text-muted);
+}
+
+.rev-bar {
+  fill: var(--color-dark-forest);
+  transition: fill 0.15s ease;
+}
+
+.rev-bar:hover {
+  fill: var(--color-dark-forest-muted);
+}
+
+.rev-bar-zero {
+  fill: rgba(22, 51, 0, 0.14);
+}
+
+.rev-val {
+  font-family: var(--font-family-body);
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--text-primary);
+}
+
+.rev-empty-hint {
+  margin-top: 10px;
+}
+
 /* ---------- Provider Profile & Services Common Styles (S11.1) ---------- */
 
 .system-info-box {

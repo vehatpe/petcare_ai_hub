@@ -35,7 +35,11 @@ function createRouter({ services, mw, config, models }) {
     vetLink: require('../controllers/vet-link.controller')(services.vetLinkService),
     knowledgeReview: mk('knowledge-review', services),
     vetDocument: mk('vet-document', services),
-    notification: mk('notification', services)
+    notification: mk('notification', services),
+    payment: mk('payment', services),
+    chain: require('../controllers/chain.controller')(services.chainService),
+    care: require('../controllers/care.controller')(services.careService),
+    clinical: mk('clinical', services)
   };
   const { authenticate, requireRole } = mw;
   const customer = [authenticate, requireRole('customer')];
@@ -43,7 +47,7 @@ function createRouter({ services, mw, config, models }) {
   const provider = [authenticate, requireRole('provider')];
   const providerOrAdmin = [authenticate, requireRole('provider', 'admin')];
 
-  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter, forgotPasswordLimiter, resetPasswordLimiter } = createRateLimiters(config);
+  const { authLimiter, meLimiter, aiLimiter, changePasswordLimiter, uploadLimiter, profileLimiter, documentViewLimiter, notificationLimiter, forgotPasswordLimiter, resetPasswordLimiter, bookingLimiter } = createRateLimiters(config);
 
   // Health check endpoint (public, reports DB connectivity)
   r.get('/health', async (req, res) => {
@@ -84,6 +88,16 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/pets', customer, c.pet.list);
   r.post('/pets', customer, c.pet.create);
+  // Hồ sơ khám gửi chủ nuôi: chủ lịch và bác sĩ được gắn xem; chỉ bác sĩ được gắn ghi.
+  const recordParty = [authenticate, requireRole('customer', 'vet')];
+  const vetOnly = [authenticate, requireRole('vet')];
+  r.get('/bookings/:id/records', recordParty, uuidParam('id'), c.clinical.get);
+  r.put('/bookings/:id/records/prescription', vetOnly, uuidParam('id'), c.clinical.savePrescription);
+  r.put('/bookings/:id/records/lab-results', vetOnly, uuidParam('id'), c.clinical.saveLabResults);
+  r.post('/bookings/:id/records/attachments', vetOnly, uuidParam('id'), uploadLimiter, uploadSingle('document', config, { label: 'Tệp' }), c.clinical.upload);
+  r.delete('/bookings/:id/records/attachments/:attachmentId', vetOnly, uuidParam('id'), uuidParam('attachmentId'), c.clinical.removeAttachment);
+  r.get('/bookings/:id/records/attachments/:attachmentId', recordParty, uuidParam('id'), uuidParam('attachmentId'), documentViewLimiter, c.clinical.download);
+
   r.get('/pets/:id', customer, uuidParam('id'), c.pet.get);
   r.put('/pets/:id', customer, uuidParam('id'), c.pet.update);
   r.post('/pets/:id/photo', customer, uuidParam('id'), uploadLimiter, uploadSingle('photo', config), c.pet.setPhoto);
@@ -98,8 +112,37 @@ function createRouter({ services, mw, config, models }) {
   r.get('/pets/:id/medical-records', customer, uuidParam('id'), c.health.listMedicalRecords);
 
   r.get('/bookings', customer, c.booking.list);
-  r.post('/bookings', customer, c.booking.create);
+  r.post('/bookings', customer, bookingLimiter, c.booking.create);
+  const bookingParty = [authenticate, requireRole('customer', 'provider')];
+  const moneyViewer = [authenticate, requireRole('customer', 'provider', 'admin')];
+  r.get('/provider/chain', provider, c.chain.view);
+  r.get('/provider/chain/report', provider, c.chain.report);
+  r.post('/provider/chain/requests', provider, c.chain.request);
+  r.post('/provider/chain/leave', provider, c.chain.leave);
+  r.get('/admin/chain/overdue-leaves', admin, c.chain.overdueLeaves);
+  r.patch('/provider/chain/requests/:id', provider, uuidParam('id'), c.chain.decide);
+  r.delete('/provider/chain/branches/:id', provider, c.chain.removeBranch);
+  r.get('/provider/money-tasks', provider, c.payment.tasks);
+  r.get('/provider/settlements', provider, c.payment.settlements);
+  r.patch('/provider/settlements/:id/send', provider, uuidParam('id'), c.payment.sendTransfer);
+  r.patch('/provider/settlements/:id/receive', provider, uuidParam('id'), c.payment.receiveTransfer);
+  r.patch('/provider/settlements/:id/not-received', provider, uuidParam('id'), c.payment.transferNotReceived);
+  r.get('/bookings/:id/transfer-quote', customer, uuidParam('id'), c.payment.transferQuote);
+  r.get('/admin/money-tasks', admin, c.payment.tasks);
+  r.get('/bookings/:id/payments', moneyViewer, uuidParam('id'), c.payment.summary);
+  r.patch('/bookings/:id/payments/:paymentId/decision', providerOrAdmin, uuidParam('id'), uuidParam('paymentId'), c.payment.decideClaim);
+  r.post('/bookings/:id/payments/:paymentId/void', provider, uuidParam('id'), uuidParam('paymentId'), c.payment.voidPayment);
+  r.patch('/bookings/:id/payments/:paymentId/refunded', providerOrAdmin, uuidParam('id'), uuidParam('paymentId'), c.payment.markRefunded);
+  r.post('/bookings/:id/charges', provider, uuidParam('id'), c.payment.addCharge);
+  r.post('/bookings/:id/charges/:chargeId/void', provider, uuidParam('id'), uuidParam('chargeId'), c.payment.voidCharge);
+  r.post('/bookings/:id/payments', customer, uuidParam('id'), c.payment.payOnline);
+  r.post('/bookings/:id/payments/cash', provider, uuidParam('id'), c.payment.recordCash);
+  r.post('/bookings/:id/invoice', provider, uuidParam('id'), c.payment.issueInvoice);
   r.post('/bookings/:id/review', customer, uuidParam('id'), c.review.create);
+  r.get('/bookings/:id/reschedule-slots', customer, uuidParam('id'), c.booking.rescheduleSlots);
+  r.get('/bookings/:id/reschedule-vets', customer, uuidParam('id'), c.booking.rescheduleVets);
+  r.get('/bookings/:id/reschedule-options', customer, uuidParam('id'), c.booking.rescheduleOptions);
+  r.post('/bookings/:id/reschedule', customer, uuidParam('id'), c.booking.reschedule);
   r.get('/bookings/:id/transfer-options', customer, uuidParam('id'), c.booking.transferOptions);
   r.post('/bookings/:id/transfer-branch', customer, uuidParam('id'), c.booking.transferBranch);
   r.patch('/bookings/:id/cancel', authenticate, requireRole('customer', 'provider'), uuidParam('id'), c.booking.cancel);
@@ -109,6 +152,7 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/bookings/:id/vet', provider, uuidParam('id'), c.booking.assignVet);
   r.get('/bookings/:id/assignable-vets', provider, uuidParam('id'), c.booking.assignableVets);
 
+  r.get('/admin/revenue', admin, c.booking.adminRevenue);
   r.get('/provider/bookings', provider, c.booking.listForProvider);
   r.get('/provider/bookings/:id/health-screening', provider, uuidParam('id'), c.booking.healthScreening);
   r.get('/provider/reviews', provider, c.review.listOwn);
@@ -131,6 +175,8 @@ function createRouter({ services, mw, config, models }) {
   r.put('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.updateAbsence);
   r.delete('/vet/absences/:id', vet, uuidParam('id'), c.vetSchedule.removeAbsence);
   r.post('/vet/bookings/:id/medical-record', vet, uuidParam('id'), c.health.addMedicalRecordForBooking);
+  r.post('/vet/bookings/:id/medical-record/addenda', vet, uuidParam('id'), c.health.addAddendumForBooking);
+  r.post('/vet/bookings/:id/vitals', vet, uuidParam('id'), c.health.addVitalsForBooking);
   r.post('/vet/bookings/:id/vaccinations', vet, uuidParam('id'), c.health.addVaccinationForBooking);
 
   r.get('/dashboard/customer', customer, c.dashboard.customer);
@@ -166,6 +212,7 @@ function createRouter({ services, mw, config, models }) {
 
   r.get('/provider/profile', provider, c.provider.getProfile);
   r.get('/provider/overview', provider, c.provider.getOverview);
+  r.get('/provider/revenue', provider, c.provider.getRevenue);
   r.put('/provider/profile', provider, c.provider.updateProfile);
   r.put('/provider/profile/license-document', provider, uploadLimiter, uploadSingle('document', config, { label: 'Tệp giấy phép' }), c.provider.setLicenseDocument);
   r.delete('/provider/profile/license-document', provider, c.provider.clearLicenseDocument);
@@ -195,6 +242,26 @@ function createRouter({ services, mw, config, models }) {
   r.get('/provider/vets', providerOrAdmin, c.provider.listVets);
   r.post('/provider/vets/:id/disable', providerOrAdmin, uuidParam('id'), c.provider.disableVet);
   r.post('/provider/vets/:id/enable', providerOrAdmin, uuidParam('id'), c.provider.enableVet);
+  // Tiếp đón, tại quầy, đổi giờ, đổi ca, khiếu nại, đánh giá
+  const counterLimiter = require('express-rate-limit')({ windowMs: 10 * 60000, max: 30, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.user?.id || req.ip,
+    handler: (req, res) => res.status(429).json({ success: false, data: null, message: 'Tra cứu quá nhiều lần, vui lòng thử lại sau.' }) });
+  const complaintParty = [authenticate, requireRole('customer', 'provider', 'admin')];
+  r.post('/bookings/:id/check-in', provider, uuidParam('id'), c.care.checkIn);
+  r.delete('/bookings/:id/check-in', provider, uuidParam('id'), c.care.undoCheckIn);
+  r.post('/bookings/:id/proposals', provider, uuidParam('id'), c.care.propose);
+  r.patch('/proposals/:id', customer, uuidParam('id'), c.care.answerProposal);
+  r.post('/vet/bookings/:id/swap', vet, uuidParam('id'), c.care.swapVet);
+  r.post('/bookings/:id/complaints', customer, uuidParam('id'), c.care.createComplaint);
+  r.get('/complaints', complaintParty, c.care.listComplaints);
+  r.patch('/complaints/:id', complaintParty, uuidParam('id'), c.care.actComplaint);
+  r.get('/provider/review-replies', provider, c.care.listReviews);
+  r.post('/provider/reviews/:id/reply', provider, uuidParam('id'), c.care.replyReview);
+  r.get('/admin/reviews', admin, c.care.listReviews);
+  r.post('/admin/reviews/:id/hide', admin, uuidParam('id'), c.care.hideReview);
+  r.post('/provider/counter/lookup', provider, counterLimiter, c.care.lookup);
+  r.post('/provider/counter/customers', provider, counterLimiter, c.care.createCustomer);
+  r.post('/provider/counter/bookings', provider, c.care.counterBooking);
+  r.get('/provider/source-report', provider, c.care.sourceReport);
   return r;
 }
 

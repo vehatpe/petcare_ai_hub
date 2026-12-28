@@ -178,16 +178,17 @@ test('SLOT-B tạo lịch: khám 45+45 cùng bác sĩ vừa, thứ ba vet_slot_t
   await w.ok(c, 'sb-spa30', d, '07:00', { pet: 3 });
 });
 
-test('SLOT-B tạo lịch: bác sĩ cộng dồn TOÀN HỆ THỐNG (30 ở cơ sở 1 + 45 ở cơ sở 2 = 75, thêm 30 ở cơ sở 2 → vet_slot_taken)', async (t) => {
+test('SLOT-B tạo lịch: một bác sĩ chỉ nhận lịch tại một cơ sở trong mỗi khung 90 phút', async (t) => {
   const w = await setup();
   t.after(w.app.close);
   const c = await w.cust();
   const d = w.day(4);
   await w.ok(c, 'sb-med30', d, '08:30', { pet: 0, vet: w.vetC });
-  await w.ok(c, 'sb-med45-p2', d, '08:30', { pet: 1, vet: w.vetC });
-  const over = await w.book(c, 'sb-med30-p2', d, '08:30', { pet: 2, vet: w.vetC });
-  assert.equal(over.status, 409);
-  assert.equal(over.body.code, 'vet_slot_taken');
+  const cross = await w.book(c, 'sb-med45-p2', d, '08:30', { pet: 1, vet: w.vetC });
+  assert.equal(cross.status, 409);
+  assert.equal(cross.body.code, 'vet_slot_taken');
+  await w.ok(c, 'sb-med30', d, '08:30', { pet: 1, vet: w.vetC });
+  await w.ok(c, 'sb-med45-p2', d, '10:00', { pet: 2, vet: w.vetC });
 });
 
 test('SLOT-B tạo lịch: hủy lịch giải phóng phút; lịch no_show không còn chiếm chỗ', async (t) => {

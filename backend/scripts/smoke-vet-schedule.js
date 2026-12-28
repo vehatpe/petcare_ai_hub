@@ -265,6 +265,7 @@ async function run() {
       INSERT INTO dbo.Bookings (BookingId, BookingCode, UserId, PetId, ServiceId, ProviderId, VetId, PetName, ServiceName, ProviderLabel, PriceVnd, BookingDate, BookingTime, Status)
       VALUES ('${pastBookingId}', 'BK-SMKB2001', '${cust1Id}', '${pet1Id}', '${s2Id}', '${p2Id}', '${vetId}', N'Milo', N'Khám P2 B2', N'Smoke B2 Clinic 2', 200000, '${pastDate}', '07:00', 'confirmed');
     `);
+    await req(baseUrl, 'POST', `/vet/bookings/${pastBookingId}/medical-record`, tVet, { subjective: 'Smoke', objective: 'o', assessment: 'a', plan: 'p' });
     const compRes = await req(baseUrl, 'PATCH', `/vet/bookings/${pastBookingId}/complete`, tVet, {});
     assert.equal(compRes.status, 200);
     assert.equal(compRes.json.data.status, 'completed');
@@ -377,6 +378,7 @@ async function run() {
     await pool.request().query(`DELETE FROM dbo.Vet_Schedules WHERE VetId = '${vetOvId}';`);
     await pool.request().query(`DELETE FROM dbo.Vet_Facilities WHERE VetId = '${vetOvId}';`);
     if (createdBookingIds.length) {
+      await pool.request().query(`DELETE FROM dbo.Medical_Records WHERE BookingId IN (${createdBookingIds.map((id) => `'${id}'`).join(',')});`);
       await pool.request().query(`DELETE FROM dbo.Bookings WHERE BookingId IN (${createdBookingIds.map((id) => `'${id}'`).join(',')});`);
     }
     await pool.request().query(`DELETE FROM dbo.Pets WHERE PetId IN ('${pet1Id}', '${pet2Id}');`);

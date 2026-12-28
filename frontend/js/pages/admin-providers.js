@@ -18,7 +18,6 @@
   if (!user || user.role !== 'admin') return;
 
   const PAGE_SIZE = 20;
-  const OPTIONS_LIMIT = 50; // trần limit của server (cùng listUsers)
 
   const rootEl = document.getElementById('chainRoot');
   const listEl = document.getElementById('chainList');
@@ -34,10 +33,8 @@
   let items = [];
   let meta = { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 };
   const expanded = new Map(); // providerId -> { status: 'loading'|'ready'|'error', branches, message }
-  let editing = null; // { providerId, mode, search, options, optionsMeta, status, selected, fieldError, formError, saving }
   const busy = new Set();
   let searchTimer = null;
-  let editorTimer = null;
 
   const statusText = (p) => (p.isActive ? 'Đang hoạt động' : 'Tạm khóa');
 
@@ -67,40 +64,6 @@
     return `<div class="chain-branches" aria-live="polite">${inner}</div>`;
   }
 
-  function editorHtml(p) {
-    const ed = editing;
-    if (!ed || ed.providerId !== p.providerId) return '';
-    let body;
-    if (ed.status === 'loading') {
-      body = '<p class="panel-loading" role="status">Đang tải danh sách cơ sở…</p>';
-    } else if (ed.status === 'error') {
-      body = `<div class="panel-error" role="alert"><p>${esc(ed.formError || 'Không tải được danh sách cơ sở.')}</p><button type="button" class="btn btn-outline btn-sm" data-action="retry-options">Thử lại</button></div>`;
-    } else {
-      const showSearch = ed.search !== '' || (ed.optionsMeta && ed.optionsMeta.totalPages > 1);
-      const searchHtml = showSearch
-        ? `<input type="search" id="chainEditorSearch" class="form-control" maxlength="100" value="${esc(ed.search)}" placeholder="Lọc cơ sở theo tên hoặc mã…" aria-label="Lọc cơ sở chuỗi cha" data-action="editor-search">`
-        : '';
-      const opts = ed.options.map((o) => `<option value="${esc(o.providerId)}"${o.providerId === ed.selected ? ' selected' : ''}>${esc(o.name)}${o.area ? ' — ' + esc(o.area) : ''}</option>`).join('');
-      const emptyNote = ed.options.length ? '' : '<p class="chain-note">Không có cơ sở nào có thể làm chuỗi cha.</p>';
-      const fieldErr = ed.fieldError ? `<p class="chain-field-error" role="alert">${esc(ed.fieldError)}</p>` : '';
-      body = `${searchHtml}
-        <select id="chainParentSelect" class="form-control" data-action="pick-parent" aria-label="Cơ sở chuỗi cha"${ed.fieldError ? ' aria-invalid="true"' : ''}${ed.saving ? ' disabled' : ''}>
-          <option value="">— Chọn cơ sở chuỗi cha —</option>${opts}
-        </select>
-        ${emptyNote}${fieldErr}`;
-    }
-    const formErr = ed.status === 'ready' && ed.formError ? `<p class="chain-editor-error" role="alert">${esc(ed.formError)}</p>` : '';
-    const canSave = ed.status === 'ready' && !ed.saving;
-    return `<div class="chain-editor" role="group" aria-label="${esc(ed.mode === 'change' ? 'Đổi chuỗi' : 'Gán vào chuỗi')}">
-      <span class="chain-editor-label">${ed.mode === 'change' ? 'Đổi chuỗi' : 'Gán vào chuỗi'}</span>
-      ${body}${formErr}
-      <div class="chain-editor-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-action="save-parent"${canSave ? '' : ' disabled'}>${ed.saving ? 'Đang lưu…' : 'Lưu'}</button>
-        <button type="button" class="btn btn-outline btn-sm" data-action="cancel-edit"${ed.saving ? ' disabled' : ''}>Hủy</button>
-      </div>
-    </div>`;
-  }
-
   function actionsHtml(p) {
     const id = esc(p.providerId);
     const out = [];
@@ -109,10 +72,7 @@
     } else if (p.branchCount > 0) {
       // luật server: cơ sở đã có chi nhánh không thể trở thành chi nhánh
     } else if (p.parentProviderId) {
-      out.push(`<button type="button" class="btn btn-outline btn-sm" data-action="change-chain" data-provider-id="${id}">Đổi chuỗi</button>`);
       out.push(`<button type="button" class="btn btn-outline-danger btn-sm" data-action="remove-from-chain" data-provider-id="${id}">Gỡ khỏi chuỗi</button>`);
-    } else {
-      out.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-chain" data-provider-id="${id}">Gán vào chuỗi</button>`);
     }
     if (p.branchCount > 0) {
       const open = expanded.has(p.providerId);
@@ -134,7 +94,6 @@
         </div>
         <div class="chain-actions">${actionsHtml(p)}</div>
       </div>
-      ${editorHtml(p)}
       ${branchesHtml(p)}
     </li>`;
   }
@@ -190,77 +149,8 @@
     return Panel.load(listEl, fetchList, () => { syncExpanded(); render(); }, { loading: 'Đang tải danh sách cơ sở…' });
   }
 
-  // ---------- Hàng soạn thảo ----------
-  async function loadOptions() {
-    const ed = editing;
-    if (!ed) return;
-    ed.status = 'loading';
-    ed.formError = '';
-    render();
-    try {
-      const { data, meta: optMeta } = await Service.list({ chain: 'root', q: ed.search, limit: OPTIONS_LIMIT });
-      if (editing !== ed) return;
-      const current = items.find((x) => x.providerId === ed.providerId);
-      const currentParent = current ? current.parentProviderId : null;
-      ed.options = ((data && data.items) || []).filter((o) => o.providerId !== ed.providerId && !o.isSample && o.providerId !== currentParent);
-      ed.optionsMeta = optMeta || null;
-      if (ed.selected && !ed.options.some((o) => o.providerId === ed.selected)) ed.selected = '';
-      ed.status = 'ready';
-    } catch (err) {
-      if (editing !== ed) return;
-      ed.status = 'error';
-      ed.formError = err.message || 'Không tải được danh sách cơ sở.';
-    }
-    render();
-    if (ed.search) {
-      const input = document.getElementById('chainEditorSearch');
-      if (input && typeof input.focus === 'function') {
-        input.focus();
-        if (typeof input.setSelectionRange === 'function') input.setSelectionRange(ed.search.length, ed.search.length);
-      }
-    }
-  }
-
-  function openEditor(providerId, mode) {
-    if (editing && editing.saving) return;
-    editing = { providerId, mode, search: '', options: [], optionsMeta: null, status: 'loading', selected: '', fieldError: '', formError: '', saving: false };
-    loadOptions();
-  }
-
   async function reloadAfterChange() {
     await load();
-  }
-
-  async function saveParent() {
-    const ed = editing;
-    if (!ed || ed.saving || ed.status !== 'ready') return;
-    if (!ed.selected) {
-      ed.fieldError = 'Vui lòng chọn cơ sở chuỗi cha.';
-      render();
-      return;
-    }
-    ed.saving = true;
-    ed.fieldError = '';
-    ed.formError = '';
-    render();
-    try {
-      await Service.setParent(ed.providerId, ed.selected);
-      editing = null;
-      Toast.success('Đã cập nhật chuỗi', 'Cơ sở đã được gán vào chuỗi.');
-      await reloadAfterChange();
-    } catch (err) {
-      ed.saving = false;
-      if (err.status === 404) {
-        editing = null;
-        Toast.error(err.message || 'Không tìm thấy cơ sở.');
-        await reloadAfterChange();
-        return;
-      }
-      const fe = err.errors && err.errors.parentProviderId;
-      if (err.status === 422 && fe) ed.fieldError = String(fe);
-      else ed.formError = err.message || 'Không thể cập nhật chuỗi.';
-      render();
-    }
   }
 
   async function removeFromChain(providerId, name, parentName) {
@@ -276,7 +166,6 @@
     busy.add(providerId);
     try {
       await Service.setParent(providerId, null);
-      if (editing && editing.providerId === providerId) editing = null;
       Toast.success('Đã gỡ khỏi chuỗi', 'Cơ sở đã trở thành cơ sở độc lập.');
       await reloadAfterChange();
     } catch (err) {
@@ -306,11 +195,6 @@
     const id = btn.dataset.providerId;
     const row = id ? items.find((x) => x.providerId === id) : null;
     switch (action) {
-      case 'assign-chain': openEditor(id, 'assign'); break;
-      case 'change-chain': openEditor(id, 'change'); break;
-      case 'cancel-edit': if (editing && !editing.saving) { editing = null; render(); } break;
-      case 'save-parent': saveParent(); break;
-      case 'retry-options': loadOptions(); break;
       case 'toggle-branches': toggleBranches(id); break;
       case 'retry-branches':
         expanded.set(id, { status: 'loading' });
@@ -333,27 +217,10 @@
         page = 1;
         searchEl.value = '';
         filterEl.value = 'all';
-        editing = null;
         load();
         break;
       default: break;
     }
-  });
-
-  rootEl.addEventListener('change', (e) => {
-    const sel = e.target.closest('[data-action="pick-parent"]');
-    if (!sel || !editing) return;
-    editing.selected = String(sel.value || '');
-    editing.fieldError = '';
-  });
-
-  rootEl.addEventListener('input', (e) => {
-    const inp = e.target.closest('[data-action="editor-search"]');
-    if (!inp || !editing) return;
-    const ed = editing;
-    ed.search = String(inp.value || '').trim();
-    clearTimeout(editorTimer);
-    editorTimer = setTimeout(() => { if (editing === ed) loadOptions(); }, 300);
   });
 
   searchEl.addEventListener('input', () => {
@@ -361,7 +228,6 @@
     searchTimer = setTimeout(() => {
       q = String(searchEl.value || '').trim();
       page = 1;
-      editing = null;
       load();
     }, 300);
   });
@@ -369,7 +235,6 @@
   filterEl.addEventListener('change', () => {
     chain = filterEl.value || 'all';
     page = 1;
-    editing = null;
     load();
   });
 
@@ -377,7 +242,6 @@
 
   Pager.bind(pagerEl, (next) => {
     page = next;
-    editing = null;
     load();
   });
 

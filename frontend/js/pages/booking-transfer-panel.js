@@ -47,16 +47,27 @@
     past: 'đã qua giờ',
     full: 'Hết chỗ',
     closed: 'cơ sở không nhận lịch',
-    day_off: 'cơ sở nghỉ'
+    day_off: 'cơ sở nghỉ',
+    stay_overflow: 'vượt quá cuối ngày'
   };
   const VET_SLOT_REASON_LABELS = {
     past: 'đã qua giờ',
     full: 'Hết chỗ',
     closed: 'cơ sở không nhận lịch',
     day_off: 'cơ sở nghỉ',
+    stay_overflow: 'vượt quá cuối ngày',
     vet_off: 'Bác sĩ không làm việc',
     vet_busy: 'Bác sĩ đã có lịch'
   };
+  const HOURLY_UNIT_RE = /(?:^|[\s/(-])(?:giờ|gio|hour|hr|h)(?:$|[\s/)-])/i;
+  function hourlyEndTime(time, hours) {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(time || ''));
+    const h = Number(hours);
+    if (!m || !Number.isInteger(h) || h < 1 || h > 12) return null;
+    const total = Number(m[1]) * 60 + Number(m[2]) + h * 60;
+    if (total >= 24 * 60) return null;
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  }
 
   const PAGE_STATUSES = ['pending', 'confirmed'];
   const SERVER_STATE_CODES = ['not_transferable', 'transfer_too_late', 'transfer_limit'];
@@ -113,7 +124,18 @@
       return v ? (v.slots || []) : st.slots;
     };
     const isDateValid = () => Boolean(st.date) && st.date >= Fmt.todayIso();
-    const isReady = () => Boolean(st && st.opts && st.opts.transferable && selectedService() && isDateValid() && st.time && st.vetsState !== 'loading' && !st.busy);
+    const isAnyStay = () => selectedService()?.category === 'hotel';
+    const isHourlyStay = () => isAnyStay() && HOURLY_UNIT_RE.test(String(selectedService()?.unit || '').trim());
+    const isStay = () => isAnyStay() && !isHourlyStay();
+    const nights = () => (Date.parse(st.checkoutDate + 'T00:00:00Z') - Date.parse(st.date + 'T00:00:00Z')) / 86400000;
+    const stayHoursValid = () => Number.isInteger(Number(st.stayHours)) && Number(st.stayHours) >= 1 && Number(st.stayHours) <= 12;
+    const stayValid = () => {
+      if (isStay()) return Number.isInteger(nights()) && nights() >= 1 && nights() <= 30;
+      if (isHourlyStay()) return stayHoursValid() && (!st.time || Boolean(hourlyEndTime(st.time, st.stayHours)));
+      return true;
+    };
+    const nextDay = () => st.date ? new Date(Date.parse(st.date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : '';
+    const isReady = () => stayValid() && Boolean(st && st.opts && st.opts.transferable && selectedService() && isDateValid() && st.time && st.vetsState !== 'loading' && !st.busy);
 
     /* ---------- Vẽ lại (giữ tiêu điểm bàn phím) ---------- */
     function activeKey() {
@@ -145,10 +167,14 @@
       const token = ++optionsToken;
       if (!keepSelection) { cur.phase = 'loading'; cur.error = ''; paint('title', [cur.bookingId]); }
       try {
-        const data = await BookingTransferService.options(cur.bookingId);
+        const data = await BookingTransferService.options(cur.bookingId, cur.sameFacility);
         if (token !== optionsToken || st !== cur) return;
         cur.opts = data || { transferable: false, reason: 'status', branches: [] };
         cur.phase = 'ready';
+        if (cur.sameFacility && cur.opts.transferable && cur.opts.branches.length && !cur.branchId) {
+          cur.branchId=cur.opts.branches[0].providerId;
+          cur.serviceId=cur.opts.branches[0].services[0].id;
+        }
         if (cur.branchId && !selectedBranch()) { cur.branchId = null; cur.serviceId = null; cur.time = null; resetSlots(); resetVets(); }
         else if (cur.serviceId && !selectedService()) { cur.serviceId = null; cur.time = null; resetSlots(); resetVets(); }
       } catch (err) {
@@ -170,7 +196,11 @@
       cur.slotsState = 'loading';
       paint();
       try {
-        const data = await Catalog.slots(cur.serviceId, cur.date);
+        const checkout = isStay() && stayValid() ? cur.checkoutDate : null;
+        const stayHours = isHourlyStay() && stayHoursValid() ? Number(cur.stayHours) : null;
+        const data = await (cur.sameFacility
+          ? BookingTransferService.slots(cur.bookingId, cur.date, checkout, stayHours)
+          : Catalog.slots(cur.serviceId, cur.date, checkout, stayHours));
         if (token !== slotsToken || st !== cur) return;
         cur.slots = Array.isArray(data) ? data : [];
         cur.slotsState = 'ready';
@@ -191,7 +221,7 @@
       let failed = false;
       let data = [];
       try {
-        const res = await Catalog.vets(cur.serviceId, cur.date);
+        const res=await (cur.sameFacility?BookingTransferService.vets(cur.bookingId,cur.date):Catalog.vets(cur.serviceId,cur.date));
         data = (res && Array.isArray(res.vets)) ? res.vets : [];
       } catch (err) {
         failed = true;
@@ -225,11 +255,11 @@
     }
 
     /* ---------- Mở / đóng ---------- */
-    function open(bookingId) {
+    function open(bookingId, sameFacility = false) {
       if (st && st.bookingId === bookingId) return; // đã mở: không gọi lại API
       const prevId = st ? st.bookingId : null;
       st = {
-        bookingId, phase: 'loading', opts: null, optionsError: '',
+        bookingId, sameFacility, checkoutDate: '', stayHours: Number(findBooking(bookingId)?.stayHours) || 1, phase: 'loading', opts: null, optionsError: '',
         branchId: null, serviceId: null, date: '', time: null, vetId: null,
         slots: [], slotsState: 'idle', vets: [], vetsState: 'idle',
         busy: false, error: '', notice: '', fieldErrors: {}
@@ -263,16 +293,25 @@
     }
 
     /* ---------- Gửi ---------- */
-    function confirmText(b, branch, service) {
+    function confirmText(b, branch, service, quote) {
       const vet = selectedVet();
-      const diff = priceDiffText(service.priceVnd, b.priceVnd);
+      const mult = isStay() ? nights() : (isHourlyStay() ? Number(st.stayHours) : 1);
+      const total = service.priceVnd * mult;
+      const diff = priceDiffText(total, b.priceVnd);
+      const unitLabel = isStay() ? `${nights()} đêm` : (isHourlyStay() ? `${st.stayHours} giờ` : service.unit);
+      const end = isHourlyStay() ? hourlyEndTime(st.time, st.stayHours) : null;
       const parts = [
-        `Chuyển lịch từ ${b.providerName} sang ${branch.name}${branch.area ? ` (${branch.area})` : ''}.`,
+        st.sameFacility ? `Đổi lịch tại ${branch.name}.` : `Chuyển lịch từ ${b.providerName} sang ${branch.name}${branch.area ? ` (${branch.area})` : ''}.`,
         `Dịch vụ: ${service.name}.`,
-        `Thời gian: ${Fmt.dateLong(st.date)} lúc ${st.time}.`,
-        `Giá: ${Fmt.vnd(service.priceVnd)} / ${service.unit}${diff ? ` (${diff})` : ''}.`
+        `Thời gian: ${Fmt.dateLong(st.date)} lúc ${st.time}${end ? ` (${st.stayHours} giờ, dự kiến đón ${end})` : ''}.`,
+        `Giá: ${Fmt.vnd(total)} / ${unitLabel}${diff ? ` (${diff})` : ''}.`
       ];
+      if (isStay()) parts.push(`Ngày trả: ${Fmt.dateLong(st.checkoutDate)}.`);
       if (vet) parts.push(`Bác sĩ ưu tiên: ${vet.fullName}.`);
+      if (quote) {
+        parts.push(`Đã trả: ${Fmt.vnd(quote.paidVnd)}. Còn phải trả: ${Fmt.vnd(quote.remainingVnd)}. Cọc yêu cầu mới: ${Fmt.vnd(quote.depositVnd)}.`);
+        if (quote.refundVnd > 0) parts.push(`Bạn được hoàn ${Fmt.vnd(quote.refundVnd)} sau khi dịch vụ hoàn tất và cơ sở gửi phiếu thanh toán; chi nhánh đã nhận tiền sẽ hoàn.`);
+      }
       parts.push('Lịch sẽ cần chi nhánh mới xác nhận lại.');
       return parts.join(' ');
     }
@@ -286,9 +325,15 @@
       if (!b || !branch || !service) return;
       submitting = true;
       try {
+        let quote = null;
+        if (BookingTransferService.quote) {
+          const units = isStay() ? nights() : (isHourlyStay() ? Number(cur.stayHours) : 1);
+          try { quote = await BookingTransferService.quote(cur.bookingId, cur.serviceId, units); } catch (_) { /* vẫn cho xác nhận, máy chủ kiểm tra lại */ }
+          if (st !== cur) return;
+        }
         const ok = await Dialog.confirm({
-          title: 'Chuyển lịch sang chi nhánh mới?',
-          text: confirmText(b, branch, service),
+          title: cur.sameFacility ? 'Xác nhận đổi ngày giờ?' : 'Chuyển lịch sang chi nhánh mới?',
+          text: confirmText(b, branch, service, quote),
           confirmLabel: 'Xác nhận chuyển',
           cancelLabel: 'Giữ lịch hiện tại',
           danger: false
@@ -300,10 +345,12 @@
         cur.fieldErrors = {};
         paint();
         const body = { serviceId: cur.serviceId, date: cur.date, time: cur.time };
+        if (isStay()) body.checkoutDate = cur.checkoutDate;
+        if (isHourlyStay()) body.stayHours = Number(cur.stayHours);
         if (vetChoiceVisible() && cur.vetId) body.preferredVetId = cur.vetId;
         let dto;
         try {
-          dto = await BookingTransferService.transfer(cur.bookingId, body);
+          dto = await BookingTransferService.transfer(cur.bookingId, body, cur.sameFacility);
         } catch (err) {
           cur.busy = false;
           handleError(cur, err);
@@ -320,7 +367,7 @@
         restoreFocus(`open:${cur.bookingId}`);
         Toast.show({
           title: 'Đã chuyển lịch',
-          message: `Đã chuyển lịch sang ${toName}. Chi nhánh sẽ xác nhận lại lịch của bạn.`,
+          message: cur.sameFacility ? 'Đã đổi ngày giờ. Cơ sở sẽ xác nhận lại.' : `Đã chuyển lịch sang ${toName}. Chi nhánh sẽ xác nhận lại lịch của bạn.`,
           type: 'success'
         });
         if (typeof onTransferred === 'function') onTransferred(dto);
@@ -369,7 +416,7 @@
       const action = btn && btn.dataset ? btn.dataset.action : '';
       if (!action || action.indexOf('xfer-') !== 0) return;
       const id = btn.dataset.bookingId;
-      if (action === 'xfer-open') { if (id) open(id); return; }
+      if (action === 'xfer-open' || action === 'xfer-reschedule') { if (id) open(id, action==='xfer-reschedule'); return; }
       if (!st) return;
       if (action === 'xfer-close') { close(); return; }
       if (action === 'xfer-retry') { loadOptions(); return; }
@@ -389,15 +436,21 @@
         paint();
       } else if (t.name === 'xfer-service') {
         st.serviceId = t.value || null;
+        if (isStay() && !stayValid()) st.checkoutDate=nextDay();
         st.time = null; st.fieldErrors = {};
         refreshAvailability();
         paint();
       } else if (t.name === 'xfer-date') {
         st.date = t.value || '';
+        if (isStay() && !stayValid()) st.checkoutDate=nextDay();
         st.time = null; delete st.fieldErrors.date; delete st.fieldErrors.time;
         if (st.date && !isDateValid()) st.fieldErrors.date = 'Vui lòng chọn ngày từ hôm nay trở đi.';
         refreshAvailability({ keepVet: true });
         paint();
+      } else if (t.name === 'xfer-checkout') {
+        st.checkoutDate = t.value; st.time = null; refreshAvailability(); paint();
+      } else if (t.name === 'xfer-stay-hours') {
+        st.stayHours = Number(t.value) || 1; st.time = null; delete st.fieldErrors.stayHours; refreshAvailability(); paint();
       } else if (t.name === 'xfer-time') {
         st.time = t.value || null;
         delete st.fieldErrors.time;
@@ -413,7 +466,7 @@
     function button(b) {
       if (!PAGE_STATUSES.includes(b.status)) return '';
       const hidden = st && st.bookingId === b.id ? ' hidden' : '';
-      return `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-open" data-booking-id="${esc(b.id)}" data-xfer-key="open:${esc(b.id)}"${hidden}>Chuyển chi nhánh</button>`;
+      return `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-open" data-booking-id="${esc(b.id)}" data-xfer-key="open:${esc(b.id)}"${hidden}>Chuyển chi nhánh</button> <button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-reschedule" data-booking-id="${esc(b.id)}"${hidden}>Đổi lịch</button>`;
     }
 
     const fieldError = (msg) => (msg ? `<p class="form-error xfer-error" role="alert">${esc(msg)}</p>` : '');
@@ -485,7 +538,7 @@
       }
       return `
         <fieldset class="xfer-fieldset">
-          <legend class="xfer-legend">Giờ hẹn mới</legend>
+          <legend class="xfer-legend">${isAnyStay() ? 'Khung giờ đến mới' : 'Giờ hẹn mới'}</legend>
           ${st.notice ? `<p class="form-hint xfer-notice" role="status">${esc(st.notice)}</p>` : ''}
           ${inner}
           ${fieldError(st.fieldErrors.time)}
@@ -514,7 +567,7 @@
     function section(b) {
       if (!st || st.bookingId !== b.id) return '';
       const id = esc(b.id);
-      const head = `<h4 class="xfer-title" id="xferTitle-${id}" tabindex="-1" data-xfer-key="title">Chuyển sang chi nhánh khác</h4>`;
+      const head = `<h4 class="xfer-title" id="xferTitle-${id}" tabindex="-1" data-xfer-key="title">${st.sameFacility?'Đổi ngày giờ tại cơ sở hiện tại':'Chuyển sang chi nhánh khác'}</h4>`;
       const closeBtn = `<button type="button" class="btn btn-ghost btn-sm xfer-btn" data-action="xfer-close" data-xfer-key="close"${st.busy ? ' disabled' : ''}>Đóng</button>`;
       const open = `<div class="xfer-panel" role="region" aria-labelledby="xferTitle-${id}" data-xfer-panel="${id}"${st.busy ? ' aria-busy="true"' : ''}>`;
 
@@ -533,18 +586,21 @@
           <div class="xfer-actions">${closeBtn}</div></div>`;
       }
 
+      const stayHoursOptions = Array.from({ length: 12 }, (_, i) => i + 1)
+        .map((h) => `<option value="${h}"${Number(st.stayHours) === h ? ' selected' : ''}>${h} giờ</option>`)
+        .join('');
       const dateBlock = st.serviceId ? `
         <div class="form-group xfer-date-group">
-          <label for="xferDate-${id}">Ngày hẹn mới</label>
-          <input type="date" id="xferDate-${id}" name="xfer-date" class="form-control xfer-date" min="${esc(Fmt.todayIso())}" value="${esc(st.date)}" data-xfer-key="date"${st.busy ? ' disabled' : ''}>
+          <label for="xferDate-${id}">${isAnyStay() ? 'Ngày đến mới' : 'Ngày hẹn mới'}</label>
+          <input type="date" id="xferDate-${id}" name="xfer-date" class="form-control xfer-date" min="${esc(Fmt.todayIso())}" max="${esc(new Date(Date.parse(Fmt.todayIso() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10))}" value="${esc(st.date)}" data-xfer-key="date"${st.busy ? ' disabled' : ''}>
           ${fieldError(st.fieldErrors.date)}
-        </div>` : '';
+        </div>${isStay() ? `<div class="form-group"><label for="xferCheckout-${id}">Ngày trả thú cưng (1–30 đêm)</label><input type="date" id="xferCheckout-${id}" name="xfer-checkout" class="form-control" min="${esc(nextDay())}" value="${esc(st.checkoutDate)}"${st.busy ? ' disabled' : ''}>${fieldError(st.fieldErrors.checkoutDate)}</div>` : ''}${isHourlyStay() ? `<div class="form-group"><label for="xferStayHours-${id}">Số giờ gửi trong ngày (1–12 giờ)</label><select id="xferStayHours-${id}" name="xfer-stay-hours" class="form-control"${st.busy ? ' disabled' : ''}>${stayHoursOptions}</select>${fieldError(st.fieldErrors.stayHours)}</div>` : ''}` : '';
       const ready = isReady();
       return `${open}${head}
-        <p class="xfer-note">${esc(TRANSFER_NOTE)}</p>
+        <p class="xfer-note">${esc(st.sameFacility?'Lịch sẽ trở về chờ xác nhận tại cơ sở hiện tại.':TRANSFER_NOTE)}</p>
         ${serverError}
-        ${renderBranches(b)}
-        ${renderServices(b)}
+        ${st.sameFacility?'':renderBranches(b)}
+        ${st.sameFacility?'':renderServices(b)}
         ${dateBlock}
         ${renderSlots(b)}
         ${st.serviceId ? renderVets() : ''}

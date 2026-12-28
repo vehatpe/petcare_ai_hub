@@ -134,6 +134,7 @@ describe('S40: isAwaitingClose & vet complete', () => {
     assert.equal(fRes.body.code, 'too_early');
 
     // Vet A hoàn tất lịch đã quá giờ -> 200
+    app.testHelpers.addClinicalRecord(pastId);
     const okRes = await call('PATCH', `/vet/bookings/${pastId}/complete`, { token: vetA.token, body: {} });
     assert.equal(okRes.status, 200, JSON.stringify(okRes.body));
     assert.equal(okRes.data.status, 'completed');
@@ -153,6 +154,7 @@ describe('S40: isAwaitingClose & vet complete', () => {
     assert.equal(cItem.canReview, true);
 
     // Đua giữa provider và vet: đúng một bên thắng
+    app.testHelpers.addClinicalRecord(raceId);
     const [r1, r2] = await Promise.all([
       call('PATCH', `/vet/bookings/${raceId}/complete`, { token: vetA.token, body: {} }),
       call('PATCH', `/bookings/${raceId}/complete`, { token: prov.token, body: {} })
