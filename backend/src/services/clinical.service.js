@@ -1,4 +1,5 @@
 'use strict';
+const { assertCheckedIn } = require('../utils/visit-guards');
 const crypto = require('node:crypto');
 const { notFound, validation, forbidden, conflict } = require('../utils/errors');
 const { assertAllowed } = require('../utils/file-sniff');
@@ -69,6 +70,7 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
   async function forEdit(user, bookingId) {
     if (user.role !== 'vet') throw forbidden('Chỉ bác sĩ phụ trách mới được cập nhật hồ sơ khám.');
     const booking = await access(user, bookingId);
+    await assertCheckedIn(models, config, booking.id);
     if (!canEdit(user, booking)) {
       throw conflict(
         `Chỉ cập nhật được khi lịch đã xác nhận và đến ngày khám, hoặc trong ${EDIT_DAYS} ngày sau khi hoàn tất.`,

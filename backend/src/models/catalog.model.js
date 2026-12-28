@@ -15,7 +15,7 @@ const SERVICE_SELECT = `
     SELECT COUNT(*) AS RatingCount,
            CASE WHEN COUNT(*) = 0 THEN NULL ELSE ROUND(AVG(CAST(r.Rating AS FLOAT)), 1) END AS RatingAvg
     FROM dbo.Reviews r
-    WHERE r.ProviderId = p.ProviderId
+    WHERE r.ProviderId = p.ProviderId AND r.HiddenAt IS NULL
   ) rv
   WHERE s.IsActive = 1 AND p.IsActive = 1`;
 
@@ -39,7 +39,7 @@ module.exports = (db) => ({
          SELECT COUNT(*) AS RatingCount,
                 CASE WHEN COUNT(*) = 0 THEN NULL ELSE ROUND(AVG(CAST(r.Rating AS FLOAT)), 1) END AS RatingAvg
          FROM dbo.Reviews r
-         WHERE r.ProviderId = p.ProviderId
+         WHERE r.ProviderId = p.ProviderId AND r.HiddenAt IS NULL
        ) rv
        WHERE p.IsActive = 1
        ORDER BY p.Name, p.ProviderId`,

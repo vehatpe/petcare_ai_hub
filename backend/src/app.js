@@ -26,6 +26,7 @@ const { createKnowledgeReviewService } = require('./services/knowledge-review.se
 const { createNotificationService } = require('./services/notification.service');
 const { createPaymentService } = require('./services/payment.service');
 const { createChainService } = require('./services/chain.service');
+const { createCareService } = require('./services/care.service');
 const { createClinicalService } = require('./services/clinical.service');
 const { createMailer } = require('./services/mailer');
 
@@ -96,6 +97,7 @@ function createApp({ models, config, ai, storageService, mailer, clock = () => n
     storageService: resolvedStorage,
     knowledgeReviewService: createKnowledgeReviewService({ ...deps, aiRagService })
   };
+  services.careService = createCareService({ ...deps, paymentService, bookingService: services.bookingService, petService: services.petService });
   const mw = createAuth({ models, config });
 
   app.use('/api/v1', createRouter({ services, mw, config, models }));

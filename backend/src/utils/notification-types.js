@@ -50,6 +50,20 @@ const NOTIFICATION_TYPES = Object.freeze({
   CHAIN_APPROVED: 'chain.approved',
   CHAIN_REJECTED: 'chain.rejected',
   CHAIN_REMOVED: 'chain.removed',
+  VISIT_CHECKED_IN: 'visit.checked_in',
+  VISIT_OVERDUE: 'visit.overdue',
+  VISIT_OVERDUE_ADMIN: 'visit.overdue_admin',
+  VISIT_UNFINISHED: 'visit.unfinished',
+  VISIT_CANCELLED_OVERDUE: 'visit.system_cancelled',
+  PROPOSAL_CREATED: 'proposal.created',
+  PROPOSAL_ANSWERED: 'proposal.answered',
+  VET_SWAP_UNRESOLVED: 'vet.swap_unresolved',
+  COMPLAINT_NEW: 'complaint.new',
+  COMPLAINT_UPDATE: 'complaint.update',
+  COMPLAINT_CLOSED: 'complaint.closed',
+  COMPLAINT_ESCALATED: 'complaint.escalated',
+  CHARGE_ADDED: 'charge.added',
+  REVIEW_REPLIED: 'review.replied',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
@@ -311,7 +325,24 @@ const chainDef = (title, body) => simpleDef({
   link: 'provider-dashboard.html#providerChain'
 });
 
+// Thông báo một người nhận, nội dung = nhãn (dịch vụ · mã) + câu hướng dẫn cố định.
+const careDef = (title, hint, link) => simpleDef({ title, allowed: ['label'], body: (p) => `${reqName(p, 'label')}. ${hint}.`, link });
+
 const F6C_DEFINITIONS = {
+  [NOTIFICATION_TYPES.VISIT_CHECKED_IN]: careDef('Cơ sở đã tiếp nhận thú cưng', 'Lịch đang được thực hiện', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.VISIT_OVERDUE]: careDef('Lịch quá giờ chưa được xử lý', 'Hãy check-in, ghi vắng mặt hoặc hủy lịch', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.VISIT_OVERDUE_ADMIN]: careDef('Cơ sở bỏ lịch quá 48 giờ', 'Lịch sẽ tự hủy ở mốc 72 giờ', 'admin-bookings.html'),
+  [NOTIFICATION_TYPES.VISIT_UNFINISHED]: careDef('Lịch đã tiếp nhận chưa hoàn tất', 'Hãy hoàn tất lịch', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.VISIT_CANCELLED_OVERDUE]: careDef('Lịch hẹn đã được hệ thống hủy', 'Tiền đã trả được lập phiếu hoàn', 'notifications.html'),
+  [NOTIFICATION_TYPES.PROPOSAL_CREATED]: careDef('Cơ sở đề xuất giờ hẹn mới', 'Vui lòng đồng ý hoặc từ chối trước giờ cũ', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.PROPOSAL_ANSWERED]: careDef('Khách đã trả lời đề xuất đổi giờ', 'Xem lại lịch hẹn', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.VET_SWAP_UNRESOLVED]: careDef('Bác sĩ xin đổi ca, chưa có người thay', 'Hãy gán bác sĩ khác hoặc đề xuất giờ mới', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_NEW]: careDef('Có khiếu nại mới', 'Hãy trả lời trong 3 ngày', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_UPDATE]: careDef('Khiếu nại đã có phản hồi', 'Xem kết quả xử lý', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_CLOSED]: careDef('Khiếu nại đã đóng', 'Kiểm tra khoản cần hoàn nếu có', 'provider-bookings.html'),
+  [NOTIFICATION_TYPES.COMPLAINT_ESCALATED]: careDef('Khiếu nại cần quản trị viên quyết định', 'Xem và ra quyết định', 'admin-bookings.html'),
+  [NOTIFICATION_TYPES.CHARGE_ADDED]: careDef('Cơ sở thêm phí vào lịch hẹn', 'Kiểm tra khung thanh toán', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.REVIEW_REPLIED]: careDef('Cơ sở đã trả lời đánh giá của bạn', 'Xem phản hồi', 'customer-dashboard.html'),
   [NOTIFICATION_TYPES.CHAIN_REQUESTED]: chainDef((what) => `Có yêu cầu ${what}`, (name, what) => `${name} gửi yêu cầu ${what}.`),
   [NOTIFICATION_TYPES.CHAIN_APPROVED]: chainDef((what) => `Yêu cầu ${what} đã được duyệt`, (name, what) => `${name} đã duyệt yêu cầu ${what}.`),
   [NOTIFICATION_TYPES.CHAIN_REJECTED]: chainDef((what) => `Yêu cầu ${what} bị từ chối`, (name, what) => `${name} đã từ chối yêu cầu ${what}.`),

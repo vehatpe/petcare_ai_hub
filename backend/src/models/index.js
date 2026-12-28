@@ -29,6 +29,7 @@ async function createSqlModels(dbConfig) {
     payments: require('./payment.model')(db),
     settlements: require('./settlement.model').createSettlementModel(db),
     chain: require('./chain.model').createChainModel(db),
+    care: require('./care.model').createCareModel(db),
     notifications: require('./notification.model')(db),
     clinical: require('./clinical.model')(db),
     passwordResets: require('./password-reset.model')(db),

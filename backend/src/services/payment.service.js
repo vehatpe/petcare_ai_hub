@@ -321,16 +321,23 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
       const description = text(input.description, 150, 'description', { min: 2 });
       const quantity = whole(input.quantity ?? 1, 1, 999, 'quantity', 'Số lượng');
       const unitPriceVnd = whole(input.unitPriceVnd, 1, 100000000, 'unitPriceVnd', 'Đơn giá');
+      const consent = category === 'discount' ? null : input.consent;
+      if (category !== 'discount' && consent !== 'in_person' && consent !== 'phone') {
+        throw validation('Ghi rõ cách khách đã đồng ý.', { consent: 'Chọn trực tiếp hoặc qua điện thoại.' });
+      }
       await locked(user, bookingId, async (tx, b, m) => {
         assertCurrent(user, b);
         if (!canCharge(b)) throw conflict('Chỉ thêm phí cho lịch đã xác nhận, từ ngày hẹn, trước khi gửi phiếu thanh toán.', undefined, 'charges_locked');
         const next = m.totalVnd + (category === 'discount' ? -1 : 1) * quantity * unitPriceVnd;
         if (next < 0 || next > MAX_TOTAL) throw validation('Tổng tiền sau khi thêm không hợp lệ.', { unitPriceVnd: 'Kiểm tra lại số tiền.' });
-        await model().insertCharge({ bookingId, category, description, quantity, unitPriceVnd, actorUserId: user.id, createdAt: now() }, tx);
+        await model().insertCharge({ bookingId, category, description, quantity, unitPriceVnd, consent, actorUserId: user.id, createdAt: now() }, tx);
         await audit(user.id, 'charge_add', bookingId, { category, amountVnd: quantity * unitPriceVnd }, tx);
       });
       const result = await this.summary(user, bookingId);
-      if (result.outstandingVnd > 0) await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, user.id, `charges:${todayInTz(clock(), config.timezone)}`);
+      await notifier.guard(async () => {
+        const ctx = await models.bookings.getNotificationContext(bookingId);
+        if (ctx) await notifier.send([ctx.ownerId], { type: NT.CHARGE_ADDED, params: { label: `${ctx.serviceName} · ${description}` }, dedupeKey: `booking:${bookingId}:charge:${result.charges.length}` }, { actorUserId: user.id });
+      });
       return result;
     },
 

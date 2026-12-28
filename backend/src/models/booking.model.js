@@ -1,6 +1,7 @@
 'use strict';
 const { T, lc, iso, isUniqueViolation, acquireVetLock } = require('./db');
 const { CHARGES_SQL, PAID_SQL, PENDING_SQL } = require('./money-sql');
+const { createCareModel } = require('./care.model');
 const { HELD_VET_EQ_SQL, ETA_APPLY_SQL, ETA_COLUMNS_SQL, AWAITING_VET_SQL, NEEDS_REASSIGN_SQL, NEEDS_REASSIGN_REASON_SQL, REASSIGN_NOTE, REASSIGN_NOTES } = require('../utils/vet-availability');
 const { decideBooking, etaFromAhead, fits } = require('../utils/slot-budget');
 const { stayFits, hourlyStayFits, hasHourlyPetOverlap, nightsBetween } = require('../utils/booking-stay');
@@ -367,6 +368,7 @@ const medSlotResource = (providerId, date, time) => `medslot:${lcId(providerId)}
 const svcSlotResource = (providerId, serviceId, date, time) => `svcslot:${lcId(providerId)}:${lcId(serviceId)}:${date}:${time}`;
 
 module.exports = (db) => {
+  const care = createCareModel(db);
   const audit = require('./audit.model')(db);
   const getByOwner = async (id, ownerId, tx = db) =>
     mapCustomer((await tx.query(`${SELECT} WHERE b.BookingId = @id AND b.UserId = @owner`, { id: [T.guid, id], owner: [T.guid, ownerId] }))[0]);
@@ -598,9 +600,10 @@ module.exports = (db) => {
               if (!stayFits(await readStayRows(tx,{serviceId:b.serviceId,date:b.date,checkoutDate:b.checkoutDate}),b.date,b.checkoutDate,input.capacity)) return {ok:false,reason:'full'};
             } else if (b.stayHours) {
               if (!hourlyStayFits(await readHourlyStayRows(tx,{serviceId:b.serviceId,date:b.date}),b.time,b.stayHours,input.capacity)) return {ok:false,reason:'full'};
-            } else input.serviceCount = await readServiceCount(tx, { serviceId: b.serviceId, ...slot });
+            } else input.serviceCount = await readServiceCount(tx, { serviceId: b.serviceId, ...slot }) + (await care.held({ serviceId: b.serviceId, date: b.date, time: b.time }, tx)).count;
           } else {
             input.serviceUsedMinutes = await readServiceUsed(tx, { serviceId: b.serviceId, providerId: b.providerId, ...slot });
+            input.serviceUsedMinutes += (await care.held({ serviceId: b.serviceId, date: b.date, time: b.time }, tx)).minutes;
             if (category === 'medical' && b.preferredVetId) {
               input.preferredVet = { usedMinutes: await readVetUsed(tx, { vetId: b.preferredVetId, providerId: b.providerId, ...slot }) };
             } else if (category === 'medical' && eligibleVetIds.length) {
@@ -1131,6 +1134,7 @@ module.exports = (db) => {
             } else input.serviceCount = await readServiceCount(tx, { serviceId: target.serviceId, ...slot });
           } else {
             input.serviceUsedMinutes = await readServiceUsed(tx, { serviceId: target.serviceId, providerId: target.providerId, ...slot });
+            input.serviceUsedMinutes += (await care.held({ serviceId: target.serviceId, date, time, excludeId: bookingId }, tx)).minutes;
             if (target.category === 'medical' && preferredVetId) {
               input.preferredVet = { usedMinutes: await readVetUsed(tx, { vetId: preferredVetId, providerId: target.providerId, ...slot }) };
             } else if (target.category === 'medical' && eligibleVetIdsFor) {

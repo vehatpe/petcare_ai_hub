@@ -38,6 +38,7 @@ function createRouter({ services, mw, config, models }) {
     notification: mk('notification', services),
     payment: mk('payment', services),
     chain: require('../controllers/chain.controller')(services.chainService),
+    care: require('../controllers/care.controller')(services.careService),
     clinical: mk('clinical', services)
   };
   const { authenticate, requireRole } = mw;
@@ -241,6 +242,26 @@ function createRouter({ services, mw, config, models }) {
   r.get('/provider/vets', providerOrAdmin, c.provider.listVets);
   r.post('/provider/vets/:id/disable', providerOrAdmin, uuidParam('id'), c.provider.disableVet);
   r.post('/provider/vets/:id/enable', providerOrAdmin, uuidParam('id'), c.provider.enableVet);
+  // Tiếp đón, tại quầy, đổi giờ, đổi ca, khiếu nại, đánh giá
+  const counterLimiter = require('express-rate-limit')({ windowMs: 10 * 60000, max: 30, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.user?.id || req.ip,
+    handler: (req, res) => res.status(429).json({ success: false, data: null, message: 'Tra cứu quá nhiều lần, vui lòng thử lại sau.' }) });
+  const complaintParty = [authenticate, requireRole('customer', 'provider', 'admin')];
+  r.post('/bookings/:id/check-in', provider, uuidParam('id'), c.care.checkIn);
+  r.delete('/bookings/:id/check-in', provider, uuidParam('id'), c.care.undoCheckIn);
+  r.post('/bookings/:id/proposals', provider, uuidParam('id'), c.care.propose);
+  r.patch('/proposals/:id', customer, uuidParam('id'), c.care.answerProposal);
+  r.post('/vet/bookings/:id/swap', vet, uuidParam('id'), c.care.swapVet);
+  r.post('/bookings/:id/complaints', customer, uuidParam('id'), c.care.createComplaint);
+  r.get('/complaints', complaintParty, c.care.listComplaints);
+  r.patch('/complaints/:id', complaintParty, uuidParam('id'), c.care.actComplaint);
+  r.get('/provider/review-replies', provider, c.care.listReviews);
+  r.post('/provider/reviews/:id/reply', provider, uuidParam('id'), c.care.replyReview);
+  r.get('/admin/reviews', admin, c.care.listReviews);
+  r.post('/admin/reviews/:id/hide', admin, uuidParam('id'), c.care.hideReview);
+  r.post('/provider/counter/lookup', provider, counterLimiter, c.care.lookup);
+  r.post('/provider/counter/customers', provider, counterLimiter, c.care.createCustomer);
+  r.post('/provider/counter/bookings', provider, c.care.counterBooking);
+  r.get('/provider/source-report', provider, c.care.sourceReport);
   return r;
 }
 

@@ -151,6 +151,8 @@ function loadConfig(env = process.env) {
   const booking = {
     durableNotifications: bool(env.BOOKING_DURABLE_NOTIFICATIONS, true),
     autoAllocate: bool(env.BOOKING_AUTO_ALLOCATE, true),
+    // Phải bấm "Khách đã đến" trước khi ghi bệnh án / hoàn tất.
+    requireCheckin: bool(env.BOOKING_REQUIRE_CHECKIN, true),
     travelMinutes: strictInt(env, 'BOOKING_VET_TRAVEL_MINUTES', 30, 0, 90),
     requireStayDates: bool(env.BOOKING_REQUIRE_STAY_DATES, true),
     protectActivePets: bool(env.BOOKING_PROTECT_ACTIVE_PETS, true),

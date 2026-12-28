@@ -1,4 +1,5 @@
 'use strict';
+const { assertCheckedIn } = require('../utils/visit-guards');
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
 const { validateWeight, validateVitals, validateVaccination, validateMedicalRecord, checkNextVisitRange, isUuid } = require('../utils/validators');
@@ -248,6 +249,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
       return models.admin.transaction(async (tx) => {
         if (!(await models.schedule.acquireIntegrityLock(tx))) throw conflict('Hệ thống đang bận, vui lòng thử lại.',{},'busy_retry');
         const b = await models.bookings.getForVet(bookingId, vet.id, tx);
+        if (b) await assertCheckedIn(models, config, bookingId, tx);
         if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
         if (b.status !== 'confirmed' && b.status !== 'completed') {
           throw conflict('Chỉ ghi bệnh án khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
@@ -299,6 +301,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
       if (Object.keys(errors).length) fail(errors);
       return models.admin.transaction(async (tx) => {
         const b = await models.bookings.getForVet(bookingId, vet.id, tx);
+        if (b) await assertCheckedIn(models, config, bookingId, tx);
         if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
         const record = await models.health.getMedicalRecordByBooking(b.id, tx);
         if (!record) throw conflict('Lịch hẹn chưa có bệnh án để đính chính.', {}, 'no_record');
@@ -315,6 +318,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
       return models.transaction(async (tx) => {
         if (!(await models.schedule.acquireIntegrityLock(tx))) throw conflict('Hệ thống đang bận, vui lòng thử lại.', {}, 'busy_retry');
         const b = await models.bookings.getForVet(bookingId, vet.id, tx);
+        if (b) await assertCheckedIn(models, config, bookingId, tx);
         if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
         if (!['confirmed', 'completed'].includes(b.status)) {
           throw conflict('Chỉ ghi chỉ số sức khỏe khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
@@ -367,6 +371,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
       const {row, petId} = await models.transaction(async tx => {
         if (!(await models.schedule.acquireIntegrityLock(tx))) throw conflict('Hệ thống đang bận, vui lòng thử lại.',{},'busy_retry');
         const b = await models.bookings.getForVet(bookingId, vet.id, tx);
+        if (b) await assertCheckedIn(models, config, bookingId, tx);
         if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
         if (!['confirmed','completed'].includes(b.status)) throw conflict('Chỉ ghi tiêm chủng khi lịch đã xác nhận hoặc hoàn tất.',{},'invalid_transition');
         if (minutesUntil(b.date,b.etaTime||b.time,clock,config.timezone)>0) throw conflict('Chưa đến giờ dự kiến, chưa thể ghi tiêm chủng.',{},'too_early');

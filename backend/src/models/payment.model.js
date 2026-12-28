@@ -61,18 +61,18 @@ module.exports = (db) => ({
   },
   async listCharges(bookingId, runner = db) {
     const rows = await runner.query(
-      `SELECT ChargeId, Category, Description, Quantity, UnitPriceVnd, CreatedAt, VoidedAt, VoidReason FROM dbo.Booking_Charges
+      `SELECT ChargeId, Category, Description, Quantity, UnitPriceVnd, CreatedAt, VoidedAt, VoidReason, Consent FROM dbo.Booking_Charges
        WHERE BookingId = @id ORDER BY CreatedAt, ChargeId`,
       { id: [T.guid, bookingId] });
     return rows.map((r) => ({ id: lc(r.ChargeId), category: r.Category, description: r.Description, quantity: r.Quantity,
-      unitPriceVnd: r.UnitPriceVnd, createdAt: iso(r.CreatedAt), voidedAt: iso(r.VoidedAt), voidReason: r.VoidReason || null }));
+      unitPriceVnd: r.UnitPriceVnd, createdAt: iso(r.CreatedAt), voidedAt: iso(r.VoidedAt), voidReason: r.VoidReason || null, consent: r.Consent || null }));
   },
   async insertCharge(c, runner = db) {
     await runner.exec(
-      `INSERT INTO dbo.Booking_Charges (ChargeId, BookingId, Category, Description, Quantity, UnitPriceVnd, CreatedBy, CreatedAt)
-       VALUES (@cid, @bid, @category, @description, @qty, @price, @actor, @at)`,
+      `INSERT INTO dbo.Booking_Charges (ChargeId, BookingId, Category, Description, Quantity, UnitPriceVnd, CreatedBy, CreatedAt, Consent)
+       VALUES (@cid, @bid, @category, @description, @qty, @price, @actor, @at, @consent)`,
       { cid: [T.guid, crypto.randomUUID()], bid: [T.guid, c.bookingId], category: [T.vstr(10), c.category], description: [T.str(150), c.description],
-        qty: [T.int, c.quantity], price: [T.int, c.unitPriceVnd], actor: [T.guid, c.actorUserId], at: [T.dt, new Date(c.createdAt)] });
+        qty: [T.int, c.quantity], price: [T.int, c.unitPriceVnd], actor: [T.guid, c.actorUserId], at: [T.dt, new Date(c.createdAt)], consent: [T.vstr(10), c.consent || null] });
   },
   async voidCharge(id, reason, at, runner = db) {
     await runner.exec('UPDATE dbo.Booking_Charges SET VoidedAt = @at, VoidReason = @reason WHERE ChargeId = @id AND VoidedAt IS NULL',
