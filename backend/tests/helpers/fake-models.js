@@ -333,6 +333,9 @@ function createFakeModels() {
   const unpaidOf = (b) => (b.status === 'completed' && totalOf(b) > paidOf(b)) || hasPending(b, false) || hasPending(b, true);
 
   const withBooking = (c) => { const b = s.bookings.find((x) => x.id === c.bookingId) || {}; return { ...clone(c), code: b.code, serviceName: b.serviceName, providerId: b.providerId, ownerId: b.ownerId }; };
+  const closeProposals = (bookingId, keepId = null) => {
+    for (const p of s.proposals) if (p.bookingId === bookingId && p.status === 'pending' && p.id !== keepId) p.status = 'cancelled';
+  };
   const namedRequest = (r) => ({ ...r, childName: s.providers.find((p) => p.id === r.childProviderId)?.name, parentName: s.providers.find((p) => p.id === r.parentProviderId)?.name });
   const named = (t) => {
     const b = s.bookings.find((x) => x.id === t.bookingId) || {};
@@ -1672,6 +1675,7 @@ function createFakeModels() {
         if (fields.completedAt !== undefined) b.completedAt = fields.completedAt;
         if (fields.noShowAt !== undefined) b.noShowAt = fields.noShowAt;
         if (fields.vetId !== undefined) b.vetId = fields.vetId;
+        if (['cancelled', 'completed', 'no_show'].includes(to)) closeProposals(b.id);
         return bookingOut(b);
       },
       // R3: phản chiếu booking.model.listPendingExpiryCandidates / expirePendingOne (cùng điều kiện, cùng thứ tự, cùng kiểu trả về).
@@ -1701,6 +1705,7 @@ function createFakeModels() {
         b.cancelledBy = 'system';
         b.cancelledAt = cancelledAt;
         b.cancelReason = cancelReason;
+        closeProposals(b.id);
         if (afterWrite) { try { await afterWrite(models.admin); } catch(e) { Object.assign(b,before); s.notifications=notifications; throw e; } }
         return { ok: true, reason };
       },
@@ -1890,7 +1895,7 @@ function createFakeModels() {
         };
       },
       /** Giả lập transaction + khóa hàng: mọi lần chuyển chạy tuần tự (tương đương UPDLOCK/HOLDLOCK). */
-      async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, changedAt = null, preferredVetId, guard, lockDeposit = () => false, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
+      async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, changedAt = null, preferredVetId, guard, lockDeposit = () => false, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null, keepProposalId = null }) {
         return withVetLock('booking-transfer-global', () => inFakeTx(async () => {
           if (!(await models.schedule.acquireIntegrityLock(models.admin))) return { ok: false, reason: 'busy' };
           if (preferredVetId && !(await this.acquireVetLock(models.admin, preferredVetId))) return { ok: false, reason: 'busy' };
@@ -1948,6 +1953,7 @@ function createFakeModels() {
             createdAt: autoAllocate ? changedAt || tick() : tick()
           });
           const result = { ok: true, booking: bookingOut(b), fromProviderName: ctx.providerName, toProviderName: target.providerName, previousVetId: before.vetId || null, assignedVetId };
+          closeProposals(bookingId, keepProposalId);
           if (afterWrite) {
             const notifications = clone(s.notifications);
             try { await afterWrite(result, models.admin); }
