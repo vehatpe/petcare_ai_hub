@@ -172,7 +172,7 @@ test('phí phát sinh đổi tổng tiền, doanh thu và khóa sau khi gửi ph
   try {
     const b = await confirmedToday(w);
     const url = `/bookings/${b.id}/charges`;
-    const add = await w.call('POST', url, w.provider, { category: 'medicine', description: 'Thuốc nhỏ tai', quantity: 2, unitPriceVnd: 30000 });
+    const add = await w.call('POST', url, w.provider, { category: 'medicine', description: 'Thuốc nhỏ tai', consent: 'phone', quantity: 2, unitPriceVnd: 30000 });
     assert.equal(add.data.totalVnd, 260000);
     assert.equal(add.data.outstandingVnd, 60000);
     assert.equal((await w.call('POST', url, w.cust, {})).status, 403);
@@ -182,7 +182,7 @@ test('phí phát sinh đổi tổng tiền, doanh thu và khóa sau khi gửi ph
     await w.call('POST', `/bookings/${b.id}/payments/cash`, w.provider);
     const done = await w.call('POST', `/bookings/${b.id}/invoice`, w.provider);
     assert.equal(done.data.invoice.totalVnd, 260000);
-    assert.equal((await w.call('POST', url, w.provider, { category: 'lab', description: 'Máu', unitPriceVnd: 1000 })).status, 409);
+    assert.equal((await w.call('POST', url, w.provider, { category: 'lab', description: 'Máu', consent: 'phone', unitPriceVnd: 1000 })).status, 409);
     const rev = (await w.call('GET', '/provider/revenue?period=day&year=2026&month=6', w.provider)).data;
     assert.equal(rev.totalRevenueVnd, 260000);
     assert.equal(rev.collectedVnd, 260000);

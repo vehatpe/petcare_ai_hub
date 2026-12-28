@@ -24,7 +24,7 @@ const {addDays: stayAddDays} = require('../../src/utils/time');
 const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
 function createFakeModels() {
-  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], payments: [], chainRequests: [], slips: [], charges: [], revisions: [], clinical: {}, attachments: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
+  const s = { users: [], providers: [], vetFacilities: [], vetSchedules: [], vetAbsences: [], services: [], pets: [], metrics: [], vaccs: [], records: [], payments: [], proposals: [], complaints: [], chainRequests: [], slips: [], charges: [], revisions: [], clinical: {}, attachments: [], bookings: [], transfers: [], reviews: [], providerSchedules: [], providerDaysOff: [], chunks: [], chatSessions: [], chatMessages: [], auditLogs: [], vetDocuments: [], notifications: [], passwordResets: [] };
   const vetLocks = new Map();
   async function withVetLock(key, fn) {
     const prev = vetLocks.get(key) || Promise.resolve();
@@ -95,7 +95,7 @@ function createFakeModels() {
   };
   const providerRatingSummary = (providerId, isSample) => {
     if (isSample) return { avg: null, count: 0 };
-    const list = s.reviews.filter((r) => r.providerId === providerId);
+    const list = s.reviews.filter((r) => r.providerId === providerId && !r.hiddenAt);
     if (list.length === 0) return { avg: null, count: 0 };
     const sum = list.reduce((acc, r) => acc + Number(r.rating), 0);
     return { avg: Math.round((sum / list.length) * 10) / 10, count: list.length };
@@ -332,6 +332,7 @@ function createFakeModels() {
   const hasPending = (b, refund) => s.payments.some((p) => p.bookingId === b.id && p.status === 'pending' && (p.kind === 'refund') === refund);
   const unpaidOf = (b) => (b.status === 'completed' && totalOf(b) > paidOf(b)) || hasPending(b, false) || hasPending(b, true);
 
+  const withBooking = (c) => { const b = s.bookings.find((x) => x.id === c.bookingId) || {}; return { ...clone(c), code: b.code, serviceName: b.serviceName, providerId: b.providerId, ownerId: b.ownerId }; };
   const namedRequest = (r) => ({ ...r, childName: s.providers.find((p) => p.id === r.childProviderId)?.name, parentName: s.providers.find((p) => p.id === r.parentProviderId)?.name });
   const named = (t) => {
     const b = s.bookings.find((x) => x.id === t.bookingId) || {};
@@ -543,6 +544,8 @@ function createFakeModels() {
           charges: clone(s.charges),
           slips: clone(s.slips),
           chainRequests: clone(s.chainRequests),
+          proposals: clone(s.proposals),
+          complaints: clone(s.complaints),
           revisions: clone(s.revisions),
           clinical: clone(s.clinical),
           attachments: clone(s.attachments),
@@ -586,6 +589,8 @@ function createFakeModels() {
           s.bookings.length = 0; s.bookings.push(...snapshot.bookings);
           s.slips.length = 0; s.slips.push(...snapshot.slips);
           s.chainRequests.length = 0; s.chainRequests.push(...snapshot.chainRequests);
+          s.proposals.length = 0; s.proposals.push(...snapshot.proposals);
+          s.complaints.length = 0; s.complaints.push(...snapshot.complaints);
           s.reviews.length = 0; s.reviews.push(...snapshot.reviews);
           s.chunks.length = 0; s.chunks.push(...snapshot.chunks);
           s.chatSessions.length = 0; s.chatSessions.push(...snapshot.chatSessions);
@@ -1349,7 +1354,7 @@ function createFakeModels() {
       },
       async listByProvider(providerId, { offset = 0, limit = 20, includeBookingInfo = false } = {}) {
         const all = s.reviews
-          .filter((r) => r.providerId === providerId)
+          .filter((r) => !r.hiddenAt && r.providerId === providerId)
           .slice()
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
         const total = all.length;
@@ -1387,6 +1392,48 @@ function createFakeModels() {
       async addAttachment(_tx, a) { s.attachments.push(clone(a)); },
       async removeAttachment(_tx, aid) { const i = s.attachments.findIndex((a) => a.id === aid); if (i >= 0) s.attachments.splice(i, 1); }
     },
+    care: {
+      async state(id) {
+        const b = s.bookings.find((x) => x.id === String(id).toLowerCase());
+        return b ? { id: b.id, code: b.code, ownerId: b.ownerId, providerId: b.providerId, serviceId: b.serviceId, serviceName: b.serviceName,
+          petId: b.petId, petName: b.petName, vetId: b.vetId || null, status: b.status, date: b.date, time: b.time, checkoutDate: b.checkoutDate || null,
+          stayHours: b.stayHours || null, confirmedAt: b.confirmedAt || null, checkedInAt: b.checkedInAt || null, checkinRequired: b.checkinRequired !== false,
+          source: b.source || 'online', priceVnd: b.priceVnd, depositVnd: b.depositVnd || 0 } : null;
+      },
+      async setCheckIn({ bookingId, at }) { s.bookings.find((x) => x.id === bookingId).checkedInAt = at; },
+      async listUnattended(today) { const out = []; for (const b of s.bookings) if (b.status === 'confirmed' && b.checkinRequired !== false && !b.checkedInAt && b.date <= today) out.push(await this.state(b.id)); return out; },
+      async listInProgress() { const out = []; for (const b of s.bookings) if (b.status === 'confirmed' && b.checkedInAt) out.push(await this.state(b.id)); return out; },
+      async markCounter(id) { Object.assign(s.bookings.find((x) => x.id === id), { source: 'counter', depositVnd: 0 }); },
+      async restoreConfirmation({ bookingId, status, confirmedAt }) { Object.assign(s.bookings.find((x) => x.id === bookingId), { status, confirmedAt }); },
+      async sourceReport(pid, from, to) {
+        const out = {};
+        for (const b of s.bookings) {
+          if (b.providerId !== pid || b.status === 'cancelled' || b.date < from || b.date > to) continue;
+          const row = out[b.source || 'online'] ||= { source: b.source || 'online', count: 0, revenueVnd: 0 };
+          row.count += 1;
+          if (b.status === 'completed') row.revenueVnd += totalDue(b.priceVnd, s.charges.filter((c) => c.bookingId === b.id));
+        }
+        return Object.values(out);
+      },
+      async insertProposal(p) { s.proposals.push({ ...p, id: require('node:crypto').randomUUID(), status: 'pending' }); },
+      async getProposal(id) { return clone(s.proposals.find((p) => p.id === id) || null); },
+      async listProposals(bookingId) { return clone(s.proposals.filter((p) => p.bookingId === bookingId)); },
+      async listPendingProposals() { return clone(s.proposals.filter((p) => p.status === 'pending')); },
+      async closeProposal({ id, status }) { const p = s.proposals.find((x) => x.id === id && x.status === 'pending'); if (p) p.status = status; },
+      async insertComplaint(c) { s.complaints.push({ reply: null, offerVnd: null, repliedAt: null, resolution: null, refundVnd: null, adminNote: null, resolvedAt: null, ...c, id: require('node:crypto').randomUUID(), status: 'open' }); },
+      async getComplaint(id) { const c = s.complaints.find((x) => x.id === id); return c ? withBooking(c) : null; },
+      async listComplaints({ ownerId = null, providerId = null } = {}) { return s.complaints.map(withBooking).filter((c) => (!ownerId || c.ownerId === ownerId) && (!providerId || c.providerId === providerId)); },
+      async updateComplaint(c) { const row = s.complaints.find((x) => x.id === c.id); for (const k of ['status', 'reply', 'offerVnd', 'repliedAt', 'resolution', 'refundVnd', 'adminNote', 'resolvedAt']) row[k] = c[k]; },
+      async getReview(id) { const r = s.reviews.find((x) => x.id === id); return r ? clone(r) : null; },
+      async listReviews(pid) { return clone(s.reviews.filter((r) => !pid || r.providerId === pid)); },
+      async replyReview(id, reply, at) { Object.assign(s.reviews.find((x) => x.id === id), { reply, repliedAt: at }); },
+      async hideReview(id, reason, at) { Object.assign(s.reviews.find((x) => x.id === id), { hiddenAt: at, hiddenReason: reason }); },
+      async held({ serviceId, date, time, excludeId = null }) {
+        const n = s.proposals.filter((p) => p.status === 'pending' && p.date === date && p.time === time && p.bookingId !== excludeId && s.bookings.find((b) => b.id === p.bookingId)?.serviceId === serviceId).length;
+        return { count: n, minutes: 0 };
+      }
+    },
+
     chain: {
       async lockProvider() {},
       async listParentCandidates(except) {

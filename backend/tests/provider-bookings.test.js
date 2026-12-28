@@ -134,7 +134,7 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
     assert.deepEqual(res.data.summary, { pending: 2, confirmed: 0, completed: 0, cancelled: 0, no_show: 0, needsReassign: 0, awaitingVet: 0, unpaid: 0 });
 
     const expectedKeys = [
-      'awaitingClose', 'awaitingVet', 'invoiceIssued', 'paidVnd', 'pendingClaim', 'pendingRefund', 'totalVnd', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
+      'awaitingClose', 'awaitingVet', 'checkedInAt', 'invoiceIssued', 'paidVnd', 'pendingClaim', 'pendingRefund', 'proposal', 'source', 'totalVnd', 'cancelReason', 'cancelledBy', 'code', 'completedAt', 'confirmedAt', 'createdAt',
       'customerName', 'customerPhone', 'date', 'durationMinutes', 'etaTime', 'expiresAt', 'healthDeclaration', 'healthNotes', 'id', 'needsReassign', 'noShowAt', 'notes',
       'petName', 'petSpecies', 'preferredVet', 'priceVnd', 'queueOrder', 'reassignNote', 'reassignReason', 'serviceCategory', 'serviceName', 'status', 'time',
       'transferredFrom', 'vet'
