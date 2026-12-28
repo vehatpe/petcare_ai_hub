@@ -974,3 +974,12 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 - `GET /admin/chain/overdue-leaves`: yêu cầu rời chuỗi quá 7 ngày chưa trả lời.
 - Thông báo `chain.requested|approved|rejected|removed`, mở `provider-dashboard.html#providerChain`.
 - Đối soát trả thêm `balanceVnd` (số dư lũy kế đến ngày `to`); `heldVnd` hiển thị là "Chênh lệch dòng tiền trong kỳ".
+
+## Tiếp đón, tại quầy, đổi giờ, khiếu nại, đánh giá (migration 042–045)
+- `POST|DELETE /bookings/:id/check-in`. Cấu hình `BOOKING_REQUIRE_CHECKIN` (mặc định `true`).
+- Quá giờ chưa check-in: nhắc ở 2, 24, 48 giờ (48 giờ báo Admin), hủy ở 72 giờ (`cancelledBy = system`, hoàn đủ).
+- `POST /bookings/:id/proposals` (cơ sở); `PATCH /proposals/:id` `{ accept }` (khách). `POST /vet/bookings/:id/swap` `{ reason }`.
+- `POST /provider/counter/lookup|customers|bookings`; `GET /provider/source-report`.
+- `POST /bookings/:id/complaints`; `GET /complaints`; `PATCH /complaints/:id` `{ action: reply|accept|escalate|resolve }`.
+- `GET /provider/review-replies`; `POST /provider/reviews/:id/reply`; `GET /admin/reviews`; `POST /admin/reviews/:id/hide`.
+- `POST /bookings/:id/charges` thêm `consent: in_person|phone` (trừ giảm giá).
