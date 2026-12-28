@@ -65,6 +65,7 @@ const NOTIFICATION_TYPES = Object.freeze({
   CHARGE_ADDED: 'charge.added',
   REVIEW_REPLIED: 'review.replied',
   VET_NEEDED: 'vet.needed',
+  PROPOSAL_EXPIRED: 'proposal.expired',
   // R1: cơ sở bị khóa -> báo khách có lịch pending/confirmed (không có bookingId, gom theo khách)
   BOOKING_FACILITY_SUSPENDED: 'booking.facility_suspended',
   // R3: lịch `pending` quá hạn xác nhận -> hệ thống tự hủy, báo khách và cơ sở
@@ -343,6 +344,7 @@ const F6C_DEFINITIONS = {
   [NOTIFICATION_TYPES.COMPLAINT_CLOSED]: careDef('Khiếu nại đã đóng', 'Kiểm tra khoản cần hoàn nếu có', 'provider-bookings.html'),
   [NOTIFICATION_TYPES.COMPLAINT_ESCALATED]: careDef('Khiếu nại cần quản trị viên quyết định', 'Xem và ra quyết định', 'admin-bookings.html'),
   [NOTIFICATION_TYPES.CHARGE_ADDED]: careDef('Cơ sở thêm phí vào lịch hẹn', 'Kiểm tra khung thanh toán', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.PROPOSAL_EXPIRED]: careDef('Đề xuất đổi giờ đã hết hạn', 'Lịch cũ được giữ nguyên, nếu không phục vụ được hãy hủy để khách được hoàn đủ', 'provider-bookings.html'),
   [NOTIFICATION_TYPES.VET_NEEDED]: careDef('Lịch đổi giờ chưa có bác sĩ', 'Hãy gán bác sĩ cho giờ mới', 'provider-bookings.html'),
   [NOTIFICATION_TYPES.REVIEW_REPLIED]: careDef('Cơ sở đã trả lời đánh giá của bạn', 'Xem phản hồi', 'customer-dashboard.html'),
   [NOTIFICATION_TYPES.CHAIN_REQUESTED]: chainDef((what) => `Có yêu cầu ${what}`, (name, what) => `${name} gửi yêu cầu ${what}.`),

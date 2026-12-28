@@ -368,6 +368,11 @@ const medSlotResource = (providerId, date, time) => `medslot:${lcId(providerId)}
 const svcSlotResource = (providerId, serviceId, date, time) => `svcslot:${lcId(providerId)}:${lcId(serviceId)}:${date}:${time}`;
 
 module.exports = (db) => {
+  /** Lịch đổi giờ, chuyển chi nhánh hoặc kết thúc thì đề xuất đổi giờ đang chờ không còn hiệu lực. */
+  const closeProposals = (tx, bookingId, keepId = null) => tx.exec(
+    `UPDATE dbo.Reschedule_Proposals SET Status = 'cancelled', DecidedAt = SYSUTCDATETIME()
+     WHERE BookingId = @bid AND Status = 'pending'${keepId ? ' AND ProposalId <> @keep' : ''}`,
+    { bid: [T.guid, bookingId], ...(keepId ? { keep: [T.guid, keepId] } : {}) });
   const care = createCareModel(db);
   const audit = require('./audit.model')(db);
   const getByOwner = async (id, ownerId, tx = db) =>
@@ -713,6 +718,7 @@ module.exports = (db) => {
           return null;
         }
 
+        if (['cancelled', 'completed', 'no_show'].includes(to)) await closeProposals(tx, id);
         const [updatedRow] = await tx.query(`${SELECT} WHERE b.BookingId = @id`, { id: [T.guid, id] });
         return mapCustomer(updatedRow);
       };
@@ -792,6 +798,7 @@ module.exports = (db) => {
           }
         );
         if (!r.rowsAffected || r.rowsAffected[0] === 0) return { ok: false, skipped: 'lost_race' };
+        await closeProposals(tx, id);
         if (afterWrite) await afterWrite(tx);
         return { ok: true, reason };
       });
@@ -1097,7 +1104,7 @@ module.exports = (db) => {
      * cùng thứ tự với xác nhận/gán bác sĩ). Kiểm phút theo thời lượng dịch vụ ĐÍCH (loại chính lịch này); cập nhật
      * `DurationMinutes` theo dịch vụ đích. `eligibleVetIdsFor({target, tx})`: bác sĩ đủ điều kiện của cơ sở đích (khi không chọn bác sĩ).
      */
-    async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, preferredVetId, guard, lockDeposit = () => false, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null }) {
+    async transferBranch({ bookingId, ownerId, toServiceId, date, time, checkoutDate = null, stayHours = null, preferredVetId, guard, lockDeposit = () => false, auditDetail, eligibleVetIdsFor = null, slotMinutes = 90, autoAllocate = false, travelMinutes = 0, afterWrite = null, keepProposalId = null }) {
       try {
         return await db.transaction(async (tx) => {
           if (!(await acquireVetLock(tx, 'schedule-integrity'))) return { ok: false, reason: 'busy' };
@@ -1174,6 +1181,7 @@ module.exports = (db) => {
               pref: [T.guid, preferredVetId || null], assignedVet: [T.guid, assignedVetId], lockDeposit: [T.int, lockDeposit() ? 1 : 0]
             }
           );
+          await closeProposals(tx, bookingId, keepProposalId);
           await tx.exec(
             `INSERT INTO dbo.Booking_Transfers (BookingId, FromProviderId, ToProviderId, FromServiceId, ToServiceId,
                                                 FromDate, FromTime, ToDate, ToTime, FromPriceVnd, ToPriceVnd, ActorUserId)

@@ -16,8 +16,7 @@ const HOUR = 60;
 const DAY_MS = 24 * 3600000;
 const REASONS = {
   unattended: 'Quá 72 giờ không được cơ sở xử lý',
-  declined: 'Bạn không đồng ý giờ mới cơ sở đề xuất',
-  unanswered: 'Không trả lời đề xuất đổi giờ trước giờ hẹn cũ'
+  declined: 'Bạn không đồng ý giờ mới cơ sở đề xuất'
 };
 
 const text = (v, min, max, field) => {
@@ -124,10 +123,12 @@ function createCareService({ models, config, clock = () => new Date(), notificat
     const result = { reminded: 0, cancelled: 0, expired: 0, escalated: 0 };
     for (const p of await care().listPendingProposals()) {
       const b = await care().state(p.bookingId);
-      if (b && until(b.date, b.time) <= 0 && await systemCancel(b, REASONS.unanswered)) {
-        await tell('customer', NT.VISIT_CANCELLED_OVERDUE, b, 'proposal-expired');
-        result.expired += 1;
-      }
+      if (!b || until(b.date, b.time) > 0) continue;
+      // Không trả lời: chỉ đề xuất hết hạn, lịch cũ giữ nguyên để cơ sở tự xử lý.
+      await care().closeProposal({ id: p.id, status: 'expired', at: now() });
+      await audit(null, 'proposal_expired', b.id);
+      await tell('provider', NT.PROPOSAL_EXPIRED, b, `proposal:${p.id}:expired`);
+      result.expired += 1;
     }
     if (requireCheckin(config)) {
       for (const b of await care().listUnattended(today())) {

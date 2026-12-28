@@ -141,7 +141,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
       const attempt = (vet, { withoutVet = false } = {}) => models.bookings.transferBranch({
         bookingId: b.id, ownerId: b.ownerId, toServiceId: b.serviceId, date, time, changedAt: clock().toISOString(),
         preferredVetId: vet, guard: async () => {}, auditDetail: () => JSON.stringify({ proposalId }),
-        slotMinutes, autoAllocate: withoutVet ? false : autoAllocate, travelMinutes,
+        slotMinutes, autoAllocate: withoutVet ? false : autoAllocate, travelMinutes, keepProposalId: proposalId,
         eligibleVetIdsFor: async ({ tx }) => (withoutVet ? [] : this._eligibleVetIds(b.providerId, date, time, fresh, tx)),
         afterWrite: async (result, tx) => {
           // Đổi giờ của cơ sở không đổi trạng thái xác nhận, tiền cọc; bác sĩ được ghi lại rõ ràng.
