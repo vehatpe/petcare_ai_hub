@@ -227,7 +227,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let cancelNote = '';
     if (cancelled) {
-      if (b.cancelledBy === 'system' && b.cancelReason !== 'Cơ sở tạm ngừng hoạt động') {
+      if (b.cancelledBy === 'system' && /xác nhận/.test(b.cancelReason || 'xác nhận')) {
         // R3: hệ thống tự hủy vì cơ sở chưa xác nhận kịp (lý do cố định, không in thêm).
         cancelNote = '<p class="booking-meta">Tự hủy: quá hạn xác nhận</p>';
       } else {
@@ -276,6 +276,14 @@ document.addEventListener('DOMContentLoaded', () => {
       actionHtml = `<button type="button" class="btn btn-primary btn-sm" data-action="open-review" data-booking-id="${esc(b.id)}">Đánh giá dịch vụ</button>`;
     }
 
+    if (b.checkedInAt && b.status === 'confirmed') actionHtml = '<span class="badge badge-warning">Đã đến · Đang thực hiện</span>';
+    if (b.proposal && !b.checkedInAt) {
+      actionHtml += `<span class="booking-meta">Cơ sở đề xuất đổi sang ${esc(b.proposal.time)} ngày ${esc(Fmt.dateLong(b.proposal.date))}: ${esc(b.proposal.reason)}</span>
+        <button type="button" class="btn btn-primary btn-sm" data-care="accept-proposal" data-id="${esc(b.proposal.id)}">Đồng ý</button>
+        <button type="button" class="btn btn-outline btn-sm" data-care="decline-proposal" data-id="${esc(b.proposal.id)}">Từ chối và hủy</button>`;
+    }
+    if (b.status === 'no_show') actionHtml += `<button type="button" class="btn btn-ghost btn-sm" data-care="complain-no_show" data-id="${esc(b.id)}">Khiếu nại vắng mặt</button>`;
+    if (b.status === 'completed') actionHtml += `<button type="button" class="btn btn-ghost btn-sm" data-care="complain-charge" data-id="${esc(b.id)}">Khiếu nại phí</button>`;
     actionHtml += `<button type="button" class="btn btn-outline btn-sm" data-booking-payments="${esc(b.id)}">Thanh toán</button>`;
     if (b.status === 'confirmed' || b.status === 'completed') {
       actionHtml += `<button type="button" class="btn btn-outline btn-sm" data-booking-records="${esc(b.id)}">Hồ sơ khám</button>`;

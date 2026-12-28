@@ -95,6 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <span>${esc(it.reviewerName || 'Khách hàng')}</span>
         </div>
         <p class="review-box-comment">${it.comment ? esc(it.comment) : 'Không có nhận xét'}</p>
+        ${it.reply ? `<p class="review-box-comment"><strong>Cơ sở trả lời:</strong> ${esc(it.reply)}</p>` : ''}
       </div>`).join('');
 
     const hasMore = st.meta && st.meta.totalPages && st.page < st.meta.totalPages;

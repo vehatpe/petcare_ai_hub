@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="../css/pages.css">
   <link rel="stylesheet" href="../css/dashboard.css">
   <script src="../js/components/motion.js" defer></script>
+  <link rel="stylesheet" href="../css/booking-docs.css">
 </head>
 <body data-page-auth="provider">
 
@@ -63,6 +64,7 @@
     <section class="section">
       <div class="container">
         <section class="review-summary-card" id="reviewSummary" aria-live="polite"></section>
+        <div id="careReviews" data-care-slot></div>
         <div id="reviewsList" aria-live="polite"></div>
         <div id="reviewsPager"></div>
       </div>
@@ -116,5 +118,8 @@
   <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/provider-reviews.js"></script>
+  <script src="../js/components/dialog.js"></script>
+  <script src="../js/components/booking-docs.js"></script>
+  <script src="../js/components/care-panel.js"></script>
 </body>
 </html>

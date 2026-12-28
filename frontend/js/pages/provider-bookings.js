@@ -135,12 +135,21 @@ document.addEventListener('DOMContentLoaded', () => {
       btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">${assignLabel}</button>`);
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-action="cancel" data-id="${esc(b.id)}">Từ chối</button>`);
     } else if (b.status === 'confirmed') {
+      btns.push(b.checkedInAt
+        ? `<span class="badge badge-warning">Đang thực hiện</span> <button type="button" class="btn btn-ghost btn-sm" data-care="undo-check-in" data-id="${esc(b.id)}">Hoàn tác đến</button>`
+        : `<button type="button" class="btn btn-primary btn-sm" data-care="check-in" data-id="${esc(b.id)}">Khách đã đến</button>`);
       btns.push(`<button type="button" class="btn btn-primary btn-sm" data-action="complete" data-id="${esc(b.id)}">Hoàn tất</button>`);
       if (isHealthGroup) btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="health-screening" data-id="${esc(b.id)}">Xem sức khỏe</button>`);
       btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">${assignLabel}</button>`);
-      btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="no-show" data-id="${esc(b.id)}">Vắng mặt</button>`);
+      if (!b.checkedInAt) btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="no-show" data-id="${esc(b.id)}">Vắng mặt</button>`);
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-action="cancel" data-id="${esc(b.id)}">Hủy lịch</button>`);
     }
+    if ((b.status === 'pending' || b.status === 'confirmed') && !b.checkedInAt && !b.checkoutDate && !b.stayHours) {
+      btns.push(b.proposal
+        ? `<span class="badge badge-warning">Chờ khách trả lời giờ ${esc(b.proposal.time)} ${esc(b.proposal.date)}</span>`
+        : `<button type="button" class="btn btn-ghost btn-sm" data-care="propose" data-id="${esc(b.id)}">Đề xuất giờ khác</button>`);
+    }
+    if (b.source === 'counter') btns.push('<span class="badge">Tại quầy</span>');
     btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="payments" data-id="${esc(b.id)}">Thanh toán</button>`);
     return btns.join(' ');
   }
@@ -201,7 +210,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const expiryHtml = expiresText
       ? `<p class="pet-summary"><strong>Cơ sở cần xác nhận trước</strong> ${esc(expiresText)}</p>`
       : '';
-    const cancelHtml = b.cancelledBy === 'system' && b.cancelReason !== 'Cơ sở tạm ngừng hoạt động'
+    const cancelHtml = b.cancelledBy === 'system' && /xác nhận/.test(b.cancelReason || 'xác nhận')
       ? '<p class="pet-summary"><strong>Tự hủy:</strong> quá hạn xác nhận</p>'
       : (b.cancelReason ? `<p class="pet-summary"><strong>Lý do hủy:</strong> ${esc(b.cancelReason)}</p>` : '');
     const customerParts = [];

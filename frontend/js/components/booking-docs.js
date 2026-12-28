@@ -111,6 +111,7 @@
       ${field('Nội dung', input('description', 'maxlength="150"'))}
       ${field('Số lượng', input('quantity', 'inputmode="numeric" value="1"'))}
       ${field('Đơn giá (đ)', input('unitPriceVnd', 'inputmode="numeric"'))}
+      ${field('Khách đồng ý (trừ giảm giá)', `<select class="form-control" name="consent">${options([['in_person', 'Trực tiếp'], ['phone', 'Qua điện thoại']])}</select>`)}
       <button type="submit" class="btn btn-outline btn-sm">Thêm phí</button>
     </form>` : '';
     if (!rows && !form) return '';
@@ -449,5 +450,5 @@
     }));
   }
 
-  window.BookingDocs = { openPayments, openRecords, mountRecords, mountMoneyTasks, mountSettlements };
+  window.BookingDocs = { openDialog, openPayments, openRecords, mountRecords, mountMoneyTasks, mountSettlements };
 })();
