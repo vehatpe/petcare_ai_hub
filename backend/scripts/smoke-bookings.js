@@ -458,8 +458,8 @@ async function run() {
     const e4 = await r3Book('14:00'); // quá 24h -> hủy, sau đó đặt lại đúng khung giờ
     record('18b. R3: tạo 4 lịch pending', Boolean(e1 && e2 && e3 && e4 && e1.id && e2.id && e3.id && e4.id));
     await r3Backdate(e1.id, 25);
-    await r3Backdate(e2.id, 25);
     await r3Backdate(e4.id, 25);
+    // Xác nhận khi còn hạn rồi mới lùi ngày: lịch quá hạn không được xác nhận (409 booking_expired).
     const e2c = await api('PATCH', `/bookings/${e2.id}/confirm`, { token: tokenPA });
     await r3Backdate(e2.id, 48);
 
@@ -579,8 +579,8 @@ async function run() {
     const cancelLocked = await api('PATCH', `/bookings/${fl1.id}/cancel`, { token: tokenCust, body: {} });
     const cancelRow = (await pool.request().input('id', sql.UniqueIdentifier, fl1.id)
       .query('SELECT Status, CancelledBy, CancelReason FROM dbo.Bookings WHERE BookingId = @id')).recordset[0];
-    record('17e. Cơ sở khóa: hủy lịch confirmed sát giờ -> 200, CancelledBy=customer, lý do mặc định',
-      cancelLocked.status === 200 && cancelRow.Status === 'cancelled' && cancelRow.CancelledBy === 'customer' && !!cancelRow.CancelReason);
+    record('17e. Cơ sở khóa: hủy lịch confirmed sát giờ -> 200, CancelledBy=system (hoàn đủ), lý do mặc định',
+      cancelLocked.status === 200 && cancelRow.Status === 'cancelled' && cancelRow.CancelledBy === 'system' && !!cancelRow.CancelReason);
     const cancelPend = await api('PATCH', `/bookings/${fl3.id}/cancel`, { token: tokenCust, body: { reason: 'Đổi kế hoạch' } });
     record('17f. Cơ sở khóa: hủy lịch pending -> 200, giữ lý do khách nhập', cancelPend.status === 200);
   } finally {
