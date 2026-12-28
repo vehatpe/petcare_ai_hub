@@ -128,12 +128,23 @@
           ${field('Khung giờ', `<select class="form-control" name="time">${opt(SLOTS)}</select>`)}
           ${field('Ngày trả (lưu trú qua đêm)', input('checkoutDate', 'type="date"'))}
           <label class="bdocs-cell"><span>Khách xác nhận khai báo sức khỏe</span><input type="checkbox" name="healthDeclaration"></label>
-          <label class="bdocs-cell"><span>Khách đến ngay (check-in luôn)</span><input type="checkbox" name="checkInNow" checked></label>
+          <label class="bdocs-cell"><span>Check-in luôn (chỉ khi giờ hẹn còn trong 60 phút)</span><input type="checkbox" name="checkInNow"></label>
           <button type="submit" class="btn btn-primary btn-sm">Đặt lịch</button>
         </form>`;
-      onSubmit(body.querySelector('[data-book]'), (v, btn) => send(btn,
+      const form = body.querySelector('[data-book]');
+      // Chỉ đánh sẵn ô check-in khi khung giờ đang chọn còn trong 60 phút (hoặc đang diễn ra).
+      const syncCheckIn = () => {
+        const box = form.querySelector('[name="checkInNow"]');
+        const minutes = (new Date(`${form.querySelector('[name="date"]').value}T${form.querySelector('[name="time"]').value}`) - new Date()) / 60000;
+        const near = minutes <= 60 && minutes > -90;
+        box.checked = near;
+        box.disabled = !near;
+      };
+      form.addEventListener('change', (e) => { if (e.target.name === 'date' || e.target.name === 'time') syncCheckIn(); });
+      syncCheckIn();
+      onSubmit(form, (v, btn) => send(btn,
         () => Api.post('/provider/counter/bookings', { ...v, checkoutDate: v.checkoutDate || undefined, customerId: found.customer.id }),
-        (d) => `Đã đặt lịch mã ${d.code}.`));
+        (d) => (v.checkInNow && !d.checkedIn ? `Đã đặt lịch mã ${d.code}. Chưa check-in được, hãy bấm "Khách đã đến" khi khách tới.` : `Đã đặt lịch mã ${d.code}.`)));
     }
 
     function newCustomerForm(phone) {

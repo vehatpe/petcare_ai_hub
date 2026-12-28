@@ -202,7 +202,8 @@ function createCareService({ models, config, clock = () => new Date(), notificat
       await care().closeProposal({ id: p.id, status: 'declined', at: now() });
       await systemCancel(b, REASONS.declined, user.id);
     } else {
-      await bookingService.applyProposal({ booking: b, date: p.date, time: p.time, proposalId: p.id });
+      const { needsVet } = await bookingService.applyProposal({ booking: b, date: p.date, time: p.time, proposalId: p.id });
+      if (needsVet) await tell('provider', NT.VET_NEEDED, b, `proposal:${p.id}:vet-needed`, user.id);
     }
     await tell('provider', NT.PROPOSAL_ANSWERED, b, `proposal:${p.id}:answered`, user.id);
     return { ok: true };
@@ -416,8 +417,17 @@ function createCareService({ models, config, clock = () => new Date(), notificat
     const checkInNow = input.checkInNow === true || input.checkInNow === 'true' || input.checkInNow === 'on';
     const booking = await bookingService.create(customer.id, { ...input, healthDeclaration: input.healthDeclaration === true || input.healthDeclaration === 'on' }, { counter: true });
     await audit(user.id, 'counter_booking', booking.id, {});
-    if (checkInNow) await checkIn(user, booking.id, {});
-    return { id: booking.id, code: booking.code, checkedIn: checkInNow };
+    // Chỉ tự check-in khi giờ hẹn còn trong 60 phút; đặt lịch đã xong nên không được báo lỗi.
+    let checkedIn = false;
+    if (checkInNow && until(String(input.date), String(input.time)) <= 60) {
+      try {
+        await checkIn(user, booking.id, {});
+        checkedIn = true;
+      } catch (_) {
+        logger?.warn?.('counter_check_in_failed');
+      }
+    }
+    return { id: booking.id, code: booking.code, checkedIn };
   }
 
   async function sourceReport(user, query = {}) {

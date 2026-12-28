@@ -7,12 +7,12 @@ const lc = (v) => (v ? String(v).toLowerCase() : null);
 const iso = (v) => (v ? new Date(v).toISOString() : null);
 const ymd = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
-const STATE = `SELECT b.BookingId, b.BookingCode, b.UserId, b.ProviderId, b.ServiceId, b.ServiceName, b.PetId, b.PetName, b.VetId, b.Status,
+const STATE = `SELECT b.BookingId, b.BookingCode, b.UserId, b.ProviderId, b.ServiceId, b.ServiceName, b.PetId, b.PetName, b.VetId, b.PreferredVetId, b.Status,
   b.BookingDate, b.BookingTime, b.StayCheckoutDate, b.StayHours, b.ConfirmedAt, b.CheckedInAt, b.CheckinRequired, b.Source, b.PriceVnd, b.DepositVnd
   FROM dbo.Bookings b`;
 const state = (r) => ({
   id: lc(r.BookingId), code: r.BookingCode, ownerId: lc(r.UserId), providerId: r.ProviderId, serviceId: r.ServiceId, serviceName: r.ServiceName,
-  petId: lc(r.PetId), petName: r.PetName, vetId: lc(r.VetId), status: r.Status, date: ymd(r.BookingDate), time: r.BookingTime,
+  petId: lc(r.PetId), petName: r.PetName, vetId: lc(r.VetId), preferredVetId: lc(r.PreferredVetId), status: r.Status, date: ymd(r.BookingDate), time: r.BookingTime,
   checkoutDate: ymd(r.StayCheckoutDate), stayHours: r.StayHours || null, confirmedAt: iso(r.ConfirmedAt), checkedInAt: iso(r.CheckedInAt),
   checkinRequired: Boolean(r.CheckinRequired), source: r.Source, priceVnd: r.PriceVnd, depositVnd: r.DepositVnd
 });
@@ -53,9 +53,10 @@ function createCareModel(db) {
       await tx.exec("UPDATE dbo.Bookings SET Source = 'counter', DepositVnd = 0 WHERE BookingId = @id", id(bookingId));
     },
     /** Sau khi áp dụng giờ do cơ sở đề xuất: giữ nguyên trạng thái xác nhận. */
-    async restoreConfirmation({ bookingId, status, confirmedAt }, tx) {
-      await tx.exec('UPDATE dbo.Bookings SET Status = @status, ConfirmedAt = @at WHERE BookingId = @id',
-        { ...id(bookingId), status: [T.vstr(12), status], at: [T.dt, confirmedAt ? new Date(confirmedAt) : null] });
+    async restoreConfirmation({ bookingId, status, confirmedAt, depositVnd, vetId, preferredVetId }, tx) {
+      await tx.exec('UPDATE dbo.Bookings SET Status = @status, ConfirmedAt = @at, DepositVnd = @deposit, VetId = @vet, PreferredVetId = @pref WHERE BookingId = @id',
+        { ...id(bookingId), status: [T.vstr(12), status], at: [T.dt, confirmedAt ? new Date(confirmedAt) : null],
+          deposit: [T.int, depositVnd], vet: [T.guid, vetId], pref: [T.guid, preferredVetId] });
     },
     async sourceReport(providerId, from, to) {
       const rows = await db.query(

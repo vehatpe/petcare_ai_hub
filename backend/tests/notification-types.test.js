@@ -90,6 +90,7 @@ const sampleParams = {
   "complaint.escalated": { label: "Tắm · mã BK-1" },
   "charge.added": { label: "Tắm · mã BK-1" },
   "review.replied": { label: "Tắm · mã BK-1" },
+  "vet.needed": { label: "Tắm · mã BK-1" },
   "booking.reminder": bookingParams("customer", {
     providerPhone: "0912345678",
   }),
@@ -238,6 +239,7 @@ test("booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ �
     "complaint.escalated": "Khiếu nại cần quản trị viên quyết định",
     "charge.added": "Cơ sở thêm phí vào lịch hẹn",
     "review.replied": "Cơ sở đã trả lời đánh giá của bạn",
+    "vet.needed": "Lịch đổi giờ chưa có bác sĩ",
     "booking.cancelled_by_customer": "Khách đã hủy lịch hẹn",
     "booking.cancelled_by_provider": "Cơ sở đã hủy lịch hẹn",
     "booking.completed": "Lịch hẹn đã hoàn tất — đánh giá dịch vụ",

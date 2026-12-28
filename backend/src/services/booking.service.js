@@ -129,24 +129,39 @@ function createBookingService({ paymentService = null, models, config, clock = (
       const fresh = toScheduleCheck(await models.schedule.getForProvider(b.providerId, date));
       if (!isSlotOpen(fresh, date, time)) throw conflict('Cơ sở không còn nhận khung giờ này.', undefined, 'slot_closed');
       const service = await models.catalog.getService(b.serviceId);
-      let preferredVetId = null;
-      if (b.vetId && service?.category === 'medical') {
-        const eligible = await this._eligibleVetIds(b.providerId, date, time, fresh);
-        if (eligible.some((v) => String(v).toLowerCase() === b.vetId)) preferredVetId = b.vetId;
+      const medical = service?.category === 'medical';
+      // Bác sĩ đang gắn với lịch: đã gán, hoặc khách chọn khi lịch còn chờ.
+      const oldVet = b.vetId || b.preferredVetId || null;
+      let candidates = [];
+      if (medical && oldVet) {
+        const eligible = (await this._eligibleVetIds(b.providerId, date, time, fresh)).map((v) => String(v).toLowerCase());
+        candidates = [...eligible.filter((v) => v === oldVet), ...eligible.filter((v) => v !== oldVet)];
       }
-      const attempt = (vet) => models.bookings.transferBranch({
+      let chosen = null;
+      const attempt = (vet, { withoutVet = false } = {}) => models.bookings.transferBranch({
         bookingId: b.id, ownerId: b.ownerId, toServiceId: b.serviceId, date, time, changedAt: clock().toISOString(),
         preferredVetId: vet, guard: async () => {}, auditDetail: () => JSON.stringify({ proposalId }),
-        slotMinutes, autoAllocate, travelMinutes,
-        eligibleVetIdsFor: async ({ tx }) => this._eligibleVetIds(b.providerId, date, time, fresh, tx),
-        afterWrite: async (_result, tx) => {
-          await models.care.restoreConfirmation({ bookingId: b.id, status: b.status, confirmedAt: b.confirmedAt }, tx);
+        slotMinutes, autoAllocate: withoutVet ? false : autoAllocate, travelMinutes,
+        eligibleVetIdsFor: async ({ tx }) => (withoutVet ? [] : this._eligibleVetIds(b.providerId, date, time, fresh, tx)),
+        afterWrite: async (result, tx) => {
+          // Đổi giờ của cơ sở không đổi trạng thái xác nhận, tiền cọc; bác sĩ được ghi lại rõ ràng.
+          await models.care.restoreConfirmation({
+            bookingId: b.id, status: b.status, confirmedAt: b.confirmedAt, depositVnd: b.depositVnd,
+            vetId: b.vetId ? vet : (oldVet ? null : result.assignedVetId || null),
+            preferredVetId: vet && vet === (b.preferredVetId || (b.vetId ? null : oldVet)) ? vet : null
+          }, tx);
           await models.care.closeProposal({ id: proposalId, status: 'accepted', at: clock().toISOString() }, tx);
         }
       });
-      let res = await attempt(preferredVetId);
-      if (!res.ok && preferredVetId) res = await attempt(null);
+      let res = { ok: false };
+      for (const vet of candidates) {
+        res = await attempt(vet);
+        if (res.ok) { chosen = vet; break; }
+      }
+      // Không còn bác sĩ nào: vẫn đổi giờ (nếu dịch vụ còn chỗ) và báo cơ sở gán sau.
+      if (!res.ok) res = await attempt(null, { withoutVet: Boolean(medical && oldVet) });
       if (!res.ok) throw conflict('Khung giờ đề xuất không còn chỗ. Bạn có thể từ chối để được hoàn đủ.', undefined, 'full');
+      return { needsVet: Boolean(medical && oldVet && !chosen) };
     },
 
     async create(ownerId, input, { counter = false } = {}) {

@@ -1396,7 +1396,7 @@ function createFakeModels() {
       async state(id) {
         const b = s.bookings.find((x) => x.id === String(id).toLowerCase());
         return b ? { id: b.id, code: b.code, ownerId: b.ownerId, providerId: b.providerId, serviceId: b.serviceId, serviceName: b.serviceName,
-          petId: b.petId, petName: b.petName, vetId: b.vetId || null, status: b.status, date: b.date, time: b.time, checkoutDate: b.checkoutDate || null,
+          petId: b.petId, petName: b.petName, vetId: b.vetId || null, preferredVetId: b.preferredVetId || null, status: b.status, date: b.date, time: b.time, checkoutDate: b.checkoutDate || null,
           stayHours: b.stayHours || null, confirmedAt: b.confirmedAt || null, checkedInAt: b.checkedInAt || null, checkinRequired: b.checkinRequired !== false,
           source: b.source || 'online', priceVnd: b.priceVnd, depositVnd: b.depositVnd || 0 } : null;
       },
@@ -1404,7 +1404,7 @@ function createFakeModels() {
       async listUnattended(today) { const out = []; for (const b of s.bookings) if (b.status === 'confirmed' && b.checkinRequired !== false && !b.checkedInAt && b.date <= today) out.push(await this.state(b.id)); return out; },
       async listInProgress() { const out = []; for (const b of s.bookings) if (b.status === 'confirmed' && b.checkedInAt) out.push(await this.state(b.id)); return out; },
       async markCounter(id) { Object.assign(s.bookings.find((x) => x.id === id), { source: 'counter', depositVnd: 0 }); },
-      async restoreConfirmation({ bookingId, status, confirmedAt }) { Object.assign(s.bookings.find((x) => x.id === bookingId), { status, confirmedAt }); },
+      async restoreConfirmation({ bookingId, ...fields }) { Object.assign(s.bookings.find((x) => x.id === bookingId), fields); },
       async sourceReport(pid, from, to) {
         const out = {};
         for (const b of s.bookings) {
