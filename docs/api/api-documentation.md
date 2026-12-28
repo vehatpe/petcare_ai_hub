@@ -983,3 +983,5 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 - `POST /bookings/:id/complaints`; `GET /complaints`; `PATCH /complaints/:id` `{ action: reply|accept|escalate|resolve }`.
 - `GET /provider/review-replies`; `POST /provider/reviews/:id/reply`; `GET /admin/reviews`; `POST /admin/reviews/:id/hide`.
 - `POST /bookings/:id/charges` thêm `consent: in_person|phone` (trừ giảm giá).
+
+- Đề xuất đổi giờ tự đóng khi lịch được đổi, chuyển chi nhánh, hủy, hoàn tất hoặc ghi vắng mặt. Không trả lời đến giờ cũ: đề xuất `expired`, lịch giữ nguyên, báo cơ sở.
