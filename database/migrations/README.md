@@ -287,3 +287,6 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 
 ### 041_Chain_Leave_Requests.sql
 - `Chain_Requests.Kind`: `join` | `leave`.
+
+### 042–045
+- 042 check-in (lịch đã xác nhận từ trước được miễn). 043 `Bookings.Source`. 044 `Reschedule_Proposals`. 045 `Complaints`, `Booking_Charges.Consent`, phản hồi/ẩn `Reviews`.
