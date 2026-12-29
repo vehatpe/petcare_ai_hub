@@ -85,8 +85,6 @@ function createCareService({ models, config, clock = () => new Date(), notificat
   /* ---------- Check-in ---------- */
   async function checkIn(user, id, input = {}) {
     if (user.role !== 'provider') throw forbidden();
-    const weight = input.weightKg === undefined || input.weightKg === '' ? null : Number(input.weightKg);
-    if (weight !== null && !(weight > 0 && weight < 100)) throw validation('Cân nặng không hợp lệ.', { weightKg: 'Nhập cân nặng từ 0 đến 100 kg.' });
     const items = text(input.items || '', 0, 500, 'items');
     const note = text(input.note || '', 0, 500, 'note');
     const b = await locked(async (tx) => {
@@ -94,7 +92,7 @@ function createCareService({ models, config, clock = () => new Date(), notificat
       if (cur.status !== 'confirmed') throw conflict('Chỉ check-in lịch đã xác nhận.', undefined, 'invalid_transition');
       if (cur.checkedInAt) throw conflict('Lịch này đã check-in.', undefined, 'checked_in');
       if (until(cur.date, cur.time) > 60) throw conflict('Chỉ check-in từ 60 phút trước giờ hẹn.', undefined, 'too_early');
-      await care().setCheckIn({ bookingId: id, at: now(), by: user.id, weightKg: weight, items, note }, tx);
+      await care().setCheckIn({ bookingId: id, at: now(), by: user.id, items, note }, tx);
       // Khách đến theo giờ cũ: đề xuất đổi giờ không còn ý nghĩa.
       const p = await pendingProposal(id, tx);
       if (p) await care().closeProposal({ id: p.id, status: 'cancelled', at: now() }, tx);
@@ -112,7 +110,7 @@ function createCareService({ models, config, clock = () => new Date(), notificat
       if (!cur.checkedInAt || cur.status !== 'confirmed') throw conflict('Lịch này không thể hoàn tác check-in.', undefined, 'invalid_transition');
       if (clock().getTime() - Date.parse(cur.checkedInAt) > 15 * 60000) throw conflict('Đã quá 15 phút nên không thể hoàn tác.', undefined, 'undo_expired');
       if (await models.health.hasClinicalRecord(id, tx)) throw conflict('Lịch đã có bệnh án, không thể hoàn tác.', undefined, 'already_recorded');
-      await care().setCheckIn({ bookingId: id, at: null, by: null, weightKg: null, items: null, note: null }, tx);
+      await care().setCheckIn({ bookingId: id, at: null, by: null, items: null, note: null }, tx);
       await audit(user.id, 'booking_check_in_undo', id, {}, tx);
     });
     return care().state(id);
