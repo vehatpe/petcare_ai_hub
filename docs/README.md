@@ -10,6 +10,8 @@ Mục lục các tài liệu kỹ thuật và nghiệp vụ. Khi tài liệu mâ
 
 ## Luồng nghiệp vụ
 
+Đặt lịch, đặt tại quầy, check-in, tiền cọc, khiếu nại, chuỗi chi nhánh và doanh thu được mô tả ở [README gốc](../README.md#-luồng-hoạt-động).
+
 | Tài liệu | Nội dung |
 |---|---|
 | [`health-screening-flow.md`](health-screening-flow.md) | Khai báo sức khỏe khi đặt lịch, thẩm định, điều phối, ngày tái khám |
