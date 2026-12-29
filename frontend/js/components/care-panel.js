@@ -39,7 +39,7 @@
 
   const booking = (id) => `/bookings/${encodeURIComponent(id)}`;
   const ACTIONS = {
-    'check-in': (id) => ask('Khách đã đến', field('Cân nặng (kg)', input('weightKg', 'inputmode="decimal"')) + field('Đồ gửi kèm', input('items', 'maxlength="500"')) + field('Ghi chú', input('note', 'maxlength="500"')), 'Tiếp nhận',
+    'check-in': (id) => ask('Khách đã đến', field('Đồ gửi kèm', input('items', 'maxlength="500"')) + field('Ghi chú', input('note', 'maxlength="500"')), 'Tiếp nhận',
       (v, btn) => send(btn, () => Api.post(`${booking(id)}/check-in`, v), 'Đã tiếp nhận thú cưng.')),
     'undo-check-in': (id, btn) => send(btn, () => Api.del(`${booking(id)}/check-in`), 'Đã hoàn tác.'),
     propose: (id) => ask('Đề xuất giờ mới', field('Ngày', input('date', 'type="date"')) + field('Khung giờ', `<select class="form-control" name="time">${opt(SLOTS)}</select>`) + field('Lý do', input('reason', 'maxlength="300"')), 'Gửi cho khách',

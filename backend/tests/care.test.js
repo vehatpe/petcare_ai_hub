@@ -42,7 +42,7 @@ test('check-in: chặn hoàn tất khi chưa đến; đã đến thì không h�
     const id = await w.confirmed('2026-06-10', '10:00');
     assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provider)).status, 409);
     assert.equal((await w.call('POST', `/bookings/${id}/check-in`, w.cust, {})).status, 403);
-    assert.equal((await w.call('POST', `/bookings/${id}/check-in`, w.provider, { weightKg: 5 })).status, 200);
+    assert.equal((await w.call('POST', `/bookings/${id}/check-in`, w.provider, {})).status, 200);
     assert.equal((await w.call('PATCH', `/bookings/${id}/cancel`, w.cust, {})).status, 409);
     assert.equal((await w.call('PATCH', `/bookings/${id}/no-show`, w.provider)).status, 409);
     assert.ok((await w.call('GET', '/bookings', w.cust)).data.items[0].checkedInAt);

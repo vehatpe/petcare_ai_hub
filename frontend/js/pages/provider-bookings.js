@@ -24,6 +24,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const today = Fmt.todayIso();
 
+  /* Server chỉ nhận check-in từ 60 phút trước giờ hẹn: khóa nút trước mốc đó (giờ Việt Nam). */
+  function checkInButton(b) {
+    const opensAt = Date.parse(`${b.date}T${b.time}:00+07:00`) - 60 * 60000;
+    const early = opensAt > Date.now();
+    const openText = early ? new Date(opensAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+    return `<button type="button" class="btn btn-primary btn-sm" data-care="check-in" data-id="${esc(b.id)}"${early ? ` disabled title="Mở tiếp nhận từ ${esc(openText)}"` : ''}>Khách đã đến</button>`
+      + (early ? ` <span class="badge">Tiếp nhận từ ${esc(openText)}</span>` : '');
+  }
+
   /* Bộ lọc từ URL (link từ Tổng quan): ?status=&date=&from=&to=. Giá trị lạ bị bỏ qua im lặng.
      Có ít nhất một tham số hợp lệ → khoảng ngày chỉ gồm các ngày được nêu (không mặc định "hôm nay");
      ?date= tương đương from=to=date (trang này luôn gửi from/to cho API). */
@@ -137,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (b.status === 'confirmed') {
       btns.push(b.checkedInAt
         ? `<span class="badge badge-warning">Đang thực hiện</span> <button type="button" class="btn btn-ghost btn-sm" data-care="undo-check-in" data-id="${esc(b.id)}">Hoàn tác đến</button>`
-        : `<button type="button" class="btn btn-primary btn-sm" data-care="check-in" data-id="${esc(b.id)}">Khách đã đến</button>`);
+        : checkInButton(b));
       btns.push(`<button type="button" class="btn btn-primary btn-sm" data-action="complete" data-id="${esc(b.id)}">Hoàn tất</button>`);
       if (isHealthGroup) btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="health-screening" data-id="${esc(b.id)}">Xem sức khỏe</button>`);
       btns.push(`<button type="button" class="btn btn-outline btn-sm" data-action="assign-vet" data-id="${esc(b.id)}">${assignLabel}</button>`);

@@ -36,10 +36,10 @@ function createCareModel(db) {
       const rows = await runner.query(`${STATE} WHERE b.BookingId = @id`, id(bookingId));
       return rows[0] ? state(rows[0]) : null;
     },
-    async setCheckIn({ bookingId, at, by, weightKg, items, note }, runner = db) {
+    async setCheckIn({ bookingId, at, by, items, note }, runner = db) {
       await runner.exec(
-        `UPDATE dbo.Bookings SET CheckedInAt = @at, CheckedInBy = @by, CheckinWeightKg = @w, CheckinItems = @items, CheckinNote = @note WHERE BookingId = @id`,
-        { ...id(bookingId), at: [T.dt, at ? new Date(at) : null], by: [T.guid, by], w: [T.dec, weightKg], items: [T.str(500), items], note: [T.str(500), note] });
+        `UPDATE dbo.Bookings SET CheckedInAt = @at, CheckedInBy = @by, CheckinItems = @items, CheckinNote = @note WHERE BookingId = @id`,
+        { ...id(bookingId), at: [T.dt, at ? new Date(at) : null], by: [T.guid, by], items: [T.str(500), items], note: [T.str(500), note] });
     },
     /** Lịch đã xác nhận, cần check-in mà chưa check-in, tới ngày hẹn trở về trước. */
     async listUnattended(today) {
