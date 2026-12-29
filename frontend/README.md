@@ -17,7 +17,7 @@ Có thể ép địa chỉ API bằng `window.PETCARE_API_BASE` (đặt trước
 ```text
 frontend/
 ├── index.html          # landing
-├── pages/              # 30 trang, nhóm theo vai trò (xem bảng dưới)
+├── pages/              # 32 trang, nhóm theo vai trò (xem bảng dưới)
 ├── css/
 │   ├── style.css       # token (biến CSS), reset, tiện ích u-*
 │   ├── components.css  # thành phần dùng chung
@@ -39,7 +39,16 @@ frontend/
 | Cơ sở | `provider-dashboard`, `provider-profile`, `provider-services`, `provider-schedule`, `provider-bookings`, `provider-reviews`, `provider-vet-links` |
 | Bác sĩ | `vet-dashboard`, `vet-bookings`, `vet-booking`, `vet-schedule`, `vet-facilities` |
 | Quản trị | `admin-dashboard`, `admin-users`, `admin-partners`, `admin-providers`, `admin-bookings` |
-| Chung | `account`, `change-password` |
+| Chung | `account`, `change-password`, `print` |
+
+### Thành phần cho tính năng mới
+
+| Tệp | Nội dung | Dùng ở |
+|---|---|---|
+| `js/components/care-panel.js` | Đặt tại quầy, nguồn lịch, khiếu nại, đánh giá, xin đổi ca | tổng quan khách, lịch cơ sở, lịch admin, đánh giá, ca bác sĩ |
+| `js/components/booking-docs.js` | Thanh toán, hồ sơ khám, hóa đơn theo từng lịch | đặt lịch, lịch hẹn, hồ sơ sức khỏe |
+| `js/components/chain-panel.js` | Chuỗi chi nhánh | `provider-dashboard` |
+| `js/pages/revenue-panel.js` | Doanh thu | dashboard cơ sở, admin |
 
 Menu theo vai trò dựng từ một nguồn duy nhất `NAV_BY_ROLE` trong `js/components/header.js` ([`docs/navigation.md`](../docs/navigation.md)).
 

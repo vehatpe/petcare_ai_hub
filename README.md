@@ -1,7 +1,5 @@
 # 🐾 PetCare AI Hub
 
-**Bản giai đoạn 2–3:** xem [tài liệu bàn giao, nâng cấp và demo cuối kỳ](GIAI_DOAN_2_3.md).
-
 **Nền tảng kết nối chủ nuôi thú cưng, cơ sở thú y/spa/khách sạn thú cưng và bác sĩ thú y — có trợ lý AI tư vấn dựa trên tài liệu thú y đã được duyệt (RAG).**
 
 [![CI](https://github.com/vehatpe/petcare_ai_hub/actions/workflows/ci.yml/badge.svg)](https://github.com/vehatpe/petcare_ai_hub/actions/workflows/ci.yml)
@@ -21,8 +19,6 @@
 [Triển khai](#-triển-khai-production) ·
 [Đóng góp](#-đóng-góp)
 
-</div>
-
 ---
 
 ## Mục lục
@@ -35,6 +31,7 @@
 - [Bắt đầu nhanh](#-bắt-đầu-nhanh)
 - [Cấu hình](#-cấu-hình)
 - [Vai trò và vòng đời](#-vai-trò-và-vòng-đời)
+- [Luồng hoạt động](#-luồng-hoạt-động)
 - [Trợ lý AI (RAG)](#-trợ-lý-ai-rag)
 - [API](#-api)
 - [Kiểm thử và CI](#-kiểm-thử--ci)
@@ -52,7 +49,7 @@
 **PetCare AI Hub** giải quyết ba việc mà người nuôi thú cưng thường phải làm rời rạc:
 
 1. **Quản lý sức khỏe thú cưng** — hồ sơ từng bé, sổ tiêm chủng, theo dõi cân nặng, bệnh án.
-2. **Tìm cơ sở và đặt lịch** — phòng khám, spa, khách sạn thú cưng; chọn dịch vụ, khung giờ và (nếu muốn) bác sĩ.
+2. **Tìm cơ sở, đặt lịch và thanh toán** — phòng khám, spa, khách sạn thú cưng; đặt online hoặc tại quầy, đặt cọc, check-in, hóa đơn.
 3. **Hỏi đáp nhanh với trợ lý AI** — câu trả lời dựa trên kho tài liệu thú y nội bộ, kèm nguồn và lời cảnh báo y tế; nếu AI không khả dụng, hệ thống báo lỗi chứ **không bao giờ trả câu trả lời giả**.
 
 Hệ thống phục vụ **bốn vai trò** (chủ nuôi, đối tác/cơ sở, bác sĩ, quản trị viên) với quy trình duyệt tài khoản, vòng đời lịch hẹn đầy đủ, thông báo trong ứng dụng và email giao dịch tùy chọn.
@@ -65,19 +62,14 @@ Hệ thống phục vụ **bốn vai trò** (chủ nuôi, đối tác/cơ sở, 
 
 | Vai trò | Có thể làm gì |
 |---|---|
-| 🐶 **Chủ nuôi** (`customer`) | Đăng ký/đăng nhập · quản lý nhiều thú cưng (8 loài, ảnh, cân nặng, vi mạch) · sổ tiêm chủng & chỉ số sức khỏe · xem cơ sở/dịch vụ/khung giờ trống · **đặt lịch** (có chọn bác sĩ, khai báo sức khỏe cho grooming/lưu trú) · hủy, **chuyển lịch sang chi nhánh khác** · đánh giá sau dịch vụ · chat với trợ lý AI có lịch sử phiên · nhận thông báo |
-| 🏥 **Đối tác / Cơ sở** (`provider`) | Đăng ký chờ duyệt · hồ sơ cơ sở & **giấy phép đính kèm (riêng tư)** · quản lý dịch vụ (ẩn/hiện, không xóa cứng) · giờ làm việc theo tuần + ngày nghỉ/ngày ngoại lệ · xác nhận/hoàn tất lịch hẹn, thẩm định sức khỏe · quản lý **chuỗi chi nhánh** · duyệt yêu cầu liên kết bác sĩ · xem đánh giá |
-| 🩺 **Bác sĩ** (`vet`) | Tạo bởi cơ sở (mật khẩu tạm, bắt buộc đổi lần đầu) **hoặc đăng ký độc lập** · hồ sơ chuyên môn, **CCHN + hạn gia hạn**, tải giấy tờ · liên kết với một hoặc nhiều cơ sở · lịch làm việc và lịch vắng theo từng cơ sở (có cảnh báo báo trước 7 ngày) · khám, hoàn tất lịch, ghi bệnh án & mũi tiêm |
-| 🛡️ **Quản trị** (`admin`) | Duyệt/từ chối/khóa/mở khóa tài khoản · cấp mật khẩu tạm khi chưa có SMTP · tổng quan hệ thống · nhật ký kiểm toán (`AuditLog`) · **duyệt tri thức RAG theo tài liệu** · xem giấy phép cơ sở (có ghi vết) · quản lý toàn bộ lịch hẹn |
+| 🐶 **Chủ nuôi** (`customer`) | Quản lý thú cưng và sổ sức khỏe · đặt lịch (chọn bác sĩ, khai báo sức khỏe, lưu trú theo giờ hoặc đêm) · hủy, đổi lịch/chi nhánh, trả lời đề xuất dời lịch · báo đã cọc · đồng ý hoặc từ chối phụ thu · xem hồ sơ khám, tải hóa đơn · khiếu nại, đánh giá · chat AI · thông báo |
+| 🏥 **Cơ sở** (`provider`) | Hồ sơ và giấy phép · dịch vụ, tỷ lệ cọc · lịch làm việc, ngày nghỉ · xác nhận, **check-in**, hoàn tất, vắng mặt · **đặt lịch tại quầy** · đề xuất dời lịch, gán bác sĩ · **thu tiền, xác nhận cọc, hoàn tiền, phụ thu** · việc cần xử lý về tiền · **doanh thu** và nguồn khách (online / tại quầy) · chuỗi chi nhánh, chuyển tiền thu hộ · khiếu nại, trả lời đánh giá |
+| 🩺 **Bác sĩ** (`vet`) | Hồ sơ, CCHN, giấy tờ · liên kết nhiều cơ sở, chế độ làm việc `full_time` hoặc theo ca · lịch làm việc, lịch vắng, xin đổi ca · bệnh án, đơn thuốc, kết quả xét nghiệm, tệp đính kèm, mũi tiêm |
+| 🛡️ **Quản trị** (`admin`) | Duyệt và khóa tài khoản · tổng quan, **doanh thu toàn hệ thống**, AuditLog · duyệt tri thức RAG · xử lý chi nhánh quá hạn rời chuỗi · phân xử khiếu nại, ẩn đánh giá · xem lịch hẹn toàn hệ thống |
 
-**Tính năng xuyên suốt**
+**Xuyên suốt:** chống đặt trùng bằng transaction (`UPDLOCK, HOLDLOCK`) · tự phân bổ bác sĩ, có tính thời gian di chuyển giữa cơ sở · job nền (hết hạn lịch chờ, nhắc lịch, nhắc sức khỏe, nhắc chuyển tiền và lịch quá giờ) · thông báo trong ứng dụng, email tùy chọn · thu hồi phiên bằng `TokenVersion` · lưu tệp `local` hoặc `cloudinary`.
 
-- **Đặt lịch theo ngân sách phút** — mỗi khung giờ có ngân sách thời lượng; kiểm tra sức chứa và ghi lịch trong một transaction (`UPDLOCK, HOLDLOCK`) để chống đặt trùng khi nhiều người cùng đặt.
-- **Job nền trong tiến trình** — tự hủy lịch `pending` quá hạn, nhắc lịch `confirmed` sắp tới (an toàn khi chạy nhiều instance nhờ cờ `ReminderSentAt`).
-- **Thông báo trong ứng dụng** (chuông + hộp thư, chống trùng bằng `DedupeKey`) và **email giao dịch** (mặc định tắt, bật bằng SMTP).
-- **Quên/đặt lại mật khẩu** an toàn: token lưu dạng SHA-256, dùng một lần, hạn 30 phút, không lộ email có tồn tại hay không.
-- **Thu hồi phiên tức thì** qua `TokenVersion` (đổi mật khẩu/bị khóa → mọi token cũ trả `401 token_revoked`).
-- **Lưu ảnh** qua driver `local` hoặc `cloudinary`; tệp giấy tờ nhạy cảm lưu riêng tư, kiểm tra magic bytes.
+> 💳 **Thanh toán là sổ ghi nhận, chưa nối cổng thanh toán.** Hệ thống không tự chuyển tiền: khách báo đã chuyển cọc, cơ sở đối chiếu rồi xác nhận; tiền mặt, chuyển khoản, thẻ do cơ sở ghi nhận.
 
 ---
 
@@ -88,7 +80,7 @@ Hệ thống phục vụ **bốn vai trò** (chủ nuôi, đối tác/cơ sở, 
 | **Runtime** | Node.js **≥ 22** |
 | **Backend** | Express 4 · `mssql` (connection pool) · `helmet` · `cors` · `express-rate-limit` · `jsonwebtoken` (HS256) · `bcryptjs` · `multer` · `nodemailer` · `cloudinary` |
 | **Cơ sở dữ liệu** | Microsoft **SQL Server 2022** · migration có phiên bản + checksum (`dbo.SchemaVersions`) |
-| **AI** | **Google Gemini qua REST** (không dùng SDK): embedding `gemini-embedding-001` (768 chiều) + sinh văn bản `gemini-2.5-flash` · RAG truy hồi bằng cosine similarity |
+| **AI** | **Google Gemini qua REST** (không dùng SDK): embedding `gemini-embedding-001` (768 chiều) + sinh văn bản `gemini-3.5-flash-lite` · RAG truy hồi bằng cosine similarity |
 | **Frontend** | HTML + CSS + **JavaScript thuần** (IIFE gắn `window`, không bundler, không ES Modules) · CSP nghiêm ngặt, không `unsafe-inline` |
 | **Kiểm thử** | `node --test` (DB giả trong bộ nhớ) · bộ smoke test chạy trên SQL Server thật · test hợp đồng frontend chạy bằng `node:vm` |
 | **CI** | GitHub Actions với SQL Server 2022 làm service container |
@@ -143,7 +135,7 @@ petcare_ai_hub/
 │   ├── src/
 │   │   ├── app.js            # lắp ráp app (CSP, CORS, DI)
 │   │   ├── config/           # đọc & kiểm tra biến môi trường
-│   │   ├── routes/           # ~118 route dưới /api/v1
+│   │   ├── routes/           # route dưới /api/v1
 │   │   ├── controllers/      # lớp HTTP mỏng
 │   │   ├── services/         # nghiệp vụ (booking, auth, ai-rag, chat, storage, mailer…)
 │   │   ├── models/           # truy cập SQL Server
@@ -151,16 +143,16 @@ petcare_ai_hub/
 │   │   ├── jobs/             # bộ lập lịch trong tiến trình
 │   │   └── utils/            # validators, thời gian, khung giờ, chunker, vector…
 │   ├── scripts/              # migrate · create-admin · ingest-knowledge · smoke-* · …
-│   ├── tests/                # ~125 tệp test + helpers (fake-models, harness, dev-server)
+│   ├── tests/                # 139 tệp test + helpers (fake-models, harness, dev-server)
 │   └── .env.example          # mẫu cấu hình
 ├── frontend/                 # giao diện tĩnh, không cần build
 │   ├── index.html            # landing
-│   ├── pages/                # 30 trang (đăng nhập, đặt lịch, dashboard theo vai trò…)
+│   ├── pages/                # 32 trang (đăng nhập, đặt lịch, dashboard theo vai trò…)
 │   ├── css/                  # style · components · dashboard · booking · …
 │   └── js/                   # config · services · components · pages · utils
 ├── database/
 │   ├── scripts/              # schema nền + bảng tri thức RAG
-│   ├── migrations/           # 003 → 029 (bất biến sau khi áp dụng)
+│   ├── migrations/           # 003 → 045 (bất biến sau khi áp dụng)
 │   └── seeds/                # dữ liệu minh họa (IsSample = 1)
 ├── docs/
 │   ├── api/                  # api-documentation.md — hợp đồng API
@@ -235,7 +227,7 @@ GEMINI_API_KEY=<khóa của bạn>         # tùy chọn; bỏ trống thì /ai/
 npm run migrate -- --seed --pool-only
 ```
 
-Lệnh này tạo database `PetCareAIHub` (nếu chưa có), áp dụng `001 → 032` và seed 4 cơ sở + 7 dịch vụ minh họa. Chạy lại bao nhiêu lần cũng được: script đã áp dụng sẽ được bỏ qua sau khi kiểm tra checksum.
+Lệnh này tạo database `PetCareAIHub` (nếu chưa có), áp dụng `001 → 045` và seed 4 cơ sở + 7 dịch vụ minh họa. Chạy lại bao nhiêu lần cũng được: script đã áp dụng sẽ được bỏ qua sau khi kiểm tra checksum.
 
 > 💡 Muốn gộp bước 1–3 vào một lệnh: `docker compose -f docker-compose.dev.yml up migrate` (dịch vụ `migrate` tự chờ SQL Server sẵn sàng rồi chạy migrate + seed trong container Node 22).
 
@@ -302,9 +294,10 @@ Toàn bộ cấu hình đi qua biến môi trường (nạp từ `backend/.env`)
 | | `DB_ENCRYPT` `DB_TRUST_SERVER_CERT` | `true` · `true` | `TRUST_SERVER_CERT=true` **chỉ cho dev** (chứng chỉ tự ký) |
 | **Auth** | `JWT_SECRET` | — | **Bắt buộc ≥ 32 ký tự ở production**, không được giống giá trị mẫu |
 | **AI** | `GEMINI_API_KEY` | — | Thiếu thì `/ai/chat` trả `503 ai_unavailable` |
-| | `GEMINI_MODEL` · `GEMINI_EMBED_MODEL` · `GEMINI_EMBED_DIM` | `gemini-2.5-flash` · `gemini-embedding-001` · `768` | Đổi nếu tài khoản của bạn dùng model khác |
+| | `GEMINI_MODEL` · `GEMINI_EMBED_MODEL` · `GEMINI_EMBED_DIM` | `gemini-3.5-flash-lite` · `gemini-embedding-001` · `768` | Đổi nếu tài khoản của bạn dùng model khác |
 | | `RAG_TOP_K` · `RAG_MIN_SCORE` | `4` · `0.6` | Số đoạn truy hồi · ngưỡng điểm tối thiểu (cần hiệu chỉnh trên dữ liệu thật) |
-| | `RAG_REQUIRE_APPROVED` | `false` | `true` ⇒ chỉ dùng tài liệu đã được Admin duyệt. **Khuyến nghị bật ở production** |
+| | `RAG_REQUIRE_APPROVED` | `true` | Chỉ dùng tài liệu đã được Admin duyệt |
+| | `RAG_GENERAL_FALLBACK` | `false` | `true` ⇒ cho AI trả lời kiến thức chung khi không có tài liệu khớp |
 | **Server** | `PORT` · `SERVE_FRONTEND` · `APP_TIMEZONE` | `3000` · `true` · `Asia/Ho_Chi_Minh` | |
 | | `CORS_ORIGIN` | rỗng | Dev: cho phép Live Server `5500/5501`; production: không CORS |
 | | `TRUST_PROXY` | — | **Bắt buộc** khi chạy sau reverse proxy (xem [Triển khai](#-triển-khai-production)) |
@@ -315,6 +308,18 @@ Toàn bộ cấu hình đi qua biến môi trường (nạp từ `backend/.env`)
 | **Lịch hẹn** | `BOOKING_CANCEL_WINDOW_HOURS` · `BOOKING_PENDING_TTL_HOURS` · `BOOKING_REMINDER_LEAD_HOURS` · `BOOKING_SLOT_MINUTES` | `2` · `24` · `24` · `90` | Cửa sổ hủy, hạn chờ xác nhận, nhắc lịch, ngân sách phút/khung |
 | **Job nền** | `JOBS_ENABLED` | `true` (tắt khi `NODE_ENV=test`) | Bật/tắt job hết hạn & nhắc lịch |
 | **Rate limit** | `AUTH_RATE_LIMIT_MAX` · `AI_RATE_LIMIT_MAX` · `UPLOAD_RATE_LIMIT_MAX` … | `15` · `20` · `30` / 15 phút | Xem `.env.example` |
+
+### Công tắc nghiệp vụ đặt lịch
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `BOOKING_REQUIRE_CHECKIN` | `true` | Phải check-in trước khi hoàn tất |
+| `BOOKING_AUTO_ALLOCATE` | `true` | Tự phân bổ bác sĩ |
+| `BOOKING_VET_TRAVEL_MINUTES` | `30` | Thời gian di chuyển giữa hai cơ sở (0–90) |
+| `BOOKING_REQUIRE_STAY_DATES` | `true` | Lưu trú phải có thời gian trả |
+| `BOOKING_PROTECT_ACTIVE_PETS` | `true` | Bảo vệ thú cưng đang có lịch mở |
+| `BOOKING_DURABLE_NOTIFICATIONS` | `true` | Gửi thông báo lịch hẹn theo cơ chế bền |
+| `BOOKING_MIN_LEAD_MINUTES` · `BOOKING_MAX_ADVANCE_DAYS` · `BOOKING_MAX_PENDING` | `120` · `90` · `10` | Đặt trước tối thiểu · xa nhất · số lịch chờ mỗi khách |
 
 Chi tiết từng nhóm (lưu trữ ảnh, lịch sử chat, duyệt RAG, rate limit) có trong [`backend/README.md`](backend/README.md).
 
@@ -333,22 +338,64 @@ Chi tiết từng nhóm (lưu trữ ảnh, lịch sử chat, duyệt RAG, rate l
 
 Trạng thái: `pending` → `active` ⇄ `disabled`; `pending` → `rejected` (kết thúc vòng đời, phải đăng ký lại bằng email/SĐT khác). Khóa một cơ sở sẽ khóa liên đới các bác sĩ thuộc cơ sở đó.
 
-### Lịch hẹn
+Khách đến quầy chưa có tài khoản được cơ sở tạo hộ với mật khẩu tạm (hiện một lần, bắt buộc đổi khi đăng nhập).
+
+---
+
+## 🔄 Luồng hoạt động
+
+### Vòng đời lịch hẹn
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending: Chủ nuôi đặt lịch
-    pending --> confirmed: Cơ sở xác nhận (có thể gán bác sĩ)
-    pending --> cancelled: Chủ nuôi / cơ sở hủy · tự hủy khi quá hạn
-    confirmed --> completed: Hoàn tất khám / dịch vụ
-    confirmed --> cancelled: Hủy (trong cửa sổ cho phép)
+    [*] --> pending: Đặt online
+    [*] --> confirmed: Đặt tại quầy
+    pending --> confirmed: Cơ sở xác nhận
+    pending --> cancelled: Hủy, từ chối, quá hạn
+    confirmed --> completed: Check-in rồi hoàn tất
+    confirmed --> cancelled: Hủy
     confirmed --> no_show: Khách không đến
-    completed --> [*]
-    cancelled --> [*]
-    no_show --> [*]
 ```
 
-Các trạng thái cuối (`completed`, `cancelled`, `no_show`) không chuyển tiếp được nữa; chuyển sai trả `409 invalid_transition`. Lịch `pending` quá `BOOKING_PENDING_TTL_HOURS` (hoặc sát giờ hẹn mà chưa được xác nhận) sẽ tự hủy.
+`completed`, `cancelled`, `no_show` là trạng thái cuối; chuyển sai trả `409 invalid_transition`.
+
+### Đặt lịch online
+
+1. Khách chọn thú cưng, dịch vụ, ngày, khung giờ (và bác sĩ nếu muốn).
+2. Hệ thống kiểm tra lịch cơ sở và ngân sách phút của khung, rồi tạo lịch `pending`. Nếu dịch vụ có tỷ lệ cọc thì tính tiền cọc.
+3. Khách chuyển cọc rồi **báo đã cọc**; cơ sở **xác nhận đã nhận** hoặc **từ chối** khoản báo.
+4. Cơ sở xác nhận lịch (gán bác sĩ nếu cần), hoặc đề xuất ngày giờ khác để khách chấp nhận/từ chối.
+5. Check-in (mở từ 60 phút trước giờ hẹn; hoàn tác được trong 15 phút nếu chưa có bệnh án hay phụ thu sau đó).
+6. Khám hoặc làm dịch vụ. Lịch khám phải có bệnh án mới hoàn tất được.
+7. Thu phần còn lại → hoàn tất → có hóa đơn khi đã thu đủ → khách đánh giá.
+
+### Đặt lịch tại quầy
+
+Cơ sở tra số điện thoại → dùng tài khoản sẵn có hoặc tạo khách mới → thêm thú cưng nếu cần → đặt lịch. Lịch vào thẳng `confirmed`, không yêu cầu cọc, được đánh dấu nguồn `counter`. Cơ sở chỉ thấy lịch sử của khách tại chính cơ sở mình.
+
+### Tiền cọc, hoàn tiền, phụ thu
+
+| Tình huống | Xử lý |
+|---|---|
+| Khách hủy lịch đã xác nhận khi còn dưới 24 giờ, hoặc vắng mặt | Cơ sở giữ cọc |
+| Hủy sớm hơn, hoặc cơ sở/hệ thống hủy | Hoàn toàn bộ số đã thu |
+| Phát sinh thêm chi phí | Cơ sở lập phụ thu kèm sự đồng ý của khách (trên ứng dụng hoặc trực tiếp tại quầy) |
+
+Số còn phải thu = giá dịch vụ (đơn giá × số giờ/đêm nếu lưu trú) + phụ thu khách đã đồng ý − số đã thu.
+
+### Khiếu nại
+
+Khách khiếu nại trong 7 ngày (chất lượng dịch vụ, hoặc bị báo vắng sai) → cơ sở phản hồi, có thể đề nghị hoàn tiền → khách chấp nhận hoặc chuyển Admin. Quá 3 ngày không phản hồi thì tự chuyển Admin.
+
+### Lịch quá giờ chưa chốt
+
+Cơ sở được nhắc sau 2, 24 và 48 giờ; sau 72 giờ lịch chưa check-in, không có bệnh án sẽ bị hệ thống hủy.
+
+### Chuỗi chi nhánh và doanh thu
+
+- Chi nhánh gửi yêu cầu liên kết (hoặc rời chuỗi), cơ sở cha duyệt. Admin chỉ xem và gỡ.
+- Khách có thể đổi lịch hoặc chuyển sang chi nhánh khác. Tiền chi nhánh cũ đã thu được theo dõi bằng **phiếu chuyển tiền thu hộ**: `pending → sent → received`.
+- Cơ sở và Admin xem doanh thu theo khoảng thời gian; cơ sở xem thêm nguồn lịch online / tại quầy.
 
 ---
 
@@ -357,13 +404,13 @@ Các trạng thái cuối (`completed`, `cancelled`, `no_show`) không chuyển 
 ```text
 docs/knowledge-base/*.md ──ingest──► chunk (~800 ký tự) ──Gemini embed──► Knowledge_Chunks (pending)
                                                                               │ Admin duyệt theo tài liệu
-Câu hỏi ─► embed ─► cosine top-K (chỉ chunk 'approved' nếu RAG_REQUIRE_APPROVED) ─► prompt + lịch sử ─► Gemini ─► trả lời + nguồn + cảnh báo y tế
+Câu hỏi ─► embed ─► cosine top-K (mặc định chỉ chunk 'approved') ─► prompt + lịch sử ─► Gemini ─► trả lời + nguồn + cảnh báo y tế
 ```
 
 - **Luôn có cảnh báo y tế**, do server gắn; nội dung AI không tự chứa lời cảnh báo.
-- **Không bao giờ trả câu giả**: thiếu API key, chưa nạp tài liệu hoặc Gemini lỗi ⇒ `503 ai_unavailable`, không lưu phiên.
+- **Không bao giờ trả câu giả**: thiếu API key, chưa có tài liệu được duyệt (khi không bật `RAG_GENERAL_FALLBACK`) hoặc Gemini lỗi ⇒ `503 ai_unavailable`, không lưu phiên.
 - **Lịch sử phiên chat** lưu trong DB (tối đa 50 phiên/người, tự dọn sau 180 ngày, người dùng xóa được vĩnh viễn); 6 cặp hỏi–đáp gần nhất được đưa vào ngữ cảnh.
-- **Quy trình duyệt tri thức**: `npm run ingest` nạp tài liệu ở trạng thái `pending` → Admin duyệt từng tài liệu trong *Admin Dashboard → Tri thức RAG* → bật `RAG_REQUIRE_APPROVED=true`. Sửa nội dung tài liệu rồi nạp lại sẽ đặt tài liệu đó về `pending`; nội dung không đổi thì giữ nguyên quyết định duyệt.
+- **Quy trình duyệt tri thức**: `npm run ingest` nạp tài liệu ở trạng thái `pending` → Admin duyệt từng tài liệu trong *Admin Dashboard → Tri thức RAG* (`RAG_REQUIRE_APPROVED` mặc định đã bật). Sửa nội dung tài liệu rồi nạp lại sẽ đặt tài liệu đó về `pending`; nội dung không đổi thì giữ nguyên quyết định duyệt.
 
 Chi tiết: [`docs/knowledge-review.md`](docs/knowledge-review.md) · [`docs/chat-history-policy.md`](docs/chat-history-policy.md).
 
@@ -383,10 +430,10 @@ Chi tiết: [`docs/knowledge-review.md`](docs/knowledge-review.md) · [`docs/cha
 | Hệ thống | `GET /health` |
 | Auth | `POST /auth/register` · `POST /auth/login` · `GET\|PUT /auth/me` · `POST /auth/forgot-password` · `POST /auth/change-password` |
 | Danh mục (công khai) | `GET /providers` · `GET /services` · `GET /services/:id/slots` · `GET /services/:id/vets` |
-| Chủ nuôi | `/pets` · `/health-records` · `/bookings` · `/dashboard/customer` · `/ai/chat` · `/ai/sessions` |
-| Cơ sở | `/provider/profile` · `/provider/services` · `/provider/bookings` · `/provider/schedule` · `/provider/vets` |
+| Chủ nuôi | `/pets` · `/bookings` · `/bookings/:id/payments` · `/bookings/:id/records` · `/complaints` · `/dashboard/customer` · `/ai/chat` · `/ai/sessions` |
+| Cơ sở | `/provider/profile` · `/provider/services` · `/provider/bookings` · `/provider/schedule` · `/provider/vets` · `/provider/counter/*` · `/provider/revenue` · `/provider/money-tasks` · `/provider/settlements` · `/provider/chain` |
 | Bác sĩ | `/vet/overview` · `/vet/bookings` · `/vet/schedule` · `/vet/facilities` · `/vet/profile/documents/:type` |
-| Quản trị | `/admin/users` · `/admin/overview` · `/admin/knowledge` · `/admin/bookings` |
+| Quản trị | `/admin/users` · `/admin/overview` · `/admin/knowledge` · `/admin/bookings` · `/admin/revenue` |
 | Thông báo | `/notifications` · `/notifications/unread-count` |
 
 📚 **Đặc tả đầy đủ (DTO, quy tắc nghiệp vụ, mã lỗi, ví dụ):** [`docs/api/api-documentation.md`](docs/api/api-documentation.md)
@@ -406,7 +453,7 @@ node scripts/check-frontend-csp.js   # đảm bảo frontend không vi phạm CS
 | Tầng | Công cụ | Phạm vi | Cần DB thật? |
 |---|---|---|---|
 | Unit / integration | `node --test` + `tests/helpers/fake-models.js` | Service, route, validator, frontend contract (`node:vm`) | Không |
-| Smoke | `scripts/smoke-*.js` (28 script) | Luồng nghiệp vụ end-to-end qua REST trên **SQL Server 2022 thật**, tự dọn dữ liệu | **Có** |
+| Smoke | `scripts/smoke*.js` | Luồng nghiệp vụ end-to-end qua REST trên **SQL Server 2022 thật**, tự dọn dữ liệu | **Có** |
 | Đồng thời | `scripts/test-concurrent-bookings.js` | Nhiều request đặt cùng một khung giờ | **Có** |
 
 Chạy một smoke test (cần DB đã migrate và `JWT_SECRET` trong `.env`):
@@ -417,6 +464,10 @@ node scripts/smoke-bookings.js
 ```
 
 **CI** (`.github/workflows/ci.yml`) chạy trên mỗi push vào `main`/`master`/`giai-doan-*` và mỗi PR vào `main`/`master`: dựng SQL Server 2022 container → `npm ci` → `migrate --seed` → các smoke test chính → `npm test`.
+
+CI đặt một số công tắc nghiệp vụ về `false` (check-in, tự phân bổ bác sĩ, ngày trả lưu trú…) cho các smoke cũ, nên **CI không kiểm chứng các luồng này trên SQL Server thật**.
+
+Một số test hợp đồng frontend phụ thuộc thời gian tải trang và có thể fail giả khi chạy song song trên máy yếu; chạy lại riêng tệp đó để xác nhận.
 
 > Ghi chú: DB giả **không** bắt được lỗi kiểu dữ liệu hay ràng buộc của SQL Server, vì vậy mọi đường SQL mới phải kèm smoke test chạy trên SQL Server thật.
 
@@ -466,18 +517,17 @@ Danh sách kiểm tra trước khi lên môi trường thật:
 | [`frontend/README.md`](frontend/README.md) | Cấu trúc frontend, quy ước, cách dev |
 | [`database/README.md`](database/README.md) · [`migrations/README.md`](database/migrations/README.md) | Schema, migration, ghi chú từng phiên bản |
 | [`docs/README.md`](docs/README.md) | Mục lục các tài liệu luồng nghiệp vụ |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Quy ước đóng góp |
 
 ---
 
 ## 🧭 Trạng thái và giới hạn đã biết
 
-Dự án đã hoàn thành các giai đoạn A → F (migration, phân quyền 4 vai trò, upload ảnh, giấy phép, lịch sử chat, duyệt tri thức, đánh giá, chuỗi chi nhánh, bác sĩ độc lập, thông báo, quên mật khẩu, đặt lịch theo ngân sách phút). Những điều cần biết trước khi dùng thật:
+Dự án đã hoàn thành các giai đoạn A → F (migration, phân quyền 4 vai trò, upload ảnh, giấy phép, lịch sử chat, duyệt tri thức, đánh giá, chuỗi chi nhánh, bác sĩ độc lập, thông báo, quên mật khẩu, đặt lịch theo ngân sách phút, check-in, đặt tại quầy, thanh toán ghi nhận, doanh thu, khiếu nại). Những điều cần biết trước khi dùng thật:
 
 - **Tri thức thú y là nội dung mẫu**, chưa được bác sĩ thú y thẩm định.
 - **Cloudinary (đường `authenticated`/`raw` cho giấy phép) và Gemini thật** chưa được kiểm thử tự động trong CI (CI chạy SQL Server thật nhưng dùng driver `local` và không gọi Gemini). Cần thử với tài khoản thật trước khi production.
 - `RAG_MIN_SCORE` là ngưỡng khởi điểm, cần hiệu chỉnh trên dữ liệu thật.
-- **Chưa có**: thanh toán trực tuyến, refresh token, xác minh email khi đổi email, dark mode, Dockerfile/CD cho production.
+- **Chưa có**: cổng thanh toán trực tuyến (VNPay, PayOS…), tài khoản lễ tân riêng, refresh token, xác minh email khi đổi email, dark mode, Dockerfile/CD cho production.
 - Job nền chạy trong tiến trình; nhiều instance vẫn an toàn nhưng sẽ quét trùng.
 
 ---
@@ -490,8 +540,6 @@ Mọi đóng góp đều được hoan nghênh. Quy trình ngắn gọn:
 2. Viết code **kèm test**; chạy `npm test` và `node scripts/check-frontend-csp.js` (trong `backend/`).
 3. Cập nhật tài liệu liên quan (đặc biệt `docs/api/api-documentation.md` khi đổi API).
 4. Commit theo [Conventional Commits](https://www.conventionalcommits.org/) (`feat(booking): …`, `fix(db): …`) và mở Pull Request.
-
-Quy ước chi tiết (phân tầng, SQL, migration bất biến, frontend, CSP): xem [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 

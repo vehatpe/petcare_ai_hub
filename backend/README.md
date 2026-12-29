@@ -63,7 +63,7 @@ Nằm trong `scripts/`:
 | `ingest-knowledge.js` | Chunk + embed tài liệu tri thức |
 | `migrate-photos.js` | Chuyển ảnh Base64 cũ sang storage. **Sao lưu DB trước**, chạy `--dry-run` trước; khi lên production chạy với `STORAGE_DRIVER=cloudinary` |
 | `check-frontend-csp.js` | Quét mọi trang HTML/JS, cấm `style=""`, `<style>`, handler inline |
-| `smoke*.js` (28 tệp) | Smoke test theo tính năng trên SQL Server thật; tự dọn dữ liệu, thoát mã ≠ 0 khi lệch baseline |
+| `smoke*.js` | Smoke test theo tính năng trên SQL Server thật; tự dọn dữ liệu, thoát mã ≠ 0 khi lệch baseline |
 | `test-concurrent-bookings.js` | Kiểm tra đặt lịch đồng thời |
 | `cleanup-smoke-leftovers.js` | Dọn dữ liệu còn sót của smoke |
 | `handoff.js` | Tạo báo cáo bàn giao từ Git (`--out handoff.md [--test]`), không đọc `.env` |
@@ -72,7 +72,7 @@ Nằm trong `scripts/`:
 
 Mẫu đầy đủ có chú thích: [`.env.example`](.env.example). Bảng nhóm chính ở [README gốc](../README.md#-cấu-hình). Phần dưới là chi tiết theo nhóm.
 
-**Mặc định AI/RAG:** `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_EMBED_MODEL=gemini-embedding-001` (768 chiều, `GEMINI_EMBED_DIM`), `RAG_TOP_K=4`, `RAG_MIN_SCORE=0.6` (cần hiệu chỉnh trên dữ liệu thật), `APP_TIMEZONE=Asia/Ho_Chi_Minh`. Tên model chưa được kiểm chứng với mọi tài khoản Gemini; đổi trong env nếu cần.
+**Mặc định AI/RAG:** `GEMINI_MODEL=gemini-3.5-flash-lite`, `GEMINI_EMBED_MODEL=gemini-embedding-001` (768 chiều, `GEMINI_EMBED_DIM`), `RAG_TOP_K=4`, `RAG_MIN_SCORE=0.6` (cần hiệu chỉnh trên dữ liệu thật), `APP_TIMEZONE=Asia/Ho_Chi_Minh`. Tên model chưa được kiểm chứng với mọi tài khoản Gemini; đổi trong env nếu cần.
 
 ### Lưu trữ ảnh (`STORAGE_DRIVER`)
 
@@ -95,7 +95,8 @@ Mẫu đầy đủ có chú thích: [`.env.example`](.env.example). Bảng nhóm
 
 ### Duyệt tri thức RAG
 
-- `RAG_REQUIRE_APPROVED` (`true`/`false`, mặc định `false`): khi `true`, AI chỉ dùng chunk `ReviewStatus='approved'`. **Khuyến nghị bật ở production** sau khi Admin duyệt ít nhất một tài liệu.
+- `RAG_REQUIRE_APPROVED` (`true`/`false`, mặc định `true`): AI chỉ dùng chunk `ReviewStatus='approved'`, nên cần Admin duyệt tài liệu sau khi nạp.
+- `RAG_GENERAL_FALLBACK` (mặc định `false`): cho AI trả lời kiến thức chung khi không có tài liệu khớp.
 - `RAG_CACHE_TTL_MS` (mặc định `0` = tắt): cache embedding trong bộ nhớ. Với nhiều instance, chunk mới được duyệt chỉ có hiệu lực sau khi TTL hết.
 
 ### Lịch hẹn, job nền, email
@@ -110,20 +111,48 @@ Các biến `BOOKING_*`, `JOBS_ENABLED`, `PENDING_EXPIRY_EVERY_MS`, `REMINDER_EV
 route → controller (mỏng) → service (factory nhận phụ thuộc) → model (chỉ T-SQL tham số hóa)
 ```
 
-- Mọi SQL tham số hóa có kiểu (`src/models/db.js`); giao dịch cho (thú cưng + cân nặng đầu tiên) và (kiểm tra sức chứa + thêm lịch với `UPDLOCK, HOLDLOCK`).
-- "Hôm nay/bây giờ" luôn theo `APP_TIMEZONE` (`src/utils/time.js`).
-- Job nền: `src/jobs/scheduler.js` — `setTimeout` đệ quy (không chồng lấp), jitter 0–10%, bắt mọi lỗi và chỉ log mã lỗi.
-- Lỗi dùng `AppError` (`src/utils/errors.js`); dịch vụ ngoài (Gemini/Cloudinary) không gọi bên trong transaction.
+### Dịch vụ nghiệp vụ chính (`src/services/`)
+
+| Tệp | Phụ trách |
+|---|---|
+| `booking.service.js` | Đặt, xác nhận, hủy, hoàn tất, đổi/chuyển lịch, doanh thu |
+| `care.service.js` | Check-in, đặt tại quầy, đề xuất dời lịch, đổi ca, khiếu nại, đánh giá, lịch quá giờ |
+| `payment.service.js` | Báo cọc, xác nhận, thu, hoàn, phụ thu, hóa đơn |
+| `settlement.service.js` | Phiếu chuyển tiền thu hộ giữa chi nhánh |
+| `chain.service.js` | Yêu cầu liên kết/rời chuỗi chi nhánh |
+| `clinical.service.js` | Bệnh án, đơn thuốc, xét nghiệm, tệp đính kèm |
+
+Quy tắc tiền nằm ở `src/utils/payments.js` và `settlements.js`; máy trạng thái ở `booking-state.js`.
+
+- SQL tham số hóa có kiểu (`src/models/db.js`); kiểm tra sức chứa và ghi lịch trong transaction với `UPDLOCK, HOLDLOCK`.
+- "Hôm nay/bây giờ" theo `APP_TIMEZONE` (`src/utils/time.js`).
+- Lỗi dùng `AppError`; dịch vụ ngoài không được gọi bên trong transaction.
+
+### Job nền (đăng ký trong `server.js`)
+
+| Job | Việc làm |
+|---|---|
+| `expirePending` | Hủy lịch chờ quá hạn |
+| `sendReminders` | Nhắc lịch sắp tới |
+| `healthReminders` | Nhắc tiêm và tái khám trong 7 ngày |
+| `overdueTransfers` | Nhắc việc chuyển lịch/chi nhánh quá hạn |
+| `careOverdue` | Nhắc và hủy lịch quá giờ, chuyển khiếu nại quá hạn |
+
+### Công tắc đặt lịch
+
+`BOOKING_REQUIRE_CHECKIN`, `BOOKING_AUTO_ALLOCATE`, `BOOKING_REQUIRE_STAY_DATES`, `BOOKING_PROTECT_ACTIVE_PETS`, `BOOKING_DURABLE_NOTIFICATIONS` (mặc định `true`), `BOOKING_VET_TRAVEL_MINUTES` (30). Xem bảng ở [README gốc](../README.md#-cấu-hình).
 
 ## Kiểm thử
 
 ```bash
-npm test                              # ~1294 test, DB giả (tests/helpers/fake-models.js)
+npm test                              # 1391 test (139 tệp), DB giả (tests/helpers/fake-models.js)
 node scripts/check-frontend-csp.js
 node scripts/smoke.js                 # cần SQL Server thật đã migrate
 ```
 
 Kiểm thử trên SQL Server thật tương ứng từng tính năng: `smoke-profile.js` (đổi hồ sơ, gồm đua SĐT), `smoke-uploads.js`, `smoke-migrate-photos.js`, `smoke-bookings.js`, … Danh sách đầy đủ ở `scripts/` và trong [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+
+Test hợp đồng frontend có thể fail giả khi chạy song song trên máy yếu; chạy riêng tệp bằng `node --test tests/<tên>.test.js`.
 
 ## Reverse proxy (`TRUST_PROXY`)
 
@@ -153,3 +182,5 @@ curl -s $B/ai/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applicati
 
 - CI chạy SQL Server 2022 thật (migrate + smoke), nhưng **chưa gọi Gemini thật** và **chưa thử Cloudinary thật** (đường `authenticated`/`raw`). Định dạng request/response Gemini và chất lượng truy hồi RAG cần thử trên môi trường thật.
 - Tài liệu tri thức mẫu ở trạng thái `pending-veterinary-review`: cần bác sĩ thú y duyệt trước khi dùng cho người dùng thật.
+- Thanh toán chỉ là ghi nhận thủ công, chưa nối cổng thanh toán.
+- CI tắt một số công tắc đặt lịch cho smoke cũ; check-in, đặt tại quầy, khiếu nại và thu/hoàn tiền cần thử tay trên SQL Server thật.

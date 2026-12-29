@@ -1,6 +1,6 @@
 # Database Migrations
 
-Thư mục chứa các migration có phiên bản (003 → 029), chạy theo thứ tự tên tệp bởi `backend/scripts/migrate.js`. **Đã áp dụng thì bất biến.** Tổng quan: [`../README.md`](../README.md).
+Thư mục chứa các migration có phiên bản (003 → 045), chạy theo thứ tự tên tệp bởi `backend/scripts/migrate.js`. **Đã áp dụng thì bất biến.** Tổng quan: [`../README.md`](../README.md).
 
 ## Chỉ mục
 
@@ -27,6 +27,16 @@ Thư mục chứa các migration có phiên bản (003 → 029), chạy theo th�
 | 023 | `Password_Resets` | Đặt lại mật khẩu |
 | 024–025 | `Booking_System_Cancel`, `Booking_Reminders` | Hủy hệ thống, nhắc lịch |
 | 026–029 | `Slot_Grid_90`, `Remove_Emergency`, `Service_Duration`, `Drop_Vet_Slot_Unique` | Đặt lịch theo ngân sách phút |
+| 030 | `Vet_Work_Mode` | Hình thức làm việc bác sĩ |
+| 031, 034 | `Booking_Stay_And_Reschedule`, `Booking_Stay_Hours` | Lưu trú, đổi lịch |
+| 032 | `Clinical_Vaccination_Booking` | Mũi tiêm gắn lịch khám |
+| 033 (2 tệp) | `Health_Metrics_Temperature_And_Booking`, `Medical_Record_Addenda` | Nhiệt độ, bổ sung bệnh án |
+| 035, 037, 038 | `Payments_Deposits`, `Invoice_Issue`, `Payment_Workflow` | Cọc, hóa đơn, quy trình thu/hoàn |
+| 036 | `Clinical_Documents` | Tài liệu khám |
+| 039 | `Branch_Transfers` | Chuyển tiền thu hộ |
+| 040–041 | `Chain_Requests`, `Chain_Leave_Requests` | Xin vào / rời chuỗi |
+| 042–043 | `Checkin`, `Counter_Booking` | Check-in, đặt tại quầy |
+| 044–045 | `Reschedule_Proposals`, `Complaints_Reviews` | Đề xuất dời lịch, khiếu nại, đánh giá |
 
 ## Ghi chú theo migration
 
@@ -273,7 +283,7 @@ Bảng nhật ký `dbo.Booking_Transfers` ghi mỗi lần khách chuyển lịch
 
 - **031_Booking_Stay_And_Reschedule.sql:** cột ngày trả lưu trú nullable (giữ nguyên dữ liệu cũ), kiểm 1–30 đêm, chỉ mục theo dịch vụ, cột QueueEnteredAt cho thứ tự sau đổi lịch. Thay constraint nhật ký chuyển để chấp nhận cùng cơ sở nếu ngày/giờ thay đổi. Không reset database.
 - **032_Clinical_Vaccination_Booking.sql:** liên kết Vaccinations.BookingId với Bookings, chỉ nguồn clinic được liên kết, chống ghi trùng cùng lịch/tên vắc-xin/ngày. Dữ liệu cũ giữ null.
-- Sao lưu DB trước khi migrate và chạy theo trình tự. Đọc GIAI_DOAN_2_3.md ở thư mục gốc để kiểm thử nghiệp vụ mới.
+- Sao lưu DB trước khi migrate và chạy theo trình tự.
 
 ### 038_Payment_Workflow.sql
 - `Booking_Payments`: thêm `Status`, `ProviderId` (chi nhánh đã thu), `Reference`, `Note`, `StatusReason`, `DecidedAt`, `DecidedByUserId`; phương thức thêm `transfer`, `card`. Bỏ `UX_Payments_OneRefund`, thêm `UX_Payments_OnePendingClaim`.
