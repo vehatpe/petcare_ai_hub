@@ -1,6 +1,6 @@
 # Database Migrations
 
-Thư mục chứa các migration có phiên bản (003 → 045), chạy theo thứ tự tên tệp bởi `backend/scripts/migrate.js`. **Đã áp dụng thì bất biến.** Tổng quan: [`../README.md`](../README.md).
+Thư mục chứa các migration có phiên bản (003 → 046), chạy theo thứ tự tên tệp bởi `backend/scripts/migrate.js`. **Đã áp dụng thì bất biến.** Tổng quan: [`../README.md`](../README.md).
 
 ## Chỉ mục
 
@@ -37,6 +37,7 @@ Thư mục chứa các migration có phiên bản (003 → 045), chạy theo th�
 | 040–041 | `Chain_Requests`, `Chain_Leave_Requests` | Xin vào / rời chuỗi |
 | 042–043 | `Checkin`, `Counter_Booking` | Check-in, đặt tại quầy |
 | 044–045 | `Reschedule_Proposals`, `Complaints_Reviews` | Đề xuất dời lịch, khiếu nại, đánh giá |
+| 046 | `Dispensing` | Số lượng và đường dùng trong đơn thuốc, loại kết quả xét nghiệm, bảng giá thuốc |
 
 ## Ghi chú theo migration
 
