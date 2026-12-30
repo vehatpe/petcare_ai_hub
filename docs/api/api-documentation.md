@@ -985,3 +985,9 @@ Không gửi cho tài khoản đã bị khóa, người tự thao tác, hay khi 
 - `POST /bookings/:id/charges` thêm `consent: in_person|phone` (trừ giảm giá).
 
 - Đề xuất đổi giờ tự đóng khi lịch được đổi, chuyển chi nhánh, hủy, hoàn tất hoặc ghi vắng mặt. Không trả lời đến giờ cũ: đề xuất `expired`, lịch giữ nguyên, báo cơ sở.
+
+### Điều kiện ghi hồ sơ khám
+
+- `GET /vet/bookings/:id` trả thêm `booking.recordGate`: `not_started` (chưa tới giờ dự kiến), `checkin` (cơ sở chưa tiếp nhận) hoặc `null`.
+- Đơn thuốc, xét nghiệm, tệp của lịch `confirmed` chỉ ghi được khi `recordGate` là `null`.
+- Lịch khám (`medical`) chỉ hoàn tất khi đã có bệnh án; cân nặng, nhiệt độ, mũi tiêm không thay được.
