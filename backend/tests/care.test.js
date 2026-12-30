@@ -193,3 +193,14 @@ test('đã check-in sớm thì hoàn tất được trước giờ hẹn; chưa 
     assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provider)).status, 200);
   } finally { await w.app.close(); }
 });
+
+test('vắng mặt: đặt lại được đúng ngày giờ đó cho cùng thú cưng', async () => {
+  const w = await world();
+  try {
+    const id = await w.confirmed('2026-06-12', '14:00');
+    const again = () => w.call('POST', '/bookings', w.cust, { petId: w.pet.id, serviceId: 'k-s', date: '2026-06-12', time: '14:00', healthDeclaration: true });
+    assert.equal((await again()).status, 409);
+    w.row(id).status = 'no_show';
+    assert.equal((await again()).status, 201);
+  } finally { await w.app.close(); }
+});

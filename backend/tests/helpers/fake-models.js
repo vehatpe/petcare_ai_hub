@@ -177,7 +177,7 @@ function createFakeModels() {
       return laneUsed(vetDay(id,date,excludeId),providerId,time,slotMinutes,travelMinutes);
     };
     if (svc.category === 'hotel') {
-      input.serviceCount = s.bookings.filter((o) => o.id !== excludeId && o.serviceId === svc.id && o.date === date && o.time === time && o.status !== 'cancelled').length;
+      input.serviceCount = s.bookings.filter((o) => o.id !== excludeId && o.serviceId === svc.id && o.date === date && o.time === time && !['cancelled', 'no_show'].includes(o.status)).length;
       return input;
     }
     input.serviceUsedMinutes = sumMinutes(s.bookings.filter((o) => act(o) && o.serviceId === svc.id && o.providerId === providerId));
@@ -1626,7 +1626,7 @@ function createFakeModels() {
         const work = async () => {
           const svc = s.services.find((x) => x.id === b.serviceId);
           if (!svc) return { ok: false, reason: 'full' };
-          const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && x.status !== 'cancelled');
+          const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && !['cancelled', 'no_show'].includes(x.status));
           if (live.some((x) => x.petId === b.petId) || stayClash({...b,category:svc.category}) || hourlyPetClash({ ...b, category: svc.category })) return { ok: false, reason: 'pet_clash' };
           const verdict = b.checkoutDate && svc.category === 'hotel'
             ? (stayFits(stayRows(svc.id), b.date, b.checkoutDate, svc.slotCapacity) ? { ok: true } : { ok: false, reason: 'full' })
@@ -1912,7 +1912,7 @@ function createFakeModels() {
           await guard({ ctx, target, tx: models.admin });
           if (!target) return { ok: false, reason: 'target_not_found' };
           const b = s.bookings.find((x) => x.id === bookingId);
-          const live = s.bookings.filter((x) => x.id !== bookingId && x.date === date && x.time === time && x.status !== 'cancelled');
+          const live = s.bookings.filter((x) => x.id !== bookingId && x.date === date && x.time === time && !['cancelled', 'no_show'].includes(x.status));
           if (ctx.petId && (live.some((x) => x.petId === ctx.petId) || stayClash({ petId: ctx.petId, date, checkoutDate, excludeId: bookingId, providerId: target.providerId, category: target.category }) || hourlyPetClash({ petId: ctx.petId, date, time, stayHours, excludeId: bookingId, providerId: target.providerId, category: target.category }))) return { ok: false, reason: 'pet_clash' };
           const svcRow = s.services.find((x) => x.id === target.serviceId);
           const eligible = target.category === 'medical' && (!preferredVetId || autoAllocate) && eligibleVetIdsFor
