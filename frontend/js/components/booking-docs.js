@@ -60,9 +60,11 @@
   const CHARGE = { medicine: 'Thuốc', lab: 'Xét nghiệm', vaccine: 'Tiêm chủng', surcharge: 'Phụ thu', discount: 'Giảm giá' };
   const COUNTER = [['cash', 'Tiền mặt'], ['transfer', 'Chuyển khoản'], ['card', 'Quẹt thẻ']];
 
+  const ADMIN_REJECT_PREFIX = 'Quản trị viên: ';
+  const isDisputed = (p) => p.status === 'pending' && p.kind !== 'refund' && Boolean(p.statusReason);
   const statusText = (p) => (p.kind === 'refund'
-    ? (p.status === 'pending' ? 'Chờ hoàn' : 'Đã hoàn')
-    : (STATUS[p.status] || STATUS.confirmed));
+    ? (p.status === 'pending' ? (p.statusReason ? 'Khách báo chưa nhận' : 'Chờ hoàn') : 'Đã hoàn')
+    : isDisputed(p) ? 'Đang khiếu nại' : (STATUS[p.status] || STATUS.confirmed));
 
   const options = (list) => list.map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
   const field = (label, control) => `<label class="bdocs-cell"><span>${esc(label)}</span>${control}</label>`;
@@ -89,8 +91,17 @@
   function paymentActions(role, data, p) {
     // Admin chỉ đối chiếu thay khi cơ sở bị khóa (máy chủ kiểm tra).
     const btn = (action, label) => `<button type="button" class="btn btn-ghost btn-sm" data-row-action="${action}" data-id="${esc(p.id)}">${label}</button>`;
-    if (p.kind === 'refund') return p.status === 'pending' && role !== 'customer' ? btn('refunded', 'Đã hoàn cho khách') : '';
-    if (role === 'customer') return '';
+    if (p.kind === 'refund') {
+      if (role === 'customer') {
+        return p.status === 'confirmed' && !String(p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX) ? btn('refund-missing', 'Tôi chưa nhận được') : '';
+      }
+      return p.status === 'pending' ? btn('refunded', 'Đã hoàn cho khách') : '';
+    }
+    if (role === 'customer') {
+      const canDispute = p.status === 'rejected' && !data.pendingClaim && !String(p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX);
+      return canDispute ? btn('dispute', 'Tôi đã chuyển tiền') : '';
+    }
+    if (isDisputed(p) && role === 'provider') return btn('confirm', 'Đã nhận');
     if (p.status === 'pending') return btn('confirm', 'Đã nhận') + btn('reject', 'Chưa nhận được');
     if (role !== 'provider' || data.formerBranch) return '';
     if (p.status === 'confirmed' && !data.invoice) return btn('void', 'Hủy phiếu');
@@ -138,7 +149,8 @@
 
     let pay = '';
     if (role === 'customer' && payable) {
-      if (data.pendingClaim) pay = '<p class="form-hint">Đã báo chuyển khoản. Cơ sở đang đối chiếu.</p>';
+      if (data.payments.some(isDisputed)) pay = '<p class="form-hint">Đã gửi khiếu nại. Quản trị viên đang kiểm tra, bạn không cần chuyển lại.</p>';
+      else if (data.pendingClaim) pay = '<p class="form-hint">Đã báo chuyển khoản. Cơ sở đang đối chiếu.</p>';
       else if (data.outstandingVnd > 0) {
         pay = transferBox(data)
           + '<p class="form-hint">Bạn cũng có thể trả tại quầy, cơ sở sẽ ghi nhận.</p>';
@@ -168,6 +180,11 @@
         ${data.otherBranchPaidVnd ? `<div><dt>Trong đó chi nhánh khác thu</dt><dd>${esc(Fmt.vnd(data.otherBranchPaidVnd))}</dd></div>` : ''}
         <div><dt>Còn lại</dt><dd>${esc(Fmt.vnd(data.outstandingVnd))}</dd></div>
       </dl>`;
+
+    // Khoản bị báo "chưa nhận" phải thấy được cách xử lý, kể cả khi lịch đã hủy.
+    if (role === 'customer' && data.payments.some((p) => paymentActions(role, data, p).includes('data-row-action="dispute"'))) {
+      pay = '<p class="form-hint">Cơ sở báo chưa nhận được tiền. Nếu bạn đã chuyển, bấm "Tôi đã chuyển tiền" và nhập mã giao dịch, đừng chuyển lần nữa.</p>' + pay;
+    }
 
     el.innerHTML = `
       <p class="booking-meta">${esc(b.serviceName)} · ${esc(b.petName)} · mã ${esc(b.code)}</p>
@@ -205,9 +222,9 @@
     if (issue) issue.addEventListener('click', () => busy(issue, async () => done(await Api.post(`${base(id)}/invoice`), 'Đã gửi phiếu thanh toán cho khách.')));
 
     /** Thao tác cần thêm thông tin thì mở biểu mẫu nhỏ ngay dưới bảng. */
-    function askThen(label, control, submitLabel, fn) {
+    function askThen(label, control, submitLabel, fn, extra = '') {
       const box = el.querySelector('[data-row-form]');
-      box.innerHTML = `<form class="bdocs-upload" novalidate>${field(label, control)}<button type="submit" class="btn btn-primary btn-sm">${esc(submitLabel)}</button></form>`;
+      box.innerHTML = `<form class="bdocs-upload" novalidate>${field(label, control)}${extra}<button type="submit" class="btn btn-primary btn-sm">${esc(submitLabel)}</button></form>`;
       onSubmit('[data-row-form] form', (form, values) => fn(values));
       box.querySelector('.form-control').focus();
     }
@@ -217,9 +234,16 @@
       const url = `${base(id)}/payments/${encodeURIComponent(btn.dataset.id)}`;
       if (action === 'confirm') {
         busy(btn, async () => done(await Api.patch(`${url}/decision`, { decision: 'confirm' }), 'Đã xác nhận nhận tiền.'));
+      } else if (action === 'dispute') {
+        askThen('Mã giao dịch trên sao kê của bạn', input('reference', 'minlength="4" maxlength="100"'), 'Gửi khiếu nại',
+          async (v) => done(await Api.post(`${url}/dispute`, v), 'Đã gửi khiếu nại cho quản trị viên.'));
       } else if (action === 'refunded') {
         askThen('Đã hoàn bằng', `<select class="form-control" name="method">${options(COUNTER)}</select>`, 'Xác nhận đã hoàn',
-          async (v) => done(await Api.patch(`${url}/refunded`, v), 'Đã ghi nhận hoàn tiền.'));
+          async (v) => done(await Api.patch(`${url}/refunded`, v), 'Đã ghi nhận hoàn tiền.'),
+          field('Mã giao dịch hoặc số phiếu chi', input('reference', 'maxlength="100"')));
+      } else if (action === 'refund-missing') {
+        askThen('Mô tả ngắn (ví dụ: sao kê không có khoản này)', input('note', 'minlength="3" maxlength="300"'), 'Gửi khiếu nại',
+          async (v) => done(await Api.post(`${url}/dispute`, v), 'Đã gửi khiếu nại cho quản trị viên.'));
       } else {
         askThen('Lý do', input('reason', 'maxlength="300"'), 'Xác nhận', async (v) => {
           if (action === 'reject') return done(await Api.patch(`${url}/decision`, { decision: 'reject', reason: v.reason }), 'Đã báo khách là chưa nhận được.');
@@ -238,16 +262,61 @@
   /** Danh sách khoản chờ xử lý (cơ sở: khoản mình thu; admin: cơ sở bị khóa). Không có thì ẩn. */
   async function mountMoneyTasks(el, role) {
     if (!el) return;
+    if (role === 'admin') mountOverdue(el);
     let items = [];
     try { items = (await Api.get(`/${role}/money-tasks`)).items; } catch (_) { el.hidden = true; return; }
     el.hidden = !items.length;
     el.innerHTML = items.length ? `<h2>Khoản tiền chờ xử lý (${items.length})</h2><ul class="bdocs-files">${items.map((t) => `
       <li class="bdocs-file">
-        <span>${t.kind === 'refund' ? 'Chờ hoàn' : 'Chờ đối chiếu'} <strong>${esc(Fmt.vnd(t.amountVnd))}</strong> · ${esc(t.serviceName)} · ${esc(t.petName)} · mã ${esc(t.code)}</span>
+        <span>${t.kind === 'refund' ? (t.disputed ? 'Khách chưa nhận tiền hoàn' : 'Chờ hoàn') : t.disputed ? 'Khách khiếu nại' : 'Chờ đối chiếu'} <strong>${esc(Fmt.vnd(t.amountVnd))}</strong> · ${esc(t.serviceName)} · ${esc(t.petName)} · mã ${esc(t.code)}</span>
         <button type="button" class="btn btn-outline btn-sm" data-task="${esc(t.bookingId)}">Xử lý</button>
       </li>`).join('')}</ul>` : '';
     el.querySelectorAll('[data-task]').forEach((btn) => btn.addEventListener('click',
       () => openPayments(btn.dataset.task, role, () => mountMoneyTasks(el, role))));
+  }
+
+  /** Admin: lịch bỏ quá 72 giờ đang giữ tiền của khách, đặt ngay sau khối khoản tiền. */
+  async function mountOverdue(anchor) {
+    if (!anchor.parentNode) return;
+    let box = anchor.parentNode.querySelector('[data-overdue]');
+    if (!box) {
+      box = document.createElement('section');
+      box.className = anchor.className;
+      box.dataset.overdue = '';
+      anchor.after(box);
+    }
+    let items = [];
+    try { items = (await Api.get('/admin/overdue-bookings')).items; } catch (_) { box.hidden = true; return; }
+    box.hidden = !items.length;
+    box.innerHTML = items.length ? `<h2>Lịch quá hạn chờ quyết định (${items.length})</h2><ul class="bdocs-files">${items.map((t) => `
+      <li class="bdocs-file">
+        <span><strong>${esc(Fmt.vnd(t.heldVnd))}</strong> · ${esc(t.serviceName)} · ${esc(t.petName)} · mã ${esc(t.code)} · ${esc(t.time)} ${esc(Fmt.dateLong(t.date))}</span>
+        <button type="button" class="btn btn-outline btn-sm" data-overdue-id="${esc(t.bookingId)}">Quyết định</button>
+      </li>`).join('')}</ul>` : '';
+    box.querySelectorAll('[data-overdue-id]').forEach((btn) => btn.addEventListener('click', () => openOverdue(btn.dataset.overdueId, () => mountOverdue(anchor))));
+  }
+
+  function openOverdue(id, onDone) {
+    const dlg = openDialog('Lịch quá hạn', (el) => {
+      el.innerHTML = `<p class="form-hint">Hãy liên hệ cơ sở và khách trước khi quyết định. Không xử lý trong 10 ngày sau giờ hẹn, hệ thống sẽ hoàn đủ.</p>
+        <form class="bdocs-upload" novalidate>
+          ${field('Căn cứ quyết định', input('note', 'maxlength="300"'))}
+          <button type="submit" class="btn btn-outline btn-sm" value="no_show">Khách vắng mặt (mất cọc)</button>
+          <button type="submit" class="btn btn-primary btn-sm" value="refund">Cơ sở không phục vụ (hoàn đủ)</button>
+        </form>`;
+      const form = el.querySelector('form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const button = e.submitter;
+        if (!button) return;
+        busy(button, async () => {
+          await Api.post(`/admin/overdue-bookings/${encodeURIComponent(id)}/decision`, { decision: button.value, note: form.elements.note.value });
+          Toast.show({ title: 'Thành công', message: 'Đã ghi nhận quyết định.', type: 'success' });
+          dlg.close();
+        });
+      });
+    });
+    dlg.addEventListener('close', onDone);
   }
 
   /* ---------- Hồ sơ khám ---------- */
