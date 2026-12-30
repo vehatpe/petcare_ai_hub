@@ -2528,7 +2528,16 @@ function createFakeModels() {
   const testHelpers = {
     /** Ghi một bản ghi khám tối thiểu cho lịch (lịch khám phải có bệnh án mới hoàn tất được). */
     addClinicalRecord(bookingId) {
-      s.metrics.push({ id: `clinical-${bookingId}`, bookingId: String(bookingId).toLowerCase() });
+      s.records.push({
+        id: `clinical-${bookingId}`,
+        bookingId: String(bookingId).toLowerCase(),
+        vetId: null,
+        visitDate: null,
+        subjective: '',
+        objective: '',
+        assessment: '',
+        plan: ''
+      });
     },
     /** R1: điều khiển/quan sát khóa bác sĩ giả (thứ tự acquire/locked/release, thời gian chờ). */
     vetLock: {
