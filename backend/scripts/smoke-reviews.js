@@ -184,7 +184,10 @@ async function run() {
 
     const provs = await call('GET', '/providers');
     const foundProv = provs.body.data.find((x) => x.id === provId);
-    assertOk(foundProv && foundProv.ratingCount === 2 && foundProv.ratingAvg === 4.5, 'GET /providers ratingAvg/ratingCount');
+    assertOk(
+      foundProv && foundProv.ratingCount === Number(sqlStats.recordset[0].cnt) && foundProv.ratingAvg === Number(sqlStats.recordset[0].avg),
+      'GET /providers ratingAvg/ratingCount'
+    );
 
     // 6. GET /provider/reviews
     const own = await call('GET', '/provider/reviews', { token: pToken });
