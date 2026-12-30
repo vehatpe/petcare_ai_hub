@@ -124,12 +124,36 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
 
   const fileDto = ({ id, title, mime, size, createdAt }) => ({ id, title, mime, size, createdAt });
 
+  /** Thông tin kèm theo đơn thuốc in ra. Thiếu mục nào thì để null, bản in chừa dòng ghi tay. */
+  async function rxPrintInfo(booking) {
+    const [provider, record, pet] = await Promise.all([
+      models.providerMember?.getProviderProfile(booking.providerId),
+      models.health.getMedicalRecordByBooking(booking.id),
+      booking.petId ? models.pets.getById(booking.petId) : null
+    ]);
+    const vet = record?.vetId ? await models.users.findById(record.vetId) : null;
+    const weights = booking.petId ? await models.health.listWeights(booking.petId) : [];
+    // Cân nặng gần nhất tính tới ngày khám, không lấy số đo về sau.
+    const weight = weights.filter((w) => w.measuredOn <= (booking.checkoutDate || booking.date)).pop();
+    return {
+      providerAddress: provider?.address || null,
+      providerPhone: provider?.phone || null,
+      vetName: vet?.fullName || null,
+      species: pet?.species || null,
+      weightKg: weight?.weightKg ?? null,
+      weightMeasuredOn: weight?.measuredOn || null,
+      diagnosis: record?.assessment || null,
+      prescribedOn: record?.visitDate || booking.date
+    };
+  }
+
   async function view(user, booking) {
     const [prescription, labResults, files, history] = await Promise.all([
       clinical.listPrescription(booking.id), clinical.listLabResults(booking.id), clinical.listAttachments(booking.id),
       clinical.listRevisions(booking.id)
     ]);
-    return { bookingId: booking.id, canEdit: canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto), history };
+    const printInfo = prescription.length ? await rxPrintInfo(booking) : null;
+    return { printInfo, bookingId: booking.id, canEdit: canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto), history };
   }
 
   /** Giữ lại bản cũ trước khi ghi đè (chỉ khi bản cũ có nội dung và thật sự đổi). */
