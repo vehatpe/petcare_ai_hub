@@ -53,18 +53,35 @@
 
   const ROUTE = { oral: 'Uống', topical: 'Bôi ngoài da', drops: 'Nhỏ mắt/tai', injection: 'Tiêm', other: 'Khác' };
 
+  const BLANK = '................................';
+
+  /** Mục chưa có dữ liệu vẫn in nhãn kèm dòng chấm để ghi tay. */
+  function rxMeta(b, info) {
+    const weight = info.weightKg
+      ? `${String(info.weightKg).replace('.', ',')} kg (đo ${Fmt.dateShort(info.weightMeasuredOn)})`
+      : BLANK;
+    return meta([
+      ['Cơ sở', b.providerName], ['Địa chỉ cơ sở', info.providerAddress || BLANK], ['Điện thoại cơ sở', info.providerPhone || BLANK],
+      ['Chủ nuôi', b.customerName || ownName() || BLANK], ['Địa chỉ chủ nuôi', BLANK],
+      ['Thú cưng', b.petName], ['Loài', info.species ? PetService.speciesLabel(info.species) : BLANK], ['Cân nặng', weight],
+      ['Ngày khám', visit(b)], ['Ngày kê đơn', info.prescribedOn ? Fmt.dateShort(info.prescribedOn) : BLANK],
+      ['Chẩn đoán', info.diagnosis || BLANK], ['Mã lịch hẹn', b.code]
+    ]);
+  }
+
   function prescription(data) {
     const b = data.booking;
     if (!data.prescription.length) return message('Lịch hẹn này chưa có đơn thuốc.');
     root.innerHTML = `
       <p>PetCare AI Hub</p>
       <h1>Đơn thuốc thú y</h1>
-      ${meta([['Cơ sở', b.providerName], ['Chủ nuôi', b.customerName || ownName()], ['Thú cưng', b.petName], ['Ngày khám', visit(b)], ['Mã lịch hẹn', b.code]])}
+      ${rxMeta(b, data.printInfo || {})}
       <div class="sheet-scroll"><table>
         <thead><tr><th>#</th><th>Thuốc</th><th>Liều dùng</th><th>Số lần</th><th>Số ngày</th><th>Dặn dò</th></tr></thead>
         <tbody>${data.prescription.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.drugName)}${r.quantity ? `<br><small>Cấp ${esc(r.quantity)} ${esc(r.unit || '')}</small>` : ''}</td><td>${esc(r.dosage)}${ROUTE[r.route] ? `<br><small>${ROUTE[r.route]}</small>` : ''}</td><td>${esc(r.frequency)}</td><td>${esc(r.days ?? '—')}</td><td>${esc(r.note || '—')}</td></tr>`).join('')}</tbody>
       </table></div>
-      <p class="sheet-note">Chỉ dùng cho thú cưng ghi trên đơn. Không tự ý đổi liều; hỏi lại bác sĩ nếu có biểu hiện bất thường.</p>`;
+      <p class="sheet-note">Chỉ dùng cho thú cưng ghi trên đơn. Không tự ý đổi liều; hỏi lại bác sĩ nếu có biểu hiện bất thường.</p>
+      <div class="sheet-sign"><p>Bác sĩ kê đơn</p><p class="sheet-note">(Ký, ghi rõ họ tên)</p><p class="sheet-sign-name">${esc((data.printInfo || {}).vetName || '')}</p></div>`;
     printBtn.disabled = false;
   }
 

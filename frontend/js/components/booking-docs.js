@@ -383,6 +383,34 @@
     </form>`;
   }
 
+  /* Chỉ cảnh báo khi đọc chắc được số: thuốc đếm theo viên/gói/ống, "1 viên/lần", "2 lần...". */
+  const COUNTABLE = /^(viên|gói|ống)$/i;
+  function shortfall({ dosage = '', frequency = '', days, quantity, unit = '' }) {
+    if (!COUNTABLE.test(unit.trim())) return null;
+    const dose = /^\s*(\d+\/\d+|\d+(?:[.,]\d+)?)\s*(viên|gói|ống)?\s*(?:\/\s*lần|mỗi lần)?\s*$/i.exec(dosage.normalize('NFC'));
+    const times = /^\s*(\d+)\s*lần(?!\s*\/\s*(?:tuần|tháng))/i.exec(frequency.normalize('NFC'));
+    if (!dose || !times || /tuần|tháng|cách/i.test(frequency)) return null;
+    if (dose[2] && dose[2].toLowerCase() !== unit.trim().toLowerCase()) return null;
+    const [a, b] = dose[1].replace(',', '.').split('/');
+    const need = Math.ceil((b ? Number(a) / Number(b) : Number(a)) * Number(times[1]) * Number(days));
+    return need > 0 && Number(quantity) > 0 && Number(quantity) < need ? { need, given: Number(quantity), unit: unit.trim() } : null;
+  }
+
+  function showShortfalls(form) {
+    form.querySelectorAll('[data-row]').forEach((row) => {
+      const values = {};
+      row.querySelectorAll('input, select').forEach((i) => { values[i.name] = i.value; });
+      const s = shortfall(values);
+      let note = row.nextElementSibling?.matches('[data-rx-warn]') ? row.nextElementSibling : null;
+      if (!s) { if (note) note.remove(); return; }
+      if (!note) {
+        row.insertAdjacentHTML('afterend', '<p class="form-alert" role="status" data-rx-warn></p>');
+        note = row.nextElementSibling;
+      }
+      note.textContent = `Cần ${s.need} ${s.unit}, đang cấp ${s.given} ${s.unit}. Kiểm tra lại số lượng cấp (vẫn lưu được nếu cố ý).`;
+    });
+  }
+
   /** Dòng để trống hoàn toàn thì bỏ qua. */
   function collect(form) {
     return Array.from(form.querySelectorAll('[data-row]')).map((row) => {
@@ -442,12 +470,20 @@
       form.addEventListener('click', (e) => {
         if (e.target.closest('[data-add-row]')) form.querySelector('[data-rows]').insertAdjacentHTML('beforeend', editRow(fields));
         const remove = e.target.closest('[data-remove-row]');
-        if (remove) remove.closest('[data-row]').remove();
+        if (remove) {
+          const row = remove.closest('[data-row]');
+          if (row.nextElementSibling?.matches('[data-rx-warn]')) row.nextElementSibling.remove();
+          row.remove();
+        }
       });
       form.addEventListener('change', (e) => {
         if (e.target.name !== 'kind') return;
         e.target.closest('[data-row]').querySelectorAll('[data-measure]').forEach((c) => { c.hidden = e.target.value === 'comment'; });
       });
+      if (key === 'items') {
+        form.addEventListener('input', () => showShortfalls(form));
+        showShortfalls(form);
+      }
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         busy(form.querySelector('[type="submit"]'), async () => {
