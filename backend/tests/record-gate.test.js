@@ -8,7 +8,9 @@ const booking = { id: 'b1', status: 'confirmed', date: '2026-12-31', time: '07:0
 const models = (checkedInAt) => ({ care: { state: async () => ({ checkinRequired: true, checkedInAt }) } });
 
 test('recordGate: chưa tới giờ, chưa check-in, đủ điều kiện', async () => {
-  assert.equal(await recordGate(models('x'), config, clock, { ...booking, etaTime: '08:00' }), 'not_started');
+  // Chưa tới giờ: chỉ bị chặn khi khách chưa check-in; đã check-in thì mở ngay.
+  assert.equal(await recordGate(models(null), config, clock, { ...booking, etaTime: '08:00' }), 'not_started');
+  assert.equal(await recordGate(models('x'), config, clock, { ...booking, etaTime: '08:00' }), null);
   assert.equal(await recordGate(models(null), config, clock, booking), 'checkin');
   assert.equal(await recordGate(models('2026-12-31T00:00:00Z'), config, clock, booking), null);
   assert.equal(await recordGate(models(null), config, clock, { ...booking, status: 'completed' }), null);

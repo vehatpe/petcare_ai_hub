@@ -128,7 +128,13 @@ describe('S40 frontend contract tests', () => {
     await runPage('js/pages/vet-booking.js', b.globals);
     const html2 = b.byId.get('vetBookingRoot').innerHTML;
     assert.ok(!html2.includes('data-action="complete-booking"'));
-    assert.ok(html2.includes('Có thể hoàn tất sau giờ hẹn'));
+    assert.ok(html2.includes('Hoàn tất được khi cơ sở bấm'));
+
+    // Khách đã check-in sớm: máy chủ trả canComplete nên nút hiện trước giờ hẹn.
+    const state3 = { gets: 0, patches: [], detail: detailPayload({ awaitingClose: false, canComplete: true }) };
+    const c = vetBookingGlobals({}, state3);
+    await runPage('js/pages/vet-booking.js', c.globals);
+    assert.ok(c.byId.get('vetBookingRoot').innerHTML.includes('data-action="complete-booking"'));
   });
 
   it('vet-booking.js: cancel in Dialog -> 0 PATCH; confirm -> 1 PATCH + reload; 409 too_early -> toast + reload', async () => {

@@ -183,3 +183,13 @@ test('lịch bỏ quá 72 giờ: admin quyết vắng mặt thì giữ cọc, kh
     assert.equal(await w.refunds(b), 60000);
   } finally { await w.app.close(); }
 });
+
+test('đã check-in sớm thì hoàn tất được trước giờ hẹn; chưa check-in thì không', async () => {
+  const w = await world();
+  try {
+    const id = await w.confirmed('2026-06-10', '10:45');
+    assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provider)).status, 409);
+    assert.equal((await w.call('POST', `/bookings/${id}/check-in`, w.provider, {})).status, 200);
+    assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provider)).status, 200);
+  } finally { await w.app.close(); }
+});
