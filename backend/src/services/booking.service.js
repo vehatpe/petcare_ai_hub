@@ -280,7 +280,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
           throw conflict(VET_SLOT_FULL_MSG, { preferredVetId: 'Bác sĩ đã bận.' }, 'vet_slot_taken');
         }
         if (res.reason === 'pet_clash') {
-          const msg = `${pet.name} đã có lịch hẹn vào khung giờ này. Vui lòng chọn giờ khác.`;
+          const msg = await this._petClashMessage(ownerId, pet, value.date, value.time);
           throw conflict(msg, { time: msg });
         }
         const msg = 'Khung giờ này đã đủ chỗ. Vui lòng chọn khung giờ khác.';
@@ -288,6 +288,20 @@ function createBookingService({ paymentService = null, models, config, clock = (
       }
       if (!durableNotifications) await this._emitCreated(res.booking.id, ownerId);
       return this._withExpiry(res.booking);
+    },
+
+    /** Chỉ ra lịch đang chiếm chỗ của thú cưng để khách biết cần xem hoặc hủy lịch nào. */
+    async _petClashMessage(ownerId, pet, date, time) {
+      const fallback = `${pet.name} đã có lịch hẹn vào khung giờ này. Vui lòng chọn giờ khác.`;
+      const now = nowInTz(clock(), config.timezone);
+      const { rows } = await models.bookings.listByOwner(ownerId, { petId: pet.id, today: now.date, time: now.time, offset: 0, limit: 100 });
+      const live = rows.filter((b) => b.status !== 'cancelled');
+      const blocker = live.find((b) => b.date === date && b.time === time)
+        || live.find((b) => b.checkoutDate && b.date <= date && b.checkoutDate > date);
+      if (!blocker) return fallback;
+      const status = { pending: 'chờ xác nhận', confirmed: 'đã xác nhận', completed: 'đã hoàn tất', no_show: 'vắng mặt' }[blocker.status] || blocker.status;
+      const [y, m, d] = blocker.date.split('-');
+      return `${pet.name} đã có lịch hẹn ${blocker.code || ''} (${blocker.serviceName}, ${blocker.time} ngày ${d}/${m}/${y}, ${status}). Xem lịch này trong trang Tổng quan hoặc chọn giờ khác.`;
     },
 
     async cancel(actor, id, input = {}) {
