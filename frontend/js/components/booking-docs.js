@@ -15,14 +15,19 @@
   const KIND = { deposit: 'Đặt cọc', balance: 'Thanh toán', refund: 'Hoàn tiền' };
   const METHOD = { online: 'Trên web', cash: 'Tiền mặt', transfer: 'Chuyển khoản', card: 'Thẻ' };
 
+  const ROUTE = [['oral', 'Uống'], ['topical', 'Bôi ngoài da'], ['drops', 'Nhỏ mắt/tai'], ['injection', 'Tiêm'], ['other', 'Khác']];
+  const LAB_KIND = [['measure', 'Có số đo'], ['comment', 'Nhận xét']];
+  const LAB_FLAG = [['', '—'], ['normal', 'Bình thường'], ['high', 'Cao'], ['low', 'Thấp'], ['abnormal', 'Bất thường']];
+  // [khóa, nhãn, độ dài, lựa chọn (nếu là danh sách), chỉ dùng cho kết quả có số đo]
   const RX_FIELDS = [
-    ['drugName', 'Tên thuốc', 150], ['dosage', 'Liều dùng', 100], ['frequency', 'Số lần dùng', 100],
-    ['days', 'Số ngày', 3], ['note', 'Dặn dò', 300]
+    ['drugName', 'Tên thuốc, hàm lượng', 150], ['route', 'Đường dùng', 10, ROUTE], ['dosage', 'Liều dùng', 100],
+    ['frequency', 'Số lần dùng', 100], ['days', 'Số ngày', 3], ['quantity', 'Số lượng cấp', 3], ['unit', 'Đơn vị cấp', 20], ['note', 'Dặn dò', 300]
   ];
   const LAB_FIELDS = [
-    ['testName', 'Xét nghiệm', 150], ['indicator', 'Chỉ số', 100], ['value', 'Giá trị', 100],
-    ['unit', 'Đơn vị', 40], ['refRange', 'Tham chiếu', 100], ['note', 'Ghi chú', 300]
+    ['kind', 'Loại', 8, LAB_KIND], ['testName', 'Xét nghiệm', 150], ['indicator', 'Chỉ số', 100, null, true], ['value', 'Giá trị / kết luận', 100],
+    ['unit', 'Đơn vị', 40, null, true], ['refRange', 'Tham chiếu', 100, null, true], ['flag', 'Đánh giá', 8, LAB_FLAG], ['note', 'Ghi chú', 300]
   ];
+  const shown = (field, value) => (field[3] ? (field[3].find(([v]) => v === value && v) || [])[1] : value);
 
   const fail = (err) => Toast.show({ title: 'Không thực hiện được', message: err.message, type: 'danger' });
 
@@ -126,8 +131,9 @@
       <button type="submit" class="btn btn-outline btn-sm">Thêm phí</button>
     </form>` : '';
     if (!rows && !form) return '';
+    const fromRx = data.canCharge ? '<div class="bdocs-actions"><button type="button" class="btn btn-outline btn-sm" data-load-rx>Lấy từ đơn thuốc</button></div><div data-rx></div>' : '';
     return `<section class="bdocs-section"><h3>Phí phát sinh và giảm giá</h3>
-      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><tbody>${rows}</tbody></table></div>` : ''}${form}</section>`;
+      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><tbody>${rows}</tbody></table></div>` : ''}${fromRx}${form}</section>`;
   }
 
   function renderPayments(el, id, role, data) {
@@ -217,6 +223,32 @@
       'Đã báo chuyển khoản, chờ cơ sở đối chiếu.'));
     onSubmit('[data-counter]', async (form, values) => done(await Api.post(`${base(id)}/payments/cash`, values), 'Đã ghi nhận khoản thu.'));
     onSubmit('[data-charge]', async (form, values) => done(await Api.post(`${base(id)}/charges`, values), 'Đã thêm phí.'));
+
+    const loadRx = el.querySelector('[data-load-rx]');
+    if (loadRx) loadRx.addEventListener('click', () => busy(loadRx, async () => {
+      const { items } = await Api.get(`${base(id)}/dispense`);
+      const box = el.querySelector('[data-rx]');
+      if (!items.length) { box.innerHTML = '<p class="form-hint">Bác sĩ chưa ghi đơn thuốc cho lịch này.</p>'; return; }
+      box.innerHTML = `<form novalidate>
+        <p class="form-hint">Chỉ chọn thuốc khách mua tại cơ sở. Đơn giá tự điền theo bảng giá thuốc, sửa được.</p>
+        ${items.map((x, i) => `<div class="bdocs-row" data-line="${i}">
+          <label class="bdocs-pick"><input type="checkbox" name="pick"${x.added ? ' disabled' : ''}> <span>${esc(x.drugName)}${x.unit ? ` (${esc(x.unit)})` : ''}${x.added ? ' · đã thêm' : ''}</span></label>
+          ${field('Số lượng', input('quantity', `inputmode="numeric" value="${esc(x.quantity || 1)}"`))}
+          ${field('Đơn giá (đ)', input('unitPriceVnd', `inputmode="numeric" value="${esc(x.unitPriceVnd || '')}"`))}
+        </div>`).join('')}
+        <div class="bdocs-upload">
+          ${field('Khách đồng ý', `<select class="form-control" name="consent">${options([['in_person', 'Trực tiếp'], ['phone', 'Qua điện thoại']])}</select>`)}
+          <button type="submit" class="btn btn-primary btn-sm">Thêm thuốc đã chọn</button>
+        </div>
+      </form>`;
+      onSubmit('[data-rx] form', async (form) => {
+        const picked = Array.from(form.querySelectorAll('[data-line]')).filter((row) => row.querySelector('[name="pick"]').checked).map((row) => {
+          const x = items[Number(row.dataset.line)];
+          return { index: x.index, drugName: x.drugName, quantity: row.querySelector('[name="quantity"]').value, unitPriceVnd: row.querySelector('[name="unitPriceVnd"]').value };
+        });
+        done(await Api.post(`${base(id)}/dispense`, { consent: form.elements.consent.value, items: picked }), 'Đã thêm thuốc vào thanh toán.');
+      });
+    }));
 
     const issue = el.querySelector('[data-issue-invoice]');
     if (issue) issue.addEventListener('click', () => busy(issue, async () => done(await Api.post(`${base(id)}/invoice`), 'Đã gửi phiếu thanh toán cho khách.')));
@@ -324,15 +356,18 @@
     if (!rows.length) return '';
     return `<div class="bdocs-scroll"><table class="bdocs-table">
       <thead><tr>${fields.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => `<tr>${fields.map(([k]) => `<td>${esc(r[k] ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tbody>${rows.map((r) => `<tr>${fields.map((f) => `<td>${esc(shown(f, r[f[0]]) || '—')}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div>`;
   }
 
   function editRow(fields, row = {}) {
+    const comment = row.kind === 'comment';
     return `<div class="bdocs-row" data-row>
-      ${fields.map(([k, label, max]) => `
-        <label class="bdocs-cell"><span>${esc(label)}</span>
-          <input class="form-control" name="${k}" maxlength="${max}" value="${esc(row[k] ?? '')}"${k === 'days' ? ' inputmode="numeric"' : ''}>
+      ${fields.map(([k, label, max, choices, measureOnly]) => `
+        <label class="bdocs-cell"${measureOnly ? ` data-measure${comment ? ' hidden' : ''}` : ''}><span>${esc(label)}</span>
+          ${choices
+    ? `<select class="form-control" name="${k}">${choices.map(([v, t]) => `<option value="${v}"${v === (row[k] || '') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+    : `<input class="form-control" name="${k}" maxlength="${max}" value="${esc(row[k] ?? '')}"${k === 'days' || k === 'quantity' ? ' inputmode="numeric"' : ''}>`}
         </label>`).join('')}
       <button type="button" class="btn btn-ghost btn-sm" data-remove-row>Xóa dòng</button>
     </div>`;
@@ -352,9 +387,10 @@
   function collect(form) {
     return Array.from(form.querySelectorAll('[data-row]')).map((row) => {
       const out = {};
-      row.querySelectorAll('input').forEach((i) => { out[i.name] = i.value.trim(); });
+      row.querySelectorAll('input, select').forEach((i) => { out[i.name] = i.value.trim(); });
       return out;
-    }).filter((r) => Object.values(r).some(Boolean));
+      // Danh sách chọn luôn có sẵn giá trị nên không tính khi xét dòng trống.
+    }).filter((r) => Object.entries(r).some(([k, v]) => v && k !== 'route' && k !== 'kind'));
   }
 
   function renderRecords(el, id, data) {
@@ -407,6 +443,10 @@
         if (e.target.closest('[data-add-row]')) form.querySelector('[data-rows]').insertAdjacentHTML('beforeend', editRow(fields));
         const remove = e.target.closest('[data-remove-row]');
         if (remove) remove.closest('[data-row]').remove();
+      });
+      form.addEventListener('change', (e) => {
+        if (e.target.name !== 'kind') return;
+        e.target.closest('[data-row]').querySelectorAll('[data-measure]').forEach((c) => { c.hidden = e.target.value === 'comment'; });
       });
       form.addEventListener('submit', (e) => {
         e.preventDefault();

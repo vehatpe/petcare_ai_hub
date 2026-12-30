@@ -51,6 +51,8 @@
     printBtn.disabled = false;
   }
 
+  const ROUTE = { oral: 'Uống', topical: 'Bôi ngoài da', drops: 'Nhỏ mắt/tai', injection: 'Tiêm', other: 'Khác' };
+
   function prescription(data) {
     const b = data.booking;
     if (!data.prescription.length) return message('Lịch hẹn này chưa có đơn thuốc.');
@@ -60,7 +62,7 @@
       ${meta([['Cơ sở', b.providerName], ['Chủ nuôi', b.customerName || ownName()], ['Thú cưng', b.petName], ['Ngày khám', visit(b)], ['Mã lịch hẹn', b.code]])}
       <div class="sheet-scroll"><table>
         <thead><tr><th>#</th><th>Thuốc</th><th>Liều dùng</th><th>Số lần</th><th>Số ngày</th><th>Dặn dò</th></tr></thead>
-        <tbody>${data.prescription.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.drugName)}</td><td>${esc(r.dosage)}</td><td>${esc(r.frequency)}</td><td>${esc(r.days ?? '—')}</td><td>${esc(r.note || '—')}</td></tr>`).join('')}</tbody>
+        <tbody>${data.prescription.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.drugName)}${r.quantity ? `<br><small>Cấp ${esc(r.quantity)} ${esc(r.unit || '')}</small>` : ''}</td><td>${esc(r.dosage)}${ROUTE[r.route] ? `<br><small>${ROUTE[r.route]}</small>` : ''}</td><td>${esc(r.frequency)}</td><td>${esc(r.days ?? '—')}</td><td>${esc(r.note || '—')}</td></tr>`).join('')}</tbody>
       </table></div>
       <p class="sheet-note">Chỉ dùng cho thú cưng ghi trên đơn. Không tự ý đổi liều; hỏi lại bác sĩ nếu có biểu hiện bất thường.</p>`;
     printBtn.disabled = false;
