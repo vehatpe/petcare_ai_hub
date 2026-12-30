@@ -1338,6 +1338,7 @@ module.exports = (db) => {
         `SELECT b.BookingId, b.BookingCode, b.ProviderId, b.PetId, b.PetName, p.Species AS PetSpecies,
                 b.ServiceName, CONVERT(CHAR(10), b.BookingDate, 23) AS BookingDate, b.BookingTime,
                 b.Status, u.FullName AS CustomerName, b.Notes, pr.Name AS ProviderName, b.DurationMinutes,${ETA_COLUMNS_SQL},
+                (SELECT sv.Category FROM dbo.Services sv WHERE sv.ServiceId = b.ServiceId) AS ServiceCategory,
                 CASE WHEN EXISTS (SELECT 1 FROM dbo.Medical_Records mr WHERE mr.BookingId = b.BookingId) THEN 1 ELSE 0 END AS HasMedicalRecord
          FROM dbo.Bookings b ${lock}
          LEFT JOIN dbo.Pets p ON p.PetId = b.PetId
@@ -1348,7 +1349,8 @@ module.exports = (db) => {
         { id: [T.guid, id], vetId: [T.guid, vetId] }
       ))[0];
       if (!r) return null;
-      return { ...mapVet(r), providerId: r.ProviderId, providerName: r.ProviderName || null };
+      return {
+        serviceCategory: r.ServiceCategory || null, ...mapVet(r), providerId: r.ProviderId, providerName: r.ProviderName || null };
     },
     async getVetOverview(vetId, { today, nowTime, weekEnd, thirtyDaysAgo }, runner = db) {
       const p = {

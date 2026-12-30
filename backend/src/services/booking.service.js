@@ -1039,7 +1039,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
         },
         // Lịch khám phải có bệnh án trước khi hoàn tất.
         checkRecord: async (b, tx) => {
-          if (b.serviceCategory === 'medical' && !(await models.health.hasClinicalRecord(b.id, tx))) {
+          if (b.serviceCategory === 'medical' && !(await models.health.getMedicalRecordByBooking(b.id, tx))) {
             throw conflict('Lịch khám chưa có bệnh án. Bác sĩ cần ghi bệnh án trước khi hoàn tất.', undefined, 'record_required');
           }
         },
@@ -1154,7 +1154,10 @@ function createBookingService({ paymentService = null, models, config, clock = (
         if (b.status === 'pending') throw conflict('Lịch chưa được cơ sở xác nhận.', undefined, 'invalid_transition');
         assertTransition(b.status, 'completed');
         if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) throw conflict('Chưa đến giờ dự kiến, chưa thể hoàn tất.', undefined, 'too_early');
-        if (!(await models.health.hasClinicalRecord(id, tx))) {
+        const recorded = b.serviceCategory === 'medical'
+          ? await models.health.getMedicalRecordByBooking(id, tx)
+          : await models.health.hasClinicalRecord(id, tx);
+        if (!recorded) {
           throw conflict('Vui lòng ghi bệnh án trước khi hoàn tất lịch khám.', undefined, 'record_required');
         }
         const transitioned = await models.bookings.transition(tx, id, {
