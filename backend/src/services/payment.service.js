@@ -26,6 +26,20 @@ const whole = (v, min, max, field, label) => {
   return n;
 };
 
+/** Tên dòng phí của một thuốc trong đơn (cũng dùng để chặn thêm trùng). */
+const chargeName = (r) => (r.unit ? `${r.drugName.slice(0, 125)} (${r.unit})` : r.drugName);
+
+function dispenseLine(r, index, charges, drugs) {
+  const lower = (v) => String(v || '').toLowerCase();
+  const sameName = drugs.filter((d) => lower(d.name) === lower(r.drugName));
+  const drug = sameName.find((d) => lower(d.unit) === lower(r.unit)) || null;
+  return {
+    index, drugName: r.drugName, unit: r.unit || null, quantity: r.quantity || null,
+    unitPriceVnd: drug ? drug.priceVnd : null,
+    added: charges.some((c) => !c.voidedAt && c.category === 'medicine' && c.description === chargeName(r))
+  };
+}
+
 /**
  * Đặt cọc và thanh toán (demo, không nối cổng): khách báo đã chuyển khoản, cơ sở đối chiếu rồi mới tính là đã nhận.
  * Sổ cái chỉ thêm dòng / đổi trạng thái, không xóa. Kèm phí phát sinh, hoàn tiền và phiếu thanh toán.
@@ -388,6 +402,55 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
       await notifier.guard(async () => {
         const ctx = await models.bookings.getNotificationContext(bookingId);
         if (ctx) await notifier.send([ctx.ownerId], { type: NT.CHARGE_ADDED, params: { label: `${ctx.serviceName} · ${description}` }, dedupeKey: `booking:${bookingId}:charge:${result.charges.length}` }, { actorUserId: user.id });
+      });
+      return result;
+    },
+
+    /** Đơn thuốc nhìn từ quầy: chỉ tên, đơn vị, số lượng và giá; không lộ bệnh án hay liều dùng. */
+    async dispensable(user, bookingId) {
+      if (user.role !== 'provider') throw forbidden();
+      const b = await loadOwned(user, bookingId);
+      assertCurrent(user, b);
+      const [rx, charges, drugs] = await Promise.all([
+        models.clinical.listPrescription(bookingId), model().listCharges(bookingId), models.drugs.list(user.providerId)
+      ]);
+      return { items: rx.map((r, index) => dispenseLine(r, index, charges, drugs)) };
+    },
+
+    /** Thêm một lượt các thuốc khách mua tại cơ sở. Tên và đơn vị lấy từ đơn, không nhận từ trình duyệt. */
+    async dispense(user, bookingId, input = {}) {
+      if (user.role !== 'provider') throw forbidden();
+      const { consent } = input;
+      if (consent !== 'in_person' && consent !== 'phone') throw validation('Ghi rõ cách khách đã đồng ý.', { consent: 'Chọn trực tiếp hoặc qua điện thoại.' });
+      const picked = Array.isArray(input.items) ? input.items : [];
+      if (!picked.length || picked.length > 30) throw validation('Chọn ít nhất một thuốc.', { items: 'Chọn thuốc khách mua.' });
+      await locked(user, bookingId, async (tx, b, m) => {
+        assertCurrent(user, b);
+        if (!canCharge(b)) throw conflict('Chỉ thêm phí cho lịch đã xác nhận, từ ngày hẹn, trước khi gửi phiếu thanh toán.', undefined, 'charges_locked');
+        const rx = await models.clinical.listPrescription(bookingId, tx);
+        const charges = [...m.charges];
+        let total = m.totalVnd;
+        for (const x of picked) {
+          const r = rx[Number(x?.index)];
+          if (!r || r.drugName !== x.drugName) throw conflict('Đơn thuốc vừa thay đổi, hãy tải lại.', undefined, 'prescription_changed');
+          const description = chargeName(r);
+          if (charges.some((c) => !c.voidedAt && c.category === 'medicine' && c.description === description)) {
+            throw conflict(`"${description}" đã được thêm vào thanh toán.`, undefined, 'already_added');
+          }
+          const quantity = whole(x.quantity, 1, r.quantity || 999, 'quantity', 'Số lượng');
+          const unitPriceVnd = whole(x.unitPriceVnd, 1, 100000000, 'unitPriceVnd', 'Đơn giá');
+          total += quantity * unitPriceVnd;
+          if (total > MAX_TOTAL) throw validation('Tổng tiền sau khi thêm không hợp lệ.', { unitPriceVnd: 'Kiểm tra lại số tiền.' });
+          const charge = { category: 'medicine', description, quantity, unitPriceVnd, consent };
+          await model().insertCharge({ bookingId, ...charge, actorUserId: user.id, createdAt: now() }, tx);
+          charges.push(charge);
+          await audit(user.id, 'charge_add', bookingId, { category: 'medicine', amountVnd: quantity * unitPriceVnd }, tx);
+        }
+      });
+      const result = await this.summary(user, bookingId);
+      await notifier.guard(async () => {
+        const ctx = await models.bookings.getNotificationContext(bookingId);
+        if (ctx) await notifier.send([ctx.ownerId], { type: NT.CHARGE_ADDED, params: { label: `${ctx.serviceName} · ${picked.length} loại thuốc` }, dedupeKey: `booking:${bookingId}:charge:${result.charges.length}` }, { actorUserId: user.id });
       });
       return result;
     },
