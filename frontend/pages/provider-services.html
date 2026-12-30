@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="../css/pages.css">
   <link rel="stylesheet" href="../css/dashboard.css">
   <script src="../js/components/motion.js" defer></script>
+  <link rel="stylesheet" href="../css/booking-docs.css">
 </head>
 <body data-page-auth="provider">
 
@@ -72,6 +73,17 @@
           <button type="button" class="btn btn-outline" id="loadMoreBtn">Tải thêm</button>
         </div>
       </section>
+
+      <section class="dash-section" id="drugPanel" aria-labelledby="drugHeading">
+        <div class="dash-section-head"><h2 id="drugHeading">Bảng giá thuốc</h2></div>
+        <form class="bdocs-upload" novalidate>
+          <label class="bdocs-cell"><span>Tên thuốc, hàm lượng</span><input class="form-control" name="name" maxlength="150"></label>
+          <label class="bdocs-cell"><span>Đơn vị (viên, gói, ống)</span><input class="form-control" name="unit" maxlength="20"></label>
+          <label class="bdocs-cell"><span>Đơn giá (đ)</span><input class="form-control" name="priceVnd" inputmode="numeric"></label>
+          <button type="submit" class="btn btn-primary btn-sm">Thêm thuốc</button>
+        </form>
+        <div data-drug-list></div>
+      </section>
     </div>
   </main>
 
@@ -125,5 +137,6 @@
   <script src="../js/services/notification.service.js"></script>
   <script src="../js/components/header.js"></script>
   <script src="../js/pages/provider-services.js"></script>
+  <script src="../js/pages/provider-drugs.js"></script>
 </body>
 </html>
