@@ -1506,7 +1506,8 @@ function createFakeModels() {
         return clone(s.payments.filter((p) => p.status === 'pending').map((p) => {
           const b = s.bookings.find((x) => x.id === p.bookingId);
           return b && { paymentId: p.id, bookingId: p.bookingId, kind: p.kind, amountVnd: p.amountVnd, createdAt: p.createdAt,
-            providerId: p.providerId || b.providerId, code: b.code, serviceName: b.serviceName, petName: b.petName };
+            providerId: p.providerId || b.providerId, code: b.code, serviceName: b.serviceName, petName: b.petName,
+            disputed: Boolean(p.statusReason) };
         }).filter((r) => r && (!providerId || r.providerId === providerId)));
       },
       async serviceQuote(id) { const x = s.services.find((v) => v.id === id && !v.isSample); return x ? { priceVnd: x.priceVnd, depositPercent: x.depositPercent || 0 } : null; },

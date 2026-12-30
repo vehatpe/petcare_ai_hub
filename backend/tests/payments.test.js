@@ -253,3 +253,69 @@ test('cơ sở bị khóa: admin đối chiếu khoản chờ, khách được l
     assert.equal(await refundTotal(w, b.id), 60000);
   } finally { await w.app.close(); }
 });
+
+test('cơ sở báo chưa nhận: khách khiếu nại được kể cả khi đã hủy, admin xác nhận thì sinh phiếu hoàn', async () => {
+  const w = await world();
+  try {
+    w.state.users.push({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000009', role: 'admin', status: 'active', fullName: 'Quản Trị', email: 'ad@pay.test', phone: '0959999999' });
+    const admin = makeToken(w.state.users.at(-1), w.app.config);
+    const b = await w.book('07:00');
+    const url = `/bookings/${b.id}/payments`;
+    const id = (await w.call('POST', url, w.cust, { purpose: 'deposit' })).data.pendingClaim;
+    const reject = { decision: 'reject', reason: 'Chưa thấy tiền' };
+    assert.equal((await w.call('PATCH', `${url}/${id}/decision`, w.provider, reject)).status, 200);
+    assert.equal((await w.call('PATCH', `/bookings/${b.id}/cancel`, w.cust, {})).status, 200);
+    assert.equal((await w.call('POST', `${url}/${id}/dispute`, w.cust, {})).status, 422, 'cần mã giao dịch');
+    assert.equal((await w.call('POST', `${url}/${id}/dispute`, w.provider, { reference: 'FT1234' })).status, 403);
+    assert.equal((await w.call('POST', `${url}/${id}/dispute`, w.cust, { reference: 'FT1234' })).status, 200);
+    assert.equal((await w.call('PATCH', `${url}/${id}/decision`, w.provider, reject)).status, 409, 'cơ sở không tự bác khiếu nại');
+    const tasks = await w.call('GET', '/admin/money-tasks', admin);
+    assert.equal(tasks.data.items.filter((t) => t.disputed).length, 1);
+    const ok = await w.call('PATCH', `${url}/${id}/decision`, admin, { decision: 'confirm' });
+    assert.equal(ok.status, 200);
+    const refunds = ok.data.payments.filter((p) => p.kind === 'refund');
+    assert.equal(refunds.length, 1);
+    assert.equal(refunds[0].amountVnd, 60000);
+    assert.equal(refunds[0].status, 'pending');
+  } finally { await w.app.close(); }
+});
+
+test('admin bác khiếu nại là quyết định cuối', async () => {
+  const w = await world();
+  try {
+    w.state.users.push({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000009', role: 'admin', status: 'active', fullName: 'Quản Trị', email: 'ad@pay.test', phone: '0959999999' });
+    const admin = makeToken(w.state.users.at(-1), w.app.config);
+    const b = await w.book('07:00');
+    const url = `/bookings/${b.id}/payments`;
+    const id = (await w.call('POST', url, w.cust, { purpose: 'deposit' })).data.pendingClaim;
+    const reject = { decision: 'reject', reason: 'Chưa thấy tiền' };
+    await w.call('PATCH', `${url}/${id}/decision`, w.provider, reject);
+    await w.call('POST', `${url}/${id}/dispute`, w.cust, { reference: 'FT1234' });
+    assert.equal((await w.call('PATCH', `${url}/${id}/decision`, admin, { decision: 'reject', reason: 'Sao kê không có' })).status, 200);
+    assert.equal((await w.call('POST', `${url}/${id}/dispute`, w.cust, { reference: 'FT1234' })).status, 409);
+  } finally { await w.app.close(); }
+});
+
+test('khách báo chưa nhận tiền hoàn: mở lại phiếu, cơ sở phải có mã giao dịch, admin chốt là cuối', async () => {
+  const w = await world();
+  try {
+    w.state.users.push({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000009', role: 'admin', status: 'active', fullName: 'Quản Trị', email: 'ad@pay.test', phone: '0959999999' });
+    const admin = makeToken(w.state.users.at(-1), w.app.config);
+    const b = await w.book('07:00');
+    const url = `/bookings/${b.id}/payments`;
+    await w.pay(b.id, 'deposit');
+    await w.call('PATCH', `/bookings/${b.id}/cancel`, w.cust, {});
+    const refund = (await w.call('GET', url, w.cust)).data.payments.find((p) => p.kind === 'refund');
+    const rurl = `${url}/${refund.id}`;
+    assert.equal((await w.call('POST', `${rurl}/dispute`, w.cust, { note: 'Chưa thấy' })).status, 409, 'chưa đánh dấu hoàn');
+    await w.call('PATCH', `${rurl}/refunded`, w.provider, {});
+    const opened = await w.call('POST', `${rurl}/dispute`, w.cust, { note: 'Sao kê không có' });
+    assert.equal(opened.status, 200);
+    assert.equal(opened.data.payments.filter((p) => p.kind === 'refund').length, 1, 'không sinh phiếu hoàn thứ hai');
+    assert.equal(opened.data.paidVnd, 60000);
+    assert.equal((await w.call('GET', '/admin/money-tasks', admin)).data.items.filter((t) => t.disputed).length, 1);
+    assert.equal((await w.call('PATCH', `${rurl}/refunded`, w.provider, {})).status, 422);
+    assert.equal((await w.call('PATCH', `${rurl}/refunded`, admin, { method: 'transfer' })).status, 200);
+    assert.equal((await w.call('POST', `${rurl}/dispute`, w.cust, { note: 'Vẫn chưa thấy' })).status, 409);
+  } finally { await w.app.close(); }
+});
