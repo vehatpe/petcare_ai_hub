@@ -28,6 +28,7 @@ const { createPaymentService } = require('./services/payment.service');
 const { createChainService } = require('./services/chain.service');
 const { createCareService } = require('./services/care.service');
 const { createClinicalService } = require('./services/clinical.service');
+const { createDrugService } = require('./services/drug.service');
 const { createMailer } = require('./services/mailer');
 
 /**
@@ -78,6 +79,7 @@ function createApp({ models, config, ai, storageService, mailer, clock = () => n
     paymentService,
     chainService,
     clinicalService: createClinicalService(deps),
+    drugService: createDrugService(deps),
     authService: createAuthService(deps),
     catalogService: createCatalogService(deps),
     petService: createPetService(deps),
