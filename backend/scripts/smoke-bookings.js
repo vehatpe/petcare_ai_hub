@@ -210,11 +210,18 @@ async function run() {
       .input('id', sql.UniqueIdentifier, bk1.id)
       .input('d', sql.VarChar(10), yesterdayYmd)
       .query(`UPDATE dbo.Bookings SET BookingDate = CAST(@d AS DATE) WHERE BookingId = @id`);
-    // Lịch khám cần có ghi nhận khám trước khi hoàn tất (dùng mũi tiêm để bước 15 vẫn ghi được bệnh án).
+    // Lịch khám chỉ hoàn tất được khi đã có bệnh án (tiêm chủng không thay được).
     const step6Vet = (await api('POST', '/auth/login', { body: { identifier: vetAEmail, password: 'SmokePass123!' } })).data.token;
-    await api('POST', `/vet/bookings/${bk1.id}/vaccinations`, { token: step6Vet, body: { vaccineName: 'Smoke Step 6', administeredOn: yesterdayYmd } });
+    const step6Mr = await api('POST', `/vet/bookings/${bk1.id}/medical-record`, {
+      token: step6Vet, body: { subjective: 'Smoke 6', objective: 'o', assessment: 'a', plan: 'p' }
+    });
     const compRes = await api('PATCH', `/bookings/${bk1.id}/complete`, { token: tokenPA });
-    record('6. Complete past-slot booking', compRes.status === 200 && compRes.data.status === 'completed');
+    record('6. Complete past-slot booking', compRes.status === 200 && compRes.data.status === 'completed',
+      `record=${step6Mr.status} ${step6Mr.body.code || ''}, complete=${compRes.status} ${compRes.body.code || ''}`);
+    // Trả bk1 về trạng thái chưa có bệnh án để bước 15 kiểm lại 201 rồi 409.
+    await pool.request()
+      .input('id', sql.UniqueIdentifier, bk1.id)
+      .query('DELETE FROM dbo.Medical_Records WHERE BookingId = @id');
 
     // 7. Provider A cancels bk2 with reason -> Customer sees it
     const cancelRes = await api('PATCH', `/bookings/${bk2.id}/cancel`, { token: tokenPA, body: { reason: 'Cơ sở bảo trì' } });

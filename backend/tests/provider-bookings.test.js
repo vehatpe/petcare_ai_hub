@@ -192,6 +192,8 @@ test('Provider Bookings API: list, filters, transitions, vet assignment, permiss
 
     // Simulate slot start reached (10:00 VN time = 03:00 UTC) by setting slot time to 10:00
     state.bookings.find((x) => x.id === b1Id).time = '10:00';
+    // Lịch khám cần bệnh án trước khi hoàn tất
+    state.records.push({ id: 'mr-b1', bookingId: b1Id, visitDate: '2026-12-01' });
     // Now confirm on b2 (15:30) works, but confirm on a 14:00 slot would be slot_passed
     const compRes = await call('PATCH', `/bookings/${b1Id}/complete`, { token: provA.token });
     assert.equal(compRes.status, 200);

@@ -85,6 +85,8 @@ const sampleParams = {
   "proposal.answered": { label: "Tắm · mã BK-1" },
   "vet.swap_unresolved": { label: "Tắm · mã BK-1" },
   "complaint.new": { label: "Tắm · mã BK-1" },
+  "payment.disputed": { label: "Tắm · mã BK-1" },
+  "visit.marked_no_show": { label: "Tắm · mã BK-1" },
   "complaint.update": { label: "Tắm · mã BK-1" },
   "complaint.closed": { label: "Tắm · mã BK-1" },
   "complaint.escalated": { label: "Tắm · mã BK-1" },
@@ -135,7 +137,7 @@ test("NOTIFICATION_TYPES và DEFINITIONS bị đóng băng; mỗi loại đều 
   }
 });
 
-test("2 loại system.* là testOnly; đúng 14 loại booking.* (gồm đổi lịch) và không loại nào là testOnly", () => {
+test("2 loại system.* là testOnly; đúng 15 loại booking.* (gồm đổi lịch) và không loại nào là testOnly", () => {
   assert.deepEqual(BOOKING_TYPES.sort(), [
     "booking.cancelled_by_customer",
     "booking.cancelled_by_provider",
@@ -143,6 +145,7 @@ test("2 loại system.* là testOnly; đúng 14 loại booking.* (gồm đổi l
     "booking.confirmed",
     "booking.created",
     "booking.invoice_issued",
+    "booking.payment_claim_rejected",
     "booking.payment_claimed",
     "booking.payment_due",
     "booking.record_updated",
@@ -216,6 +219,9 @@ test("booking.*: tiêu đề đúng bảng, nội dung chỉ gồm dịch vụ �
     "booking.invoice_issued": "Cơ sở đã gửi phiếu thanh toán",
     "booking.payment_due": "Lịch hẹn còn khoản chưa thanh toán",
     "booking.payment_claimed": "Khách báo đã chuyển khoản",
+    "booking.payment_claim_rejected": "Cơ sở báo chưa nhận được tiền của bạn",
+    "payment.disputed": "Khách khiếu nại khoản chuyển tiền",
+    "visit.marked_no_show": "Lịch được ghi nhận khách vắng mặt",
     "booking.refund_done": "Cơ sở đã hoàn tiền cho bạn",
     "transfer.created": "Có phiếu chuyển tiền thu hộ mới",
     "transfer.sent": "Chi nhánh đã chuyển tiền thu hộ",

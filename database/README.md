@@ -7,7 +7,7 @@ Schema, migration và dữ liệu minh họa của PetCare AI Hub. Database mặ
 ```text
 database/
 ├── scripts/      # 001_Create_Schema.sql · 002_Create_AI_Knowledge.sql   (nền)
-├── migrations/   # 003 → 045, áp dụng theo thứ tự tên tệp, BẤT BIẾN sau khi áp dụng
+├── migrations/   # 003 → 046, áp dụng theo thứ tự tên tệp, BẤT BIẾN sau khi áp dụng
 └── seeds/        # 001_Seed_Providers_And_Services.sql · 002_Repair_Sample_Text.sql
 ```
 
@@ -15,7 +15,7 @@ database/
 |---|---|---|
 | 1 | `scripts/001_Create_Schema.sql` | Tạo DB (nếu chưa có) + `Users`, `Providers`, `Services`, `Pets`, `Health_Metrics`, `Vaccinations`, `Bookings`, `Medical_Records` |
 | 2 | `scripts/002_Create_AI_Knowledge.sql` | `Knowledge_Chunks` cho RAG |
-| 3 | `migrations/003…045` | Tiến hóa schema (xem [`migrations/README.md`](migrations/README.md)) |
+| 3 | `migrations/003…046` | Tiến hóa schema (xem [`migrations/README.md`](migrations/README.md)) |
 | 4 | `seeds/001_Seed_Providers_And_Services.sql` | 4 cơ sở + 7 dịch vụ **minh họa** (`IsSample = 1`). Không có user, thú cưng, lịch hẹn, tiêm chủng hay cân nặng giả |
 
 Mọi script chạy lại được nhiều lần (idempotent). Dùng tên DB khác `PetCareAIHub` thì sửa `CREATE DATABASE`/`USE` đầu từng tệp **và** `DB_NAME` trong `backend/.env`.

@@ -39,6 +39,10 @@ const NOTIFICATION_TYPES = Object.freeze({
   // Khách báo đã chuyển khoản -> cơ sở cần đối chiếu; cơ sở đã trả tiền hoàn -> báo khách
   BOOKING_PAYMENT_CLAIMED: 'booking.payment_claimed',
   BOOKING_REFUND_DONE: 'booking.refund_done',
+  // Cơ sở báo chưa nhận được tiền -> khách; khách khiếu nại -> quản trị viên
+  BOOKING_PAYMENT_CLAIM_REJECTED: 'booking.payment_claim_rejected',
+  PAYMENT_DISPUTED: 'payment.disputed',
+  VISIT_MARKED_NO_SHOW: 'visit.marked_no_show',
   // Phiếu chuyển tiền thu hộ giữa các chi nhánh
   TRANSFER_CREATED: 'transfer.created',
   TRANSFER_SENT: 'transfer.sent',
@@ -333,7 +337,7 @@ const careDef = (title, hint, link) => simpleDef({ title, allowed: ['label'], bo
 const F6C_DEFINITIONS = {
   [NOTIFICATION_TYPES.VISIT_CHECKED_IN]: careDef('Cơ sở đã tiếp nhận thú cưng', 'Lịch đang được thực hiện', 'customer-dashboard.html'),
   [NOTIFICATION_TYPES.VISIT_OVERDUE]: careDef('Lịch quá giờ chưa được xử lý', 'Hãy check-in, ghi vắng mặt hoặc hủy lịch', 'provider-bookings.html'),
-  [NOTIFICATION_TYPES.VISIT_OVERDUE_ADMIN]: careDef('Cơ sở bỏ lịch quá 48 giờ', 'Lịch sẽ tự hủy ở mốc 72 giờ', 'admin-bookings.html'),
+  [NOTIFICATION_TYPES.VISIT_OVERDUE_ADMIN]: careDef('Cơ sở bỏ lịch quá 48 giờ', 'Từ mốc 72 giờ, lịch đã thu tiền chờ bạn quyết định', 'admin-bookings.html'),
   [NOTIFICATION_TYPES.VISIT_UNFINISHED]: careDef('Lịch đã tiếp nhận chưa hoàn tất', 'Hãy hoàn tất lịch', 'provider-bookings.html'),
   [NOTIFICATION_TYPES.VISIT_CANCELLED_OVERDUE]: careDef('Lịch hẹn đã được hệ thống hủy', 'Tiền đã trả được lập phiếu hoàn', 'notifications.html'),
   [NOTIFICATION_TYPES.PROPOSAL_CREATED]: careDef('Cơ sở đề xuất giờ hẹn mới', 'Vui lòng đồng ý hoặc từ chối trước giờ cũ', 'customer-dashboard.html'),
@@ -573,6 +577,12 @@ const DEFINITIONS = Object.freeze({
     title: 'Khách báo đã chuyển khoản',
     link: () => ({})
   }),
+  [NOTIFICATION_TYPES.BOOKING_PAYMENT_CLAIM_REJECTED]: bookingDef({
+    title: 'Cơ sở báo chưa nhận được tiền của bạn',
+    link: () => ({})
+  }),
+  [NOTIFICATION_TYPES.VISIT_MARKED_NO_SHOW]: careDef('Lịch được ghi nhận khách vắng mặt', 'Quản trị viên đã quyết định, khách có thể khiếu nại nếu không đúng', 'customer-dashboard.html'),
+  [NOTIFICATION_TYPES.PAYMENT_DISPUTED]: careDef('Khách khiếu nại khoản chuyển tiền', 'Đối chiếu và quyết định', 'admin-bookings.html'),
   [NOTIFICATION_TYPES.BOOKING_REFUND_DONE]: bookingDef({
     title: 'Cơ sở đã hoàn tiền cho bạn',
     link: () => ({})

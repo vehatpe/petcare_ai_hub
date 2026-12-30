@@ -32,6 +32,7 @@ async function createSqlModels(dbConfig) {
     care: require('./care.model').createCareModel(db),
     notifications: require('./notification.model')(db),
     clinical: require('./clinical.model')(db),
+    drugs: require('./drug.model')(db),
     passwordResets: require('./password-reset.model')(db),
     transaction: db.transaction,
     async ping() {

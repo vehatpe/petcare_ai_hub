@@ -15,14 +15,19 @@
   const KIND = { deposit: 'Đặt cọc', balance: 'Thanh toán', refund: 'Hoàn tiền' };
   const METHOD = { online: 'Trên web', cash: 'Tiền mặt', transfer: 'Chuyển khoản', card: 'Thẻ' };
 
+  const ROUTE = [['oral', 'Uống'], ['topical', 'Bôi ngoài da'], ['drops', 'Nhỏ mắt/tai'], ['injection', 'Tiêm'], ['other', 'Khác']];
+  const LAB_KIND = [['measure', 'Có số đo'], ['comment', 'Nhận xét']];
+  const LAB_FLAG = [['', '—'], ['normal', 'Bình thường'], ['high', 'Cao'], ['low', 'Thấp'], ['abnormal', 'Bất thường']];
+  // [khóa, nhãn, độ dài, lựa chọn (nếu là danh sách), chỉ dùng cho kết quả có số đo]
   const RX_FIELDS = [
-    ['drugName', 'Tên thuốc', 150], ['dosage', 'Liều dùng', 100], ['frequency', 'Số lần dùng', 100],
-    ['days', 'Số ngày', 3], ['note', 'Dặn dò', 300]
+    ['drugName', 'Tên thuốc, hàm lượng', 150], ['route', 'Đường dùng', 10, ROUTE], ['dosage', 'Liều dùng', 100],
+    ['frequency', 'Số lần dùng', 100], ['days', 'Số ngày', 3], ['quantity', 'Số lượng cấp', 3], ['unit', 'Đơn vị cấp', 20], ['note', 'Dặn dò', 300]
   ];
   const LAB_FIELDS = [
-    ['testName', 'Xét nghiệm', 150], ['indicator', 'Chỉ số', 100], ['value', 'Giá trị', 100],
-    ['unit', 'Đơn vị', 40], ['refRange', 'Tham chiếu', 100], ['note', 'Ghi chú', 300]
+    ['kind', 'Loại', 8, LAB_KIND], ['testName', 'Xét nghiệm', 150], ['indicator', 'Chỉ số', 100, null, true], ['value', 'Giá trị / kết luận', 100],
+    ['unit', 'Đơn vị', 40, null, true], ['refRange', 'Tham chiếu', 100, null, true], ['flag', 'Đánh giá', 8, LAB_FLAG], ['note', 'Ghi chú', 300]
   ];
+  const shown = (field, value) => (field[3] ? (field[3].find(([v]) => v === value && v) || [])[1] : value);
 
   const fail = (err) => Toast.show({ title: 'Không thực hiện được', message: err.message, type: 'danger' });
 
@@ -60,9 +65,11 @@
   const CHARGE = { medicine: 'Thuốc', lab: 'Xét nghiệm', vaccine: 'Tiêm chủng', surcharge: 'Phụ thu', discount: 'Giảm giá' };
   const COUNTER = [['cash', 'Tiền mặt'], ['transfer', 'Chuyển khoản'], ['card', 'Quẹt thẻ']];
 
+  const ADMIN_REJECT_PREFIX = 'Quản trị viên: ';
+  const isDisputed = (p) => p.status === 'pending' && p.kind !== 'refund' && Boolean(p.statusReason);
   const statusText = (p) => (p.kind === 'refund'
-    ? (p.status === 'pending' ? 'Chờ hoàn' : 'Đã hoàn')
-    : (STATUS[p.status] || STATUS.confirmed));
+    ? (p.status === 'pending' ? (p.statusReason ? 'Khách báo chưa nhận' : 'Chờ hoàn') : 'Đã hoàn')
+    : isDisputed(p) ? 'Đang khiếu nại' : (STATUS[p.status] || STATUS.confirmed));
 
   const options = (list) => list.map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
   const field = (label, control) => `<label class="bdocs-cell"><span>${esc(label)}</span>${control}</label>`;
@@ -89,8 +96,17 @@
   function paymentActions(role, data, p) {
     // Admin chỉ đối chiếu thay khi cơ sở bị khóa (máy chủ kiểm tra).
     const btn = (action, label) => `<button type="button" class="btn btn-ghost btn-sm" data-row-action="${action}" data-id="${esc(p.id)}">${label}</button>`;
-    if (p.kind === 'refund') return p.status === 'pending' && role !== 'customer' ? btn('refunded', 'Đã hoàn cho khách') : '';
-    if (role === 'customer') return '';
+    if (p.kind === 'refund') {
+      if (role === 'customer') {
+        return p.status === 'confirmed' && !String(p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX) ? btn('refund-missing', 'Tôi chưa nhận được') : '';
+      }
+      return p.status === 'pending' ? btn('refunded', 'Đã hoàn cho khách') : '';
+    }
+    if (role === 'customer') {
+      const canDispute = p.status === 'rejected' && !data.pendingClaim && !String(p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX);
+      return canDispute ? btn('dispute', 'Tôi đã chuyển tiền') : '';
+    }
+    if (isDisputed(p) && role === 'provider') return btn('confirm', 'Đã nhận');
     if (p.status === 'pending') return btn('confirm', 'Đã nhận') + btn('reject', 'Chưa nhận được');
     if (role !== 'provider' || data.formerBranch) return '';
     if (p.status === 'confirmed' && !data.invoice) return btn('void', 'Hủy phiếu');
@@ -115,8 +131,9 @@
       <button type="submit" class="btn btn-outline btn-sm">Thêm phí</button>
     </form>` : '';
     if (!rows && !form) return '';
+    const fromRx = data.canCharge ? '<div class="bdocs-actions"><button type="button" class="btn btn-outline btn-sm" data-load-rx>Lấy từ đơn thuốc</button></div><div data-rx></div>' : '';
     return `<section class="bdocs-section"><h3>Phí phát sinh và giảm giá</h3>
-      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><tbody>${rows}</tbody></table></div>` : ''}${form}</section>`;
+      ${rows ? `<div class="bdocs-scroll"><table class="bdocs-table"><tbody>${rows}</tbody></table></div>` : ''}${fromRx}${form}</section>`;
   }
 
   function renderPayments(el, id, role, data) {
@@ -138,7 +155,8 @@
 
     let pay = '';
     if (role === 'customer' && payable) {
-      if (data.pendingClaim) pay = '<p class="form-hint">Đã báo chuyển khoản. Cơ sở đang đối chiếu.</p>';
+      if (data.payments.some(isDisputed)) pay = '<p class="form-hint">Đã gửi khiếu nại. Quản trị viên đang kiểm tra, bạn không cần chuyển lại.</p>';
+      else if (data.pendingClaim) pay = '<p class="form-hint">Đã báo chuyển khoản. Cơ sở đang đối chiếu.</p>';
       else if (data.outstandingVnd > 0) {
         pay = transferBox(data)
           + '<p class="form-hint">Bạn cũng có thể trả tại quầy, cơ sở sẽ ghi nhận.</p>';
@@ -168,6 +186,11 @@
         ${data.otherBranchPaidVnd ? `<div><dt>Trong đó chi nhánh khác thu</dt><dd>${esc(Fmt.vnd(data.otherBranchPaidVnd))}</dd></div>` : ''}
         <div><dt>Còn lại</dt><dd>${esc(Fmt.vnd(data.outstandingVnd))}</dd></div>
       </dl>`;
+
+    // Khoản bị báo "chưa nhận" phải thấy được cách xử lý, kể cả khi lịch đã hủy.
+    if (role === 'customer' && data.payments.some((p) => paymentActions(role, data, p).includes('data-row-action="dispute"'))) {
+      pay = '<p class="form-hint">Cơ sở báo chưa nhận được tiền. Nếu bạn đã chuyển, bấm "Tôi đã chuyển tiền" và nhập mã giao dịch, đừng chuyển lần nữa.</p>' + pay;
+    }
 
     el.innerHTML = `
       <p class="booking-meta">${esc(b.serviceName)} · ${esc(b.petName)} · mã ${esc(b.code)}</p>
@@ -201,13 +224,39 @@
     onSubmit('[data-counter]', async (form, values) => done(await Api.post(`${base(id)}/payments/cash`, values), 'Đã ghi nhận khoản thu.'));
     onSubmit('[data-charge]', async (form, values) => done(await Api.post(`${base(id)}/charges`, values), 'Đã thêm phí.'));
 
+    const loadRx = el.querySelector('[data-load-rx]');
+    if (loadRx) loadRx.addEventListener('click', () => busy(loadRx, async () => {
+      const { items } = await Api.get(`${base(id)}/dispense`);
+      const box = el.querySelector('[data-rx]');
+      if (!items.length) { box.innerHTML = '<p class="form-hint">Bác sĩ chưa ghi đơn thuốc cho lịch này.</p>'; return; }
+      box.innerHTML = `<form novalidate>
+        <p class="form-hint">Chỉ chọn thuốc khách mua tại cơ sở. Đơn giá tự điền theo bảng giá thuốc, sửa được.</p>
+        ${items.map((x, i) => `<div class="bdocs-row" data-line="${i}">
+          <label class="bdocs-pick"><input type="checkbox" name="pick"${x.added ? ' disabled' : ''}> <span>${esc(x.drugName)}${x.unit ? ` (${esc(x.unit)})` : ''}${x.added ? ' · đã thêm' : ''}</span></label>
+          ${field('Số lượng', input('quantity', `inputmode="numeric" value="${esc(x.quantity || 1)}"`))}
+          ${field('Đơn giá (đ)', input('unitPriceVnd', `inputmode="numeric" value="${esc(x.unitPriceVnd || '')}"`))}
+        </div>`).join('')}
+        <div class="bdocs-upload">
+          ${field('Khách đồng ý', `<select class="form-control" name="consent">${options([['in_person', 'Trực tiếp'], ['phone', 'Qua điện thoại']])}</select>`)}
+          <button type="submit" class="btn btn-primary btn-sm">Thêm thuốc đã chọn</button>
+        </div>
+      </form>`;
+      onSubmit('[data-rx] form', async (form) => {
+        const picked = Array.from(form.querySelectorAll('[data-line]')).filter((row) => row.querySelector('[name="pick"]').checked).map((row) => {
+          const x = items[Number(row.dataset.line)];
+          return { index: x.index, drugName: x.drugName, quantity: row.querySelector('[name="quantity"]').value, unitPriceVnd: row.querySelector('[name="unitPriceVnd"]').value };
+        });
+        done(await Api.post(`${base(id)}/dispense`, { consent: form.elements.consent.value, items: picked }), 'Đã thêm thuốc vào thanh toán.');
+      });
+    }));
+
     const issue = el.querySelector('[data-issue-invoice]');
     if (issue) issue.addEventListener('click', () => busy(issue, async () => done(await Api.post(`${base(id)}/invoice`), 'Đã gửi phiếu thanh toán cho khách.')));
 
     /** Thao tác cần thêm thông tin thì mở biểu mẫu nhỏ ngay dưới bảng. */
-    function askThen(label, control, submitLabel, fn) {
+    function askThen(label, control, submitLabel, fn, extra = '') {
       const box = el.querySelector('[data-row-form]');
-      box.innerHTML = `<form class="bdocs-upload" novalidate>${field(label, control)}<button type="submit" class="btn btn-primary btn-sm">${esc(submitLabel)}</button></form>`;
+      box.innerHTML = `<form class="bdocs-upload" novalidate>${field(label, control)}${extra}<button type="submit" class="btn btn-primary btn-sm">${esc(submitLabel)}</button></form>`;
       onSubmit('[data-row-form] form', (form, values) => fn(values));
       box.querySelector('.form-control').focus();
     }
@@ -217,9 +266,16 @@
       const url = `${base(id)}/payments/${encodeURIComponent(btn.dataset.id)}`;
       if (action === 'confirm') {
         busy(btn, async () => done(await Api.patch(`${url}/decision`, { decision: 'confirm' }), 'Đã xác nhận nhận tiền.'));
+      } else if (action === 'dispute') {
+        askThen('Mã giao dịch trên sao kê của bạn', input('reference', 'minlength="4" maxlength="100"'), 'Gửi khiếu nại',
+          async (v) => done(await Api.post(`${url}/dispute`, v), 'Đã gửi khiếu nại cho quản trị viên.'));
       } else if (action === 'refunded') {
         askThen('Đã hoàn bằng', `<select class="form-control" name="method">${options(COUNTER)}</select>`, 'Xác nhận đã hoàn',
-          async (v) => done(await Api.patch(`${url}/refunded`, v), 'Đã ghi nhận hoàn tiền.'));
+          async (v) => done(await Api.patch(`${url}/refunded`, v), 'Đã ghi nhận hoàn tiền.'),
+          field('Mã giao dịch hoặc số phiếu chi', input('reference', 'maxlength="100"')));
+      } else if (action === 'refund-missing') {
+        askThen('Mô tả ngắn (ví dụ: sao kê không có khoản này)', input('note', 'minlength="3" maxlength="300"'), 'Gửi khiếu nại',
+          async (v) => done(await Api.post(`${url}/dispute`, v), 'Đã gửi khiếu nại cho quản trị viên.'));
       } else {
         askThen('Lý do', input('reason', 'maxlength="300"'), 'Xác nhận', async (v) => {
           if (action === 'reject') return done(await Api.patch(`${url}/decision`, { decision: 'reject', reason: v.reason }), 'Đã báo khách là chưa nhận được.');
@@ -238,16 +294,61 @@
   /** Danh sách khoản chờ xử lý (cơ sở: khoản mình thu; admin: cơ sở bị khóa). Không có thì ẩn. */
   async function mountMoneyTasks(el, role) {
     if (!el) return;
+    if (role === 'admin') mountOverdue(el);
     let items = [];
     try { items = (await Api.get(`/${role}/money-tasks`)).items; } catch (_) { el.hidden = true; return; }
     el.hidden = !items.length;
     el.innerHTML = items.length ? `<h2>Khoản tiền chờ xử lý (${items.length})</h2><ul class="bdocs-files">${items.map((t) => `
       <li class="bdocs-file">
-        <span>${t.kind === 'refund' ? 'Chờ hoàn' : 'Chờ đối chiếu'} <strong>${esc(Fmt.vnd(t.amountVnd))}</strong> · ${esc(t.serviceName)} · ${esc(t.petName)} · mã ${esc(t.code)}</span>
+        <span>${t.kind === 'refund' ? (t.disputed ? 'Khách chưa nhận tiền hoàn' : 'Chờ hoàn') : t.disputed ? 'Khách khiếu nại' : 'Chờ đối chiếu'} <strong>${esc(Fmt.vnd(t.amountVnd))}</strong> · ${esc(t.serviceName)} · ${esc(t.petName)} · mã ${esc(t.code)}</span>
         <button type="button" class="btn btn-outline btn-sm" data-task="${esc(t.bookingId)}">Xử lý</button>
       </li>`).join('')}</ul>` : '';
     el.querySelectorAll('[data-task]').forEach((btn) => btn.addEventListener('click',
       () => openPayments(btn.dataset.task, role, () => mountMoneyTasks(el, role))));
+  }
+
+  /** Admin: lịch bỏ quá 72 giờ đang giữ tiền của khách, đặt ngay sau khối khoản tiền. */
+  async function mountOverdue(anchor) {
+    if (!anchor.parentNode) return;
+    let box = anchor.parentNode.querySelector('[data-overdue]');
+    if (!box) {
+      box = document.createElement('section');
+      box.className = anchor.className;
+      box.dataset.overdue = '';
+      anchor.after(box);
+    }
+    let items = [];
+    try { items = (await Api.get('/admin/overdue-bookings')).items; } catch (_) { box.hidden = true; return; }
+    box.hidden = !items.length;
+    box.innerHTML = items.length ? `<h2>Lịch quá hạn chờ quyết định (${items.length})</h2><ul class="bdocs-files">${items.map((t) => `
+      <li class="bdocs-file">
+        <span><strong>${esc(Fmt.vnd(t.heldVnd))}</strong> · ${esc(t.serviceName)} · ${esc(t.petName)} · mã ${esc(t.code)} · ${esc(t.time)} ${esc(Fmt.dateLong(t.date))}</span>
+        <button type="button" class="btn btn-outline btn-sm" data-overdue-id="${esc(t.bookingId)}">Quyết định</button>
+      </li>`).join('')}</ul>` : '';
+    box.querySelectorAll('[data-overdue-id]').forEach((btn) => btn.addEventListener('click', () => openOverdue(btn.dataset.overdueId, () => mountOverdue(anchor))));
+  }
+
+  function openOverdue(id, onDone) {
+    const dlg = openDialog('Lịch quá hạn', (el) => {
+      el.innerHTML = `<p class="form-hint">Hãy liên hệ cơ sở và khách trước khi quyết định. Không xử lý trong 10 ngày sau giờ hẹn, hệ thống sẽ hoàn đủ.</p>
+        <form class="bdocs-upload" novalidate>
+          ${field('Căn cứ quyết định', input('note', 'maxlength="300"'))}
+          <button type="submit" class="btn btn-outline btn-sm" value="no_show">Khách vắng mặt (mất cọc)</button>
+          <button type="submit" class="btn btn-primary btn-sm" value="refund">Cơ sở không phục vụ (hoàn đủ)</button>
+        </form>`;
+      const form = el.querySelector('form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const button = e.submitter;
+        if (!button) return;
+        busy(button, async () => {
+          await Api.post(`/admin/overdue-bookings/${encodeURIComponent(id)}/decision`, { decision: button.value, note: form.elements.note.value });
+          Toast.show({ title: 'Thành công', message: 'Đã ghi nhận quyết định.', type: 'success' });
+          dlg.close();
+        });
+      });
+    });
+    dlg.addEventListener('close', onDone);
   }
 
   /* ---------- Hồ sơ khám ---------- */
@@ -255,15 +356,18 @@
     if (!rows.length) return '';
     return `<div class="bdocs-scroll"><table class="bdocs-table">
       <thead><tr>${fields.map(([, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => `<tr>${fields.map(([k]) => `<td>${esc(r[k] ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tbody>${rows.map((r) => `<tr>${fields.map((f) => `<td>${esc(shown(f, r[f[0]]) || '—')}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div>`;
   }
 
   function editRow(fields, row = {}) {
+    const comment = row.kind === 'comment';
     return `<div class="bdocs-row" data-row>
-      ${fields.map(([k, label, max]) => `
-        <label class="bdocs-cell"><span>${esc(label)}</span>
-          <input class="form-control" name="${k}" maxlength="${max}" value="${esc(row[k] ?? '')}"${k === 'days' ? ' inputmode="numeric"' : ''}>
+      ${fields.map(([k, label, max, choices, measureOnly]) => `
+        <label class="bdocs-cell"${measureOnly ? ` data-measure${comment ? ' hidden' : ''}` : ''}><span>${esc(label)}</span>
+          ${choices
+    ? `<select class="form-control" name="${k}">${choices.map(([v, t]) => `<option value="${v}"${v === (row[k] || '') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+    : `<input class="form-control" name="${k}" maxlength="${max}" value="${esc(row[k] ?? '')}"${k === 'days' || k === 'quantity' ? ' inputmode="numeric"' : ''}>`}
         </label>`).join('')}
       <button type="button" class="btn btn-ghost btn-sm" data-remove-row>Xóa dòng</button>
     </div>`;
@@ -279,13 +383,42 @@
     </form>`;
   }
 
+  /* Chỉ cảnh báo khi đọc chắc được số: thuốc đếm theo viên/gói/ống, "1 viên/lần", "2 lần...". */
+  const COUNTABLE = /^(viên|gói|ống)$/i;
+  function shortfall({ dosage = '', frequency = '', days, quantity, unit = '' }) {
+    if (!COUNTABLE.test(unit.trim())) return null;
+    const dose = /^\s*(\d+\/\d+|\d+(?:[.,]\d+)?)\s*(viên|gói|ống)?\s*(?:\/\s*lần|mỗi lần)?\s*$/i.exec(dosage.normalize('NFC'));
+    const times = /^\s*(\d+)\s*lần(?!\s*\/\s*(?:tuần|tháng))/i.exec(frequency.normalize('NFC'));
+    if (!dose || !times || /tuần|tháng|cách/i.test(frequency)) return null;
+    if (dose[2] && dose[2].toLowerCase() !== unit.trim().toLowerCase()) return null;
+    const [a, b] = dose[1].replace(',', '.').split('/');
+    const need = Math.ceil((b ? Number(a) / Number(b) : Number(a)) * Number(times[1]) * Number(days));
+    return need > 0 && Number(quantity) > 0 && Number(quantity) < need ? { need, given: Number(quantity), unit: unit.trim() } : null;
+  }
+
+  function showShortfalls(form) {
+    form.querySelectorAll('[data-row]').forEach((row) => {
+      const values = {};
+      row.querySelectorAll('input, select').forEach((i) => { values[i.name] = i.value; });
+      const s = shortfall(values);
+      let note = row.nextElementSibling?.matches('[data-rx-warn]') ? row.nextElementSibling : null;
+      if (!s) { if (note) note.remove(); return; }
+      if (!note) {
+        row.insertAdjacentHTML('afterend', '<p class="form-alert" role="status" data-rx-warn></p>');
+        note = row.nextElementSibling;
+      }
+      note.textContent = `Cần ${s.need} ${s.unit}, đang cấp ${s.given} ${s.unit}. Kiểm tra lại số lượng cấp (vẫn lưu được nếu cố ý).`;
+    });
+  }
+
   /** Dòng để trống hoàn toàn thì bỏ qua. */
   function collect(form) {
     return Array.from(form.querySelectorAll('[data-row]')).map((row) => {
       const out = {};
-      row.querySelectorAll('input').forEach((i) => { out[i.name] = i.value.trim(); });
+      row.querySelectorAll('input, select').forEach((i) => { out[i.name] = i.value.trim(); });
       return out;
-    }).filter((r) => Object.values(r).some(Boolean));
+      // Danh sách chọn luôn có sẵn giá trị nên không tính khi xét dòng trống.
+    }).filter((r) => Object.entries(r).some(([k, v]) => v && k !== 'route' && k !== 'kind'));
   }
 
   function renderRecords(el, id, data) {
@@ -337,8 +470,20 @@
       form.addEventListener('click', (e) => {
         if (e.target.closest('[data-add-row]')) form.querySelector('[data-rows]').insertAdjacentHTML('beforeend', editRow(fields));
         const remove = e.target.closest('[data-remove-row]');
-        if (remove) remove.closest('[data-row]').remove();
+        if (remove) {
+          const row = remove.closest('[data-row]');
+          if (row.nextElementSibling?.matches('[data-rx-warn]')) row.nextElementSibling.remove();
+          row.remove();
+        }
       });
+      form.addEventListener('change', (e) => {
+        if (e.target.name !== 'kind') return;
+        e.target.closest('[data-row]').querySelectorAll('[data-measure]').forEach((c) => { c.hidden = e.target.value === 'comment'; });
+      });
+      if (key === 'items') {
+        form.addEventListener('input', () => showShortfalls(form));
+        showShortfalls(form);
+      }
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         busy(form.querySelector('[type="submit"]'), async () => {

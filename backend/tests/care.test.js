@@ -69,7 +69,9 @@ test('quá giờ: nhắc 2/24/48 giờ (48 giờ báo Admin), 72 giờ hủy và
     assert.equal(count('Cơ sở bỏ lịch quá 48 giờ'), 1);
     assert.equal(w.row(id).status, 'confirmed');
     await run('2026-06-07', '07:00');
-    assert.equal(w.row(id).status, 'cancelled');
+    assert.equal(w.row(id).status, 'confirmed', 'đang giữ cọc thì chờ admin');
+    await run('2026-05-30', '07:00');
+    assert.equal(w.row(id).status, 'cancelled', 'quá 10 ngày thì hoàn đủ');
     assert.equal(w.row(id).cancelledBy, 'system');
     assert.equal(await w.refunds(id), 60000);
     assert.equal(w.row(old).status, 'confirmed');
@@ -160,5 +162,45 @@ test('đánh giá: trả lời một lần, bị ẩn thì không tính điểm'
     assert.equal((await w.call('POST', `/admin/reviews/${r.id}/hide`, w.provider, { reason: 'abc' })).status, 403);
     assert.equal((await w.call('POST', `/admin/reviews/${r.id}/hide`, w.admin, { reason: 'Xúc phạm' })).status, 200);
     assert.equal((await w.call('GET', '/provider/reviews', w.provider)).data.items?.length ?? 0, 0);
+  } finally { await w.app.close(); }
+});
+
+test('lịch bỏ quá 72 giờ: admin quyết vắng mặt thì giữ cọc, không phục vụ thì hoàn đủ', async () => {
+  const w = await world();
+  try {
+    const a = await w.confirmed('2026-06-20', '10:00');
+    const b = await w.confirmed('2026-06-21', '10:00');
+    const decide = (id, token, decision) => w.call('POST', `/admin/overdue-bookings/${id}/decision`, token, { decision, note: 'Đã gọi xác minh' });
+    assert.equal((await decide(a, w.admin, 'no_show')).status, 409, 'chưa quá 72 giờ');
+    w.row(a).date = '2026-06-06';
+    w.row(b).date = '2026-06-06';
+    assert.equal((await w.call('GET', '/admin/overdue-bookings', w.admin)).data.items.length, 2);
+    assert.equal((await decide(a, w.provider, 'no_show')).status, 403);
+    assert.equal((await decide(a, w.admin, 'no_show')).status, 200);
+    assert.equal(w.row(a).status, 'no_show');
+    assert.equal(await w.refunds(a), 0);
+    assert.equal((await decide(b, w.admin, 'refund')).status, 200);
+    assert.equal(await w.refunds(b), 60000);
+  } finally { await w.app.close(); }
+});
+
+test('đã check-in sớm thì hoàn tất được trước giờ hẹn; chưa check-in thì không', async () => {
+  const w = await world();
+  try {
+    const id = await w.confirmed('2026-06-10', '10:45');
+    assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provider)).status, 409);
+    assert.equal((await w.call('POST', `/bookings/${id}/check-in`, w.provider, {})).status, 200);
+    assert.equal((await w.call('PATCH', `/bookings/${id}/complete`, w.provider)).status, 200);
+  } finally { await w.app.close(); }
+});
+
+test('vắng mặt: đặt lại được đúng ngày giờ đó cho cùng thú cưng', async () => {
+  const w = await world();
+  try {
+    const id = await w.confirmed('2026-06-12', '14:00');
+    const again = () => w.call('POST', '/bookings', w.cust, { petId: w.pet.id, serviceId: 'k-s', date: '2026-06-12', time: '14:00', healthDeclaration: true });
+    assert.equal((await again()).status, 409);
+    w.row(id).status = 'no_show';
+    assert.equal((await again()).status, 201);
   } finally { await w.app.close(); }
 });

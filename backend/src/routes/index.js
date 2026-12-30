@@ -37,6 +37,7 @@ function createRouter({ services, mw, config, models }) {
     vetDocument: mk('vet-document', services),
     notification: mk('notification', services),
     payment: mk('payment', services),
+    drug: mk('drug', services),
     chain: require('../controllers/chain.controller')(services.chainService),
     care: require('../controllers/care.controller')(services.careService),
     clinical: mk('clinical', services)
@@ -131,8 +132,15 @@ function createRouter({ services, mw, config, models }) {
   r.get('/admin/money-tasks', admin, c.payment.tasks);
   r.get('/bookings/:id/payments', moneyViewer, uuidParam('id'), c.payment.summary);
   r.patch('/bookings/:id/payments/:paymentId/decision', providerOrAdmin, uuidParam('id'), uuidParam('paymentId'), c.payment.decideClaim);
+  r.post('/bookings/:id/payments/:paymentId/dispute', customer, uuidParam('id'), uuidParam('paymentId'), c.payment.disputeClaim);
   r.post('/bookings/:id/payments/:paymentId/void', provider, uuidParam('id'), uuidParam('paymentId'), c.payment.voidPayment);
   r.patch('/bookings/:id/payments/:paymentId/refunded', providerOrAdmin, uuidParam('id'), uuidParam('paymentId'), c.payment.markRefunded);
+  r.get('/bookings/:id/dispense', provider, uuidParam('id'), c.payment.dispensable);
+  r.post('/bookings/:id/dispense', provider, uuidParam('id'), c.payment.dispense);
+  r.get('/provider/drugs', provider, c.drug.list);
+  r.post('/provider/drugs', provider, c.drug.create);
+  r.put('/provider/drugs/:id', provider, uuidParam('id'), c.drug.update);
+  r.delete('/provider/drugs/:id', provider, uuidParam('id'), c.drug.remove);
   r.post('/bookings/:id/charges', provider, uuidParam('id'), c.payment.addCharge);
   r.post('/bookings/:id/charges/:chargeId/void', provider, uuidParam('id'), uuidParam('chargeId'), c.payment.voidCharge);
   r.post('/bookings/:id/payments', customer, uuidParam('id'), c.payment.payOnline);
@@ -256,6 +264,8 @@ function createRouter({ services, mw, config, models }) {
   r.patch('/complaints/:id', complaintParty, uuidParam('id'), c.care.actComplaint);
   r.get('/provider/review-replies', provider, c.care.listReviews);
   r.post('/provider/reviews/:id/reply', provider, uuidParam('id'), c.care.replyReview);
+  r.get('/admin/overdue-bookings', admin, c.care.listOverdue);
+  r.post('/admin/overdue-bookings/:id/decision', admin, uuidParam('id'), c.care.decideOverdue);
   r.get('/admin/reviews', admin, c.care.listReviews);
   r.post('/admin/reviews/:id/hide', admin, uuidParam('id'), c.care.hideReview);
   r.post('/provider/counter/lookup', provider, counterLimiter, c.care.lookup);

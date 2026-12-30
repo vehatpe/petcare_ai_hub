@@ -39,12 +39,32 @@ function cleanRows(rows, spec, max, field) {
 
 const RX_SPEC = {
   drugName: ['tên thuốc', 150, true], dosage: ['liều dùng', 100, true],
-  frequency: ['số lần dùng', 100, true], note: ['dặn dò', 300, false]
+  frequency: ['số lần dùng', 100, true], unit: ['đơn vị cấp', 20, true], note: ['dặn dò', 300, false]
 };
+const ROUTES = ['oral', 'topical', 'drops', 'injection', 'other'];
 const LAB_SPEC = {
   testName: ['tên xét nghiệm', 150, true], indicator: ['chỉ số', 100, true], value: ['giá trị', 100, true],
   unit: ['đơn vị', 40, false], refRange: ['khoảng tham chiếu', 100, false], note: ['ghi chú', 300, false]
 };
+/** Kết quả dạng nhận xét (soi tai, siêu âm...) chỉ cần tên và kết luận. */
+const COMMENT_SPEC = {
+  testName: ['tên xét nghiệm', 150, true], value: ['kết luận', 100, true], note: ['ghi chú', 300, false]
+};
+const FLAGS = { measure: ['normal', 'high', 'low'], comment: ['normal', 'abnormal'] };
+
+function wholeInRange(raw, max, i, field, name, label) {
+  const n = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    throw validation(`Dòng ${i + 1}: ${label} từ 1 đến ${max}.`, { [`${field}.${i}.${name}`]: `Từ 1 đến ${max}.` });
+  }
+  return n;
+}
+
+function pick(raw, allowed, fallback, i, key, label) {
+  const v = raw === undefined || raw === null || raw === '' ? fallback : raw;
+  if (v !== null && !allowed.includes(v)) throw validation(`Dòng ${i + 1}: ${label} không hợp lệ.`, { [key]: 'Không hợp lệ.' });
+  return v;
+}
 
 function createClinicalService({ models, config, clock = () => new Date(), storageService, notificationService, logger = console }) {
   const notifier = createSafeNotifier({ models, notificationService });
@@ -104,12 +124,36 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
 
   const fileDto = ({ id, title, mime, size, createdAt }) => ({ id, title, mime, size, createdAt });
 
+  /** Thông tin kèm theo đơn thuốc in ra. Thiếu mục nào thì để null, bản in chừa dòng ghi tay. */
+  async function rxPrintInfo(booking) {
+    const [provider, record, pet] = await Promise.all([
+      models.providerMember?.getProviderProfile(booking.providerId),
+      models.health.getMedicalRecordByBooking(booking.id),
+      booking.petId ? models.pets.getById(booking.petId) : null
+    ]);
+    const vet = record?.vetId ? await models.users.findById(record.vetId) : null;
+    const weights = booking.petId ? await models.health.listWeights(booking.petId) : [];
+    // Cân nặng gần nhất tính tới ngày khám, không lấy số đo về sau.
+    const weight = weights.filter((w) => w.measuredOn <= (booking.checkoutDate || booking.date)).pop();
+    return {
+      providerAddress: provider?.address || null,
+      providerPhone: provider?.phone || null,
+      vetName: vet?.fullName || null,
+      species: pet?.species || null,
+      weightKg: weight?.weightKg ?? null,
+      weightMeasuredOn: weight?.measuredOn || null,
+      diagnosis: record?.assessment || null,
+      prescribedOn: record?.visitDate || booking.date
+    };
+  }
+
   async function view(user, booking) {
     const [prescription, labResults, files, history] = await Promise.all([
       clinical.listPrescription(booking.id), clinical.listLabResults(booking.id), clinical.listAttachments(booking.id),
       clinical.listRevisions(booking.id)
     ]);
-    return { bookingId: booking.id, canEdit: canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto), history };
+    const printInfo = prescription.length ? await rxPrintInfo(booking) : null;
+    return { printInfo, bookingId: booking.id, canEdit: canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto), history };
   }
 
   /** Giữ lại bản cũ trước khi ghi đè (chỉ khi bản cũ có nội dung và thật sự đổi). */
@@ -130,15 +174,12 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
 
     async savePrescription(user, bookingId, body) {
       const booking = await forEdit(user, bookingId);
-      const rows = cleanRows(body?.items, RX_SPEC, MAX_DRUGS, 'items').map((row, i) => {
-        const raw = body.items[i].days;
-        if (raw === undefined || raw === null || raw === '') return { ...row, days: null };
-        const days = Number(raw);
-        if (!Number.isInteger(days) || days < 1 || days > 365) {
-          throw validation(`Dòng ${i + 1}: số ngày dùng từ 1 đến 365.`, { [`items.${i}.days`]: 'Từ 1 đến 365.' });
-        }
-        return { ...row, days };
-      });
+      const rows = cleanRows(body?.items, RX_SPEC, MAX_DRUGS, 'items').map((row, i) => ({
+        ...row,
+        days: wholeInRange(body.items[i].days, 365, i, 'items', 'days', 'số ngày dùng'),
+        quantity: wholeInRange(body.items[i].quantity, 999, i, 'items', 'quantity', 'số lượng cấp'),
+        route: pick(body.items[i].route, ROUTES, 'oral', i, `items.${i}.route`, 'đường dùng')
+      }));
       await models.transaction(async (tx) => {
         await keepRevision(tx, user, booking.id, 'prescription', await clinical.listPrescription(booking.id, tx), rows);
         await clinical.replacePrescription(tx, booking.id, user.id, rows);
@@ -150,7 +191,19 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
 
     async saveLabResults(user, bookingId, body) {
       const booking = await forEdit(user, bookingId);
-      const rows = cleanRows(body?.results, LAB_SPEC, MAX_RESULTS, 'results');
+      const input = body?.results;
+      if (!Array.isArray(input) || input.length > MAX_RESULTS) cleanRows(input, LAB_SPEC, MAX_RESULTS, 'results');
+      const rows = input.map((raw, i) => {
+        const kind = pick(raw?.kind, ['measure', 'comment'], 'measure', i, `results.${i}.kind`, 'loại kết quả');
+        let row;
+        try {
+          [row] = cleanRows([raw], kind === 'comment' ? COMMENT_SPEC : LAB_SPEC, 1, 'results');
+        } catch (e) {
+          throw validation(String(e.message).replace('Dòng 1:', `Dòng ${i + 1}:`), { [`results.${i}`]: 'Kiểm tra lại dòng này.' });
+        }
+        const flag = pick(raw?.flag, FLAGS[kind], null, i, `results.${i}.flag`, 'đánh giá');
+        return { kind, testName: row.testName, indicator: row.indicator || '', value: row.value, unit: row.unit || null, refRange: row.refRange || null, flag, note: row.note };
+      });
       await models.transaction(async (tx) => {
         await keepRevision(tx, user, booking.id, 'lab', await clinical.listLabResults(booking.id, tx), rows);
         await clinical.replaceLabResults(tx, booking.id, user.id, rows);

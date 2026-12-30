@@ -343,6 +343,10 @@ test('S16.1 contract: real HTML script chain for vet-bookings.js & vet-booking.j
     assert.ok(!/\bdog\b/.test(listHtml), 'vet-bookings không được hiển thị "dog" thô');
     assert.ok(requestedUrls.some((u) => u.includes('/vet/bookings?from=') && !/[?&]to=/.test(u)), 'lần tải đầu: từ hôm nay, không giới hạn "đến ngày"');
 
+    // Form chỉ hiện khi đã tới giờ hẹn và cơ sở đã tiếp nhận thú cưng
+    const stored = store.bookings.find((x) => x.id === bookingId);
+    Object.assign(stored, { date: '2026-06-09', time: '07:00', checkedInAt: '2026-06-09T00:00:00.000Z' });
+
     // 2. vet-booking.html real scripts (confirmed, no medical record yet)
     const dom2 = createDom('vet');
     runHtmlScripts(path.join(PAGES_DIR, 'vet-booking.html'), {

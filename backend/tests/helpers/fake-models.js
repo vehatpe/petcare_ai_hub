@@ -177,7 +177,7 @@ function createFakeModels() {
       return laneUsed(vetDay(id,date,excludeId),providerId,time,slotMinutes,travelMinutes);
     };
     if (svc.category === 'hotel') {
-      input.serviceCount = s.bookings.filter((o) => o.id !== excludeId && o.serviceId === svc.id && o.date === date && o.time === time && o.status !== 'cancelled').length;
+      input.serviceCount = s.bookings.filter((o) => o.id !== excludeId && o.serviceId === svc.id && o.date === date && o.time === time && !['cancelled', 'no_show'].includes(o.status)).length;
       return input;
     }
     input.serviceUsedMinutes = sumMinutes(s.bookings.filter((o) => act(o) && o.serviceId === svc.id && o.providerId === providerId));
@@ -1395,6 +1395,12 @@ function createFakeModels() {
       async addAttachment(_tx, a) { s.attachments.push(clone(a)); },
       async removeAttachment(_tx, aid) { const i = s.attachments.findIndex((a) => a.id === aid); if (i >= 0) s.attachments.splice(i, 1); }
     },
+    drugs: {
+      async list(pid) { return clone((s.drugs || []).filter((d) => d.providerId === pid && d.isActive)).map(({ id, name, unit, priceVnd }) => ({ id, name, unit, priceVnd })); },
+      async insert(d) { const id = require('node:crypto').randomUUID(); (s.drugs ||= []).push({ ...clone(d), id, isActive: true }); return id; },
+      async update(d) { Object.assign(s.drugs.find((x) => x.id === d.id && x.providerId === d.providerId), clone(d)); },
+      async deactivate(pid, id) { const d = s.drugs.find((x) => x.id === id && x.providerId === pid); if (d) d.isActive = false; }
+    },
     care: {
       async state(id) {
         const b = s.bookings.find((x) => x.id === String(id).toLowerCase());
@@ -1506,7 +1512,8 @@ function createFakeModels() {
         return clone(s.payments.filter((p) => p.status === 'pending').map((p) => {
           const b = s.bookings.find((x) => x.id === p.bookingId);
           return b && { paymentId: p.id, bookingId: p.bookingId, kind: p.kind, amountVnd: p.amountVnd, createdAt: p.createdAt,
-            providerId: p.providerId || b.providerId, code: b.code, serviceName: b.serviceName, petName: b.petName };
+            providerId: p.providerId || b.providerId, code: b.code, serviceName: b.serviceName, petName: b.petName,
+            disputed: Boolean(p.statusReason) };
         }).filter((r) => r && (!providerId || r.providerId === providerId)));
       },
       async serviceQuote(id) { const x = s.services.find((v) => v.id === id && !v.isSample); return x ? { priceVnd: x.priceVnd, depositPercent: x.depositPercent || 0 } : null; },
@@ -1619,7 +1626,7 @@ function createFakeModels() {
         const work = async () => {
           const svc = s.services.find((x) => x.id === b.serviceId);
           if (!svc) return { ok: false, reason: 'full' };
-          const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && x.status !== 'cancelled');
+          const live = s.bookings.filter((x) => x.date === b.date && x.time === b.time && !['cancelled', 'no_show'].includes(x.status));
           if (live.some((x) => x.petId === b.petId) || stayClash({...b,category:svc.category}) || hourlyPetClash({ ...b, category: svc.category })) return { ok: false, reason: 'pet_clash' };
           const verdict = b.checkoutDate && svc.category === 'hotel'
             ? (stayFits(stayRows(svc.id), b.date, b.checkoutDate, svc.slotCapacity) ? { ok: true } : { ok: false, reason: 'full' })
@@ -1905,7 +1912,7 @@ function createFakeModels() {
           await guard({ ctx, target, tx: models.admin });
           if (!target) return { ok: false, reason: 'target_not_found' };
           const b = s.bookings.find((x) => x.id === bookingId);
-          const live = s.bookings.filter((x) => x.id !== bookingId && x.date === date && x.time === time && x.status !== 'cancelled');
+          const live = s.bookings.filter((x) => x.id !== bookingId && x.date === date && x.time === time && !['cancelled', 'no_show'].includes(x.status));
           if (ctx.petId && (live.some((x) => x.petId === ctx.petId) || stayClash({ petId: ctx.petId, date, checkoutDate, excludeId: bookingId, providerId: target.providerId, category: target.category }) || hourlyPetClash({ petId: ctx.petId, date, time, stayHours, excludeId: bookingId, providerId: target.providerId, category: target.category }))) return { ok: false, reason: 'pet_clash' };
           const svcRow = s.services.find((x) => x.id === target.serviceId);
           const eligible = target.category === 'medical' && (!preferredVetId || autoAllocate) && eligibleVetIdsFor
@@ -2521,7 +2528,16 @@ function createFakeModels() {
   const testHelpers = {
     /** Ghi một bản ghi khám tối thiểu cho lịch (lịch khám phải có bệnh án mới hoàn tất được). */
     addClinicalRecord(bookingId) {
-      s.metrics.push({ id: `clinical-${bookingId}`, bookingId: String(bookingId).toLowerCase() });
+      s.records.push({
+        id: `clinical-${bookingId}`,
+        bookingId: String(bookingId).toLowerCase(),
+        vetId: null,
+        visitDate: null,
+        subjective: '',
+        objective: '',
+        assessment: '',
+        plan: ''
+      });
     },
     /** R1: điều khiển/quan sát khóa bác sĩ giả (thứ tự acquire/locked/release, thời gian chờ). */
     vetLock: {

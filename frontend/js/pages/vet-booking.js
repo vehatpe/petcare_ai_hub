@@ -417,20 +417,10 @@
       });
     }
 
-    function isBookingInFuture(booking) {
-      if (
-        !booking ||
-        booking.status !== "confirmed" ||
-        !booking.date ||
-        !booking.time
-      )
-        return false;
-      const d = Fmt.parseDate(booking.date);
-      const m = /^(\d{2}):(\d{2})/.exec(String(booking.time));
-      if (!d || !m) return false;
-      d.setHours(Number(m[1]), Number(m[2]), 0, 0);
-      return d.getTime() > Date.now();
-    }
+    const RECORD_GATE_TEXT = {
+      not_started: "Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; bệnh án, chỉ số và tiêm chủng sẽ mở ngay khi cơ sở bấm \"Khách đã đến\".",
+      checkin: "Cơ sở chưa bấm \"Khách đã đến\". Hãy nhờ lễ tân tiếp nhận rồi tải lại trang để ghi hồ sơ.",
+    };
 
     function showFormAlert(id, message) {
       const el = document.getElementById(id);
@@ -490,9 +480,9 @@
             ${booking.notes ? `<p class="booking-meta">Ghi chú: ${esc(booking.notes)}</p>` : ""}
             ${
               booking.status === "confirmed"
-                ? booking.awaitingClose
+                ? booking.awaitingClose || booking.canComplete
                   ? `<div class="booking-actions"><button type="button" class="btn btn-primary" data-action="complete-booking" id="completeBookingBtn">Hoàn tất lịch hẹn</button></div>`
-                  : `<p class="text-muted">Có thể hoàn tất sau giờ hẹn</p>`
+                  : `<p class="text-muted">Hoàn tất được khi cơ sở bấm "Khách đã đến" hoặc đến giờ hẹn</p>`
                 : ""
             }
           </div>
@@ -506,10 +496,10 @@
         ${data.historyRestricted ? '<div class="form-alert" role="status">Lịch này đã đóng quá thời hạn xem hồ sơ, nên lịch sử sức khỏe của thú cưng không còn hiển thị.</div>' : ""}
         ${renderOwnerHealthSnapshot(pet, petDeleted, { weights, temperatures, vaccinations })}
 
-        ${isBookingInFuture(booking) ? '<div class="form-alert" role="status" id="vetTooEarlyNotice">Chưa đến giờ hẹn. Bạn có thể xem hồ sơ trước; Ghi bệnh án và tiêm chủng sẽ mở sau giờ hẹn.</div>' : ""}
-        ${renderMedicalRecordSection(booking, existingMr, petDeleted)}
-        ${renderVitalsSection(booking, petDeleted)}
-        ${renderVaccinationSection(booking, petDeleted)}
+        ${booking.recordGate ? `<div class="form-alert" role="status" id="vetRecordGateNotice">${esc(RECORD_GATE_TEXT[booking.recordGate])}</div>` : ""}
+        ${booking.recordGate && !existingMr ? "" : renderMedicalRecordSection(booking, existingMr, petDeleted)}
+        ${booking.recordGate ? "" : renderVitalsSection(booking, petDeleted)}
+        ${booking.recordGate ? "" : renderVaccinationSection(booking, petDeleted)}
 
         <section class="panel" aria-label="Đơn thuốc, xét nghiệm và tệp">
           <div class="panel-header"><h2>Đơn thuốc, xét nghiệm và tệp gửi chủ nuôi</h2></div>

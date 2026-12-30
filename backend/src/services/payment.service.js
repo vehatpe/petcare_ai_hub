@@ -1,6 +1,6 @@
 'use strict';
 const { notFound, conflict, validation, forbidden } = require('../utils/errors');
-const { netPaid, totalDue, refundDue, refundParts } = require('../utils/payments');
+const { netPaid, totalDue, refundDue, refundParts, isDisputed, ADMIN_REJECT_PREFIX } = require('../utils/payments');
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { todayInTz } = require('../utils/time');
@@ -25,6 +25,20 @@ const whole = (v, min, max, field, label) => {
   if (!Number.isInteger(n) || n < min || n > max) throw validation(`${label} không hợp lệ.`, { [field]: `${label} không hợp lệ.` });
   return n;
 };
+
+/** Tên dòng phí của một thuốc trong đơn (cũng dùng để chặn thêm trùng). */
+const chargeName = (r) => (r.unit ? `${r.drugName.slice(0, 125)} (${r.unit})` : r.drugName);
+
+function dispenseLine(r, index, charges, drugs) {
+  const lower = (v) => String(v || '').toLowerCase();
+  const sameName = drugs.filter((d) => lower(d.name) === lower(r.drugName));
+  const drug = sameName.find((d) => lower(d.unit) === lower(r.unit)) || null;
+  return {
+    index, drugName: r.drugName, unit: r.unit || null, quantity: r.quantity || null,
+    unitPriceVnd: drug ? drug.priceVnd : null,
+    added: charges.some((c) => !c.voidedAt && c.category === 'medicine' && c.description === chargeName(r))
+  };
+}
 
 /**
  * Đặt cọc và thanh toán (demo, không nối cổng): khách báo đã chuyển khoản, cơ sở đối chiếu rồi mới tính là đã nhận.
@@ -208,10 +222,11 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
     async tasks(user) {
       if (user.role !== 'provider' && user.role !== 'admin') throw forbidden();
       const rows = await model().listPending(user.role === 'provider' ? user.providerId : null);
+      // Admin xử lý: khoản khách đang khiếu nại, và mọi khoản của cơ sở đã bị khóa.
       if (user.role === 'provider') return { items: rows.map(({ providerId: _p, ...r }) => r) };
       const active = new Map();
       for (const id of new Set(rows.map((r) => r.providerId))) active.set(id, await models.bookings.isFacilityActive(id));
-      return { items: rows.filter((r) => !active.get(r.providerId)).map(({ providerId: _p, ...r }) => r) };
+      return { items: rows.filter((r) => r.disputed || !active.get(r.providerId)).map(({ providerId: _p, ...r }) => r) };
     },
 
     /** Khách báo đã chuyển khoản (QR mẫu). Chưa tính là đã trả cho tới khi cơ sở đối chiếu. */
@@ -245,14 +260,58 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
       await locked(user, bookingId, async (tx, b, m) => {
         const p = findPayment(m.payments, paymentId);
         if (user.role === 'provider') assertCollector(user, p, b);
-        else if (await models.bookings.isFacilityActive(collectorOf(p, b), tx)) {
+        else if (!isDisputed(p) && await models.bookings.isFacilityActive(collectorOf(p, b), tx)) {
           throw conflict('Cơ sở còn hoạt động nên tự đối chiếu khoản này.', undefined, 'facility_active');
         }
         if (p.status !== 'pending' || p.kind === 'refund') throw conflict('Giao dịch này đã được xử lý.', undefined, 'already_decided');
-        await model().setStatus({ id: p.id, status: decision === 'confirm' ? 'confirmed' : 'rejected', reason, actorUserId: user.id, at: now() }, tx);
+        if (decision === 'reject') {
+          if (user.role === 'provider' && isDisputed(p)) throw conflict('Khách đang khiếu nại khoản này: bạn chỉ có thể xác nhận đã nhận, hoặc chờ quản trị viên quyết định.', undefined, 'disputed');
+          if (user.role === 'provider' && reason.startsWith(ADMIN_REJECT_PREFIX.trim())) throw validation('Lý do không hợp lệ.', { reason: 'Vui lòng nhập lý do khác.' });
+        }
+        const storedReason = reason && user.role === 'admin' ? `${ADMIN_REJECT_PREFIX}${reason}`.slice(0, 300) : reason;
+        await model().setStatus({ id: p.id, status: decision === 'confirm' ? 'confirmed' : 'rejected', reason: storedReason, actorUserId: user.id, at: now() }, tx);
         await audit(user.id, decision === 'confirm' ? 'payment_confirm' : 'payment_reject', bookingId, { amountVnd: p.amountVnd }, tx);
       });
-      if (decision === 'reject') await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, user.id, `claim:${paymentId}`);
+      // Không dùng câu "còn khoản chưa thanh toán": khách đã chuyển rồi sẽ bị xui chuyển lần hai.
+      if (decision === 'reject') await notifyCustomer(NT.BOOKING_PAYMENT_CLAIM_REJECTED, bookingId, user.id, `claim:${paymentId}:${now()}`);
+      return this.summary(user, bookingId);
+    },
+
+    /**
+     * Khách khẳng định đã chuyển khoản dù cơ sở báo chưa nhận. Dùng được cả khi lịch đã hủy,
+     * để tiền không bị mắc kẹt: xác nhận xong thì `settle` tự lập phiếu hoàn.
+     */
+    async disputeClaim(user, bookingId, paymentId, input = {}) {
+      if (user.role !== 'customer') throw forbidden();
+      let label = '';
+      let isRefund = false;
+      await locked(user, bookingId, async (tx, b, m) => {
+        const p = findPayment(m.payments, paymentId);
+        label = `${b.serviceName} · mã ${b.code}`;
+        isRefund = p.kind === 'refund';
+        // Chiều ngược lại: cơ sở ghi "đã hoàn" nhưng khách không nhận được -> mở lại phiếu hoàn.
+        if (isRefund) {
+          const note = text(input.note, 300, 'note', { min: 3 });
+          if (p.status !== 'confirmed') throw conflict('Giao dịch này không khiếu nại được.', undefined, 'not_disputable');
+          if ((p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX)) throw conflict('Quản trị viên đã quyết định khoản này.', undefined, 'dispute_closed');
+          await model().setStatus({ id: p.id, status: 'pending', reason: note, actorUserId: user.id, at: now() }, tx);
+          await audit(user.id, 'refund_dispute', bookingId, { amountVnd: p.amountVnd }, tx);
+          return;
+        }
+        const reference = text(input.reference, 100, 'reference', { min: 4 });
+        if (p.status !== 'rejected') throw conflict('Giao dịch này không khiếu nại được.', undefined, 'not_disputable');
+        if ((p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX)) throw conflict('Quản trị viên đã quyết định khoản này.', undefined, 'dispute_closed');
+        if (m.payments.some((x) => x.status === 'pending' && x.kind !== 'refund')) {
+          throw conflict('Đang có một khoản khác chờ đối chiếu.', undefined, 'claim_pending');
+        }
+        await model().setStatus({ id: p.id, status: 'pending', reason: p.statusReason, reference, actorUserId: user.id, at: now() }, tx);
+        await audit(user.id, 'payment_dispute', bookingId, { amountVnd: p.amountVnd }, tx);
+      });
+      await notifier.guard(async () => {
+        await notifier.send(await models.notifications.listUserIdsByRole('admin'),
+          { type: NT.PAYMENT_DISPUTED, params: { label }, dedupeKey: `payment:${paymentId}:disputed:${now()}` }, { actorUserId: user.id });
+      });
+      if (!isRefund) await notifyProvider(NT.BOOKING_PAYMENT_CLAIMED, bookingId, user.id, `disputed:${paymentId}`);
       return this.summary(user, bookingId);
     },
 
@@ -307,10 +366,16 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
         refundedBy = p.branchName;
         if (user.role === 'provider') assertCollector(user, p, b);
         if (p.kind !== 'refund' || p.status !== 'pending') throw conflict('Giao dịch này đã được xử lý.', undefined, 'already_decided');
-        await model().setStatus({ id: p.id, status: 'confirmed', method, reference, actorUserId: user.id, at: now() }, tx);
+        // Phiếu khách đã báo chưa nhận: cơ sở phải có mã giao dịch; admin chốt thì không khiếu nại lại được.
+        const disputed = Boolean(p.statusReason);
+        if (disputed && user.role === 'provider' && (reference || '').length < 4) {
+          throw validation('Khách báo chưa nhận được: nhập mã giao dịch hoặc số phiếu chi.', { reference: 'Nhập từ 4 đến 100 ký tự.' });
+        }
+        const reason = disputed && user.role === 'admin' ? `${ADMIN_REJECT_PREFIX}đã xác nhận cơ sở hoàn tiền` : null;
+        await model().setStatus({ id: p.id, status: 'confirmed', reason, method, reference, actorUserId: user.id, at: now() }, tx);
         await audit(user.id, 'payment_refund', bookingId, { amountVnd: p.amountVnd, method }, tx);
       });
-      await notifyCustomer(NT.BOOKING_REFUND_DONE, bookingId, user.id, `refunded:${paymentId}`, refundedBy);
+      await notifyCustomer(NT.BOOKING_REFUND_DONE, bookingId, user.id, `refunded:${paymentId}:${now()}`, refundedBy);
       return this.summary(user, bookingId);
     },
 
@@ -337,6 +402,55 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
       await notifier.guard(async () => {
         const ctx = await models.bookings.getNotificationContext(bookingId);
         if (ctx) await notifier.send([ctx.ownerId], { type: NT.CHARGE_ADDED, params: { label: `${ctx.serviceName} · ${description}` }, dedupeKey: `booking:${bookingId}:charge:${result.charges.length}` }, { actorUserId: user.id });
+      });
+      return result;
+    },
+
+    /** Đơn thuốc nhìn từ quầy: chỉ tên, đơn vị, số lượng và giá; không lộ bệnh án hay liều dùng. */
+    async dispensable(user, bookingId) {
+      if (user.role !== 'provider') throw forbidden();
+      const b = await loadOwned(user, bookingId);
+      assertCurrent(user, b);
+      const [rx, charges, drugs] = await Promise.all([
+        models.clinical.listPrescription(bookingId), model().listCharges(bookingId), models.drugs.list(user.providerId)
+      ]);
+      return { items: rx.map((r, index) => dispenseLine(r, index, charges, drugs)) };
+    },
+
+    /** Thêm một lượt các thuốc khách mua tại cơ sở. Tên và đơn vị lấy từ đơn, không nhận từ trình duyệt. */
+    async dispense(user, bookingId, input = {}) {
+      if (user.role !== 'provider') throw forbidden();
+      const { consent } = input;
+      if (consent !== 'in_person' && consent !== 'phone') throw validation('Ghi rõ cách khách đã đồng ý.', { consent: 'Chọn trực tiếp hoặc qua điện thoại.' });
+      const picked = Array.isArray(input.items) ? input.items : [];
+      if (!picked.length || picked.length > 30) throw validation('Chọn ít nhất một thuốc.', { items: 'Chọn thuốc khách mua.' });
+      await locked(user, bookingId, async (tx, b, m) => {
+        assertCurrent(user, b);
+        if (!canCharge(b)) throw conflict('Chỉ thêm phí cho lịch đã xác nhận, từ ngày hẹn, trước khi gửi phiếu thanh toán.', undefined, 'charges_locked');
+        const rx = await models.clinical.listPrescription(bookingId, tx);
+        const charges = [...m.charges];
+        let total = m.totalVnd;
+        for (const x of picked) {
+          const r = rx[Number(x?.index)];
+          if (!r || r.drugName !== x.drugName) throw conflict('Đơn thuốc vừa thay đổi, hãy tải lại.', undefined, 'prescription_changed');
+          const description = chargeName(r);
+          if (charges.some((c) => !c.voidedAt && c.category === 'medicine' && c.description === description)) {
+            throw conflict(`"${description}" đã được thêm vào thanh toán.`, undefined, 'already_added');
+          }
+          const quantity = whole(x.quantity, 1, r.quantity || 999, 'quantity', 'Số lượng');
+          const unitPriceVnd = whole(x.unitPriceVnd, 1, 100000000, 'unitPriceVnd', 'Đơn giá');
+          total += quantity * unitPriceVnd;
+          if (total > MAX_TOTAL) throw validation('Tổng tiền sau khi thêm không hợp lệ.', { unitPriceVnd: 'Kiểm tra lại số tiền.' });
+          const charge = { category: 'medicine', description, quantity, unitPriceVnd, consent };
+          await model().insertCharge({ bookingId, ...charge, actorUserId: user.id, createdAt: now() }, tx);
+          charges.push(charge);
+          await audit(user.id, 'charge_add', bookingId, { category: 'medicine', amountVnd: quantity * unitPriceVnd }, tx);
+        }
+      });
+      const result = await this.summary(user, bookingId);
+      await notifier.guard(async () => {
+        const ctx = await models.bookings.getNotificationContext(bookingId);
+        if (ctx) await notifier.send([ctx.ownerId], { type: NT.CHARGE_ADDED, params: { label: `${ctx.serviceName} · ${picked.length} loại thuốc` }, dedupeKey: `booking:${bookingId}:charge:${result.charges.length}` }, { actorUserId: user.id });
       });
       return result;
     },

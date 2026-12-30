@@ -7,6 +7,12 @@ const FREE_CANCEL_MINUTES = 24 * 60;
 
 const isConfirmed = (p) => !p.status || p.status === 'confirmed';
 
+/** Lý do do quản trị viên từ chối mang tiền tố này: đó là quyết định cuối, khách không khiếu nại lại được. */
+const ADMIN_REJECT_PREFIX = 'Quản trị viên: ';
+
+/** Khoản cơ sở đã báo "chưa nhận" và khách khiếu nại: quay lại chờ đối chiếu nhưng vẫn giữ lý do cũ. */
+const isDisputed = (p) => p.status === 'pending' && p.kind !== 'refund' && Boolean(p.statusReason);
+
 /** Số tiền đã nhận (đã đối chiếu) trừ số đã hoàn thật. */
 const netPaid = (payments) => payments.filter(isConfirmed).reduce((sum, p) => sum + (p.kind === 'refund' ? -p.amountVnd : p.amountVnd), 0);
 
@@ -77,4 +83,4 @@ function offsetMinutes(timezone, at = new Date()) {
   return Math.round((Date.parse(`${date}T${time}:00Z`) - at.getTime()) / 60000 / 15) * 15;
 }
 
-module.exports = { FREE_CANCEL_MINUTES, netPaid, heldAmount, totalDue, forfeitsDeposit, refundDue, refundParts, moneyTotals, offsetMinutes };
+module.exports = { ADMIN_REJECT_PREFIX, isDisputed, FREE_CANCEL_MINUTES, netPaid, heldAmount, totalDue, forfeitsDeposit, refundDue, refundParts, moneyTotals, offsetMinutes };

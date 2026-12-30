@@ -32,7 +32,7 @@ async function world() {
   return { app, storage, state, id, owner, vet, stranger, call };
 }
 
-const item = { drugName: 'Amoxicillin', dosage: '1 viên', frequency: '2 lần/ngày', days: 5 };
+const item = { drugName: 'Amoxicillin', dosage: '1 viên', frequency: '2 lần/ngày', days: 5, quantity: 10, unit: 'viên' };
 const lab = { testName: 'Công thức máu', indicator: 'WBC', value: '12.1', unit: 'G/L', refRange: '6-17' };
 
 test('bác sĩ ghi đơn thuốc và xét nghiệm, chủ nuôi xem được', async () => {
@@ -92,11 +92,25 @@ test('lưu lại đơn thuốc không đổi thì không sinh bản cũ, đổi 
   try {
     await w.call('PUT', '/prescription', w.vet.token, { items: [item] });
     // Thứ tự trường như SQL trả về (days trước note)
-    w.state.clinical[w.id].prescription = [{ drugName: item.drugName, dosage: item.dosage, frequency: item.frequency, days: 5, note: null }];
+    w.state.clinical[w.id].prescription = [{ drugName: item.drugName, dosage: item.dosage, frequency: item.frequency, days: 5, quantity: 10, unit: 'viên', route: 'oral', note: null }];
     const same = await w.call('PUT', '/prescription', w.vet.token, { items: [item] });
     assert.equal(same.data.history.length, 0);
     const changed = await w.call('PUT', '/prescription', w.vet.token, { items: [{ ...item, dosage: '2 viên' }] });
     assert.equal(changed.data.history.length, 1);
     assert.equal(changed.data.history[0].rows[0].dosage, '1 viên');
+  } finally { await w.app.close(); }
+});
+
+test('đơn thuốc bắt buộc số ngày và số lượng; nhận xét không cần chỉ số', async () => {
+  const w = await world();
+  try {
+    for (const bad of [{ days: '' }, { quantity: '' }, { unit: '' }, { route: 'x' }]) {
+      assert.equal((await w.call('PUT', '/prescription', w.vet.token, { items: [{ ...item, ...bad }] })).status, 422, JSON.stringify(bad));
+    }
+    const ok = await w.call('PUT', '/lab-results', w.vet.token, { results: [{ kind: 'comment', testName: 'Soi tai', value: 'Không có ve', flag: 'normal' }] });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.data.labResults[0].kind, 'comment');
+    assert.equal((await w.call('PUT', '/lab-results', w.vet.token, { results: [{ testName: 'Máu', value: '1' }] })).status, 422);
+    assert.equal((await w.call('PUT', '/lab-results', w.vet.token, { results: [{ kind: 'comment', testName: 'Soi', value: 'a', flag: 'high' }] })).status, 422);
   } finally { await w.app.close(); }
 });

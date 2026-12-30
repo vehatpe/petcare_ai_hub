@@ -36,3 +36,5 @@
 .bdocs-tasks { margin-bottom: var(--space-4); padding: var(--space-4) 0; border-top: var(--border-hairline); border-bottom: var(--border-hairline); }
 .bdocs-tasks[hidden] { display: none; }
 .bdocs-tasks h2 { margin: 0 0 8px; font-size: 17px; }
+.bdocs-pick { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; font-weight: 600; }
+.bdocs-cell[hidden] { display: none; }

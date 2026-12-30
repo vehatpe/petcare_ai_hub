@@ -38,14 +38,15 @@ module.exports = (db) => ({
   },
   async listPending(providerId = null, runner = db) {
     const rows = await runner.query(
-      `SELECT TOP (100) p.PaymentId, p.BookingId, p.Kind, p.AmountVnd, p.CreatedAt, ISNULL(p.ProviderId, b.ProviderId) AS ProviderId,
+      `SELECT TOP (100) p.PaymentId, p.BookingId, p.Kind, p.AmountVnd, p.CreatedAt, p.StatusReason, ISNULL(p.ProviderId, b.ProviderId) AS ProviderId,
               b.BookingCode, b.ServiceName, b.PetName
        FROM dbo.Booking_Payments p JOIN dbo.Bookings b ON b.BookingId = p.BookingId
        WHERE p.Status = 'pending' ${providerId ? 'AND ISNULL(p.ProviderId, b.ProviderId) = @providerId' : ''}
        ORDER BY p.CreatedAt`,
       providerId ? { providerId: [T.vstr(50), providerId] } : {});
     return rows.map((r) => ({ paymentId: lc(r.PaymentId), bookingId: lc(r.BookingId), kind: r.Kind, amountVnd: r.AmountVnd,
-      createdAt: iso(r.CreatedAt), providerId: r.ProviderId, code: r.BookingCode, serviceName: r.ServiceName, petName: r.PetName }));
+      createdAt: iso(r.CreatedAt), providerId: r.ProviderId, code: r.BookingCode, serviceName: r.ServiceName, petName: r.PetName,
+      disputed: Boolean(r.StatusReason) }));
   },
   async setStatus({ id, status, reason = null, method = null, reference = null, actorUserId, at }, runner = db) {
     await runner.exec(
