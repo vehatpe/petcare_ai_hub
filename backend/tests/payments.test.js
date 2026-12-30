@@ -319,3 +319,28 @@ test('khách báo chưa nhận tiền hoàn: mở lại phiếu, cơ sở phải
     assert.equal((await w.call('POST', `${rurl}/dispute`, w.cust, { note: 'Vẫn chưa thấy' })).status, 409);
   } finally { await w.app.close(); }
 });
+
+test('quầy lấy thuốc từ đơn: giá theo bảng giá, không thêm trùng, không vượt số lượng kê', async () => {
+  const w = await world();
+  try {
+    const drug = { name: 'Men vi sinh', unit: 'gói', priceVnd: 5000 };
+    assert.equal((await w.call('POST', '/provider/drugs', w.provider, drug)).status, 200);
+    assert.equal((await w.call('POST', '/provider/drugs', w.provider, drug)).status, 409);
+    assert.equal((await w.call('POST', '/provider/drugs', w.cust, drug)).status, 403);
+    const b = await w.book('07:00');
+    await w.pay(b.id, 'deposit');
+    await w.call('PATCH', `/bookings/${b.id}/confirm`, w.provider);
+    w.state.bookings.find((x) => x.id === b.id).date = '2026-06-01';
+    w.state.clinical[b.id] = { prescription: [{ drugName: 'men vi sinh', dosage: 'bí mật', frequency: '2', days: 5, quantity: 10, unit: 'gói' }] };
+    const url = `/bookings/${b.id}/dispense`;
+    assert.equal((await w.call('GET', url, w.cust)).status, 403);
+    const list = await w.call('GET', url, w.provider);
+    assert.deepEqual(list.data.items[0], { index: 0, drugName: 'men vi sinh', unit: 'gói', quantity: 10, unitPriceVnd: 5000, added: false });
+    const line = { index: 0, drugName: 'men vi sinh', quantity: 10, unitPriceVnd: 5000 };
+    assert.equal((await w.call('POST', url, w.provider, { consent: 'in_person', items: [{ ...line, quantity: 11 }] })).status, 422);
+    const added = await w.call('POST', url, w.provider, { consent: 'in_person', items: [line] });
+    assert.equal(added.status, 200);
+    assert.equal(added.data.totalVnd, 250000);
+    assert.equal((await w.call('POST', url, w.provider, { consent: 'in_person', items: [line] })).status, 409);
+  } finally { await w.app.close(); }
+});

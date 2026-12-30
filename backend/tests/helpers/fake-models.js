@@ -1395,6 +1395,12 @@ function createFakeModels() {
       async addAttachment(_tx, a) { s.attachments.push(clone(a)); },
       async removeAttachment(_tx, aid) { const i = s.attachments.findIndex((a) => a.id === aid); if (i >= 0) s.attachments.splice(i, 1); }
     },
+    drugs: {
+      async list(pid) { return clone((s.drugs || []).filter((d) => d.providerId === pid && d.isActive)).map(({ id, name, unit, priceVnd }) => ({ id, name, unit, priceVnd })); },
+      async insert(d) { const id = require('node:crypto').randomUUID(); (s.drugs ||= []).push({ ...clone(d), id, isActive: true }); return id; },
+      async update(d) { Object.assign(s.drugs.find((x) => x.id === d.id && x.providerId === d.providerId), clone(d)); },
+      async deactivate(pid, id) { const d = s.drugs.find((x) => x.id === id && x.providerId === pid); if (d) d.isActive = false; }
+    },
     care: {
       async state(id) {
         const b = s.bookings.find((x) => x.id === String(id).toLowerCase());
