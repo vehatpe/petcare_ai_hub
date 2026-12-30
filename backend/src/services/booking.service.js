@@ -295,7 +295,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
       const fallback = `${pet.name} đã có lịch hẹn vào khung giờ này. Vui lòng chọn giờ khác.`;
       const now = nowInTz(clock(), config.timezone);
       const { rows } = await models.bookings.listByOwner(ownerId, { petId: pet.id, today: now.date, time: now.time, offset: 0, limit: 100 });
-      const live = rows.filter((b) => b.status !== 'cancelled');
+      const live = rows.filter((b) => b.status !== 'cancelled' && b.status !== 'no_show');
       const blocker = live.find((b) => b.date === date && b.time === time)
         || live.find((b) => b.checkoutDate && b.date <= date && b.checkoutDate > date);
       if (!blocker) return fallback;

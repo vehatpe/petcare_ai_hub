@@ -256,7 +256,7 @@ async function readServiceUsed(q, { serviceId, providerId, date, time, excludeId
 async function readServiceCount(q, { serviceId, date, time, excludeId = null }) {
   const [row] = await q.query(
     `SELECT COUNT(*) AS N FROM dbo.Bookings ${LOCK_HINT}
-     WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'${excludeId ? ' AND BookingId <> @self' : ''}`,
+     WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status NOT IN ('cancelled','no_show')${excludeId ? ' AND BookingId <> @self' : ''}`,
     { svc: [T.vstr(50), serviceId], d: [T.ymd, date], t: [T.vstr(5), time], ...(excludeId ? { self: [T.guid, excludeId] } : {}) }
   );
   return Number(row?.N) || 0;
@@ -456,7 +456,7 @@ module.exports = (db) => {
       const rows = await db.query(
         `SELECT BookingTime,
                 COALESCE(SUM(CASE WHEN ${ACTIVE_STATUS_SQL()} THEN DurationMinutes ELSE 0 END), 0) AS Minutes,
-                SUM(CASE WHEN Status <> 'cancelled' THEN 1 ELSE 0 END) AS N
+                SUM(CASE WHEN Status NOT IN ('cancelled','no_show') THEN 1 ELSE 0 END) AS N
          FROM dbo.Bookings
          WHERE ServiceId = @svc AND BookingDate = CAST(@d AS DATE)${excludeId?' AND BookingId<>@self':''}
          GROUP BY BookingTime`,
@@ -591,7 +591,7 @@ module.exports = (db) => {
           if (!locked) return { ok: false, reason: 'busy' };
           const [clash] = await tx.query(
             `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
-             WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled'`, p);
+             WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status NOT IN ('cancelled','no_show')`, p);
           if (clash.n > 0 || await hasStayPetClash(tx,{petId:b.petId,date:b.date,checkoutDate:b.checkoutDate,providerId:b.providerId,category}) || await hasHourlyPetClash(tx,{petId:b.petId,date:b.date,time:b.time,stayHours:b.stayHours||null,providerId:b.providerId,category})) return { ok: false, reason: 'pet_clash' };
 
           const durationMinutes = Number(svc.DurationMinutes);
@@ -1127,7 +1127,7 @@ module.exports = (db) => {
           if (ctx.petId) {
             const [clash] = await tx.query(
               `SELECT COUNT(*) AS n FROM dbo.Bookings WITH (UPDLOCK, HOLDLOCK)
-               WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status <> 'cancelled' AND BookingId <> @self`, p);
+               WHERE PetId = @pet AND BookingDate = CAST(@d AS DATE) AND BookingTime = @t AND Status NOT IN ('cancelled','no_show') AND BookingId <> @self`, p);
             if (clash.n > 0 || await hasStayPetClash(tx,{petId:ctx.petId,date,checkoutDate,excludeId:bookingId,providerId:target.providerId,category:target.category}) || await hasHourlyPetClash(tx,{petId:ctx.petId,date,time,stayHours,excludeId:bookingId,providerId:target.providerId,category:target.category})) return { ok: false, reason: 'pet_clash' };
           }
           const slot = { date, time, excludeId: bookingId, slotMinutes, travelMinutes };
