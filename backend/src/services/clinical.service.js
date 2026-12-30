@@ -1,5 +1,5 @@
 'use strict';
-const { assertCheckedIn } = require('../utils/visit-guards');
+const { assertCheckedIn, recordGate } = require('../utils/visit-guards');
 const crypto = require('node:crypto');
 const { notFound, validation, forbidden, conflict } = require('../utils/errors');
 const { assertAllowed } = require('../utils/file-sniff');
@@ -60,10 +60,10 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
     return booking;
   }
 
-  function canEdit(user, booking) {
+  async function canEdit(user, booking) {
     if (user.role !== 'vet') return false;
     const day = booking.checkoutDate || booking.date;
-    if (booking.status === 'confirmed') return booking.date <= today();
+    if (booking.status === 'confirmed') return (await recordGate(models, config, clock, booking)) === null;
     return booking.status === 'completed' && day >= daysBefore(today(), EDIT_DAYS);
   }
 
@@ -71,9 +71,9 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
     if (user.role !== 'vet') throw forbidden('Chỉ bác sĩ phụ trách mới được cập nhật hồ sơ khám.');
     const booking = await access(user, bookingId);
     await assertCheckedIn(models, config, booking.id);
-    if (!canEdit(user, booking)) {
+    if (!(await canEdit(user, booking))) {
       throw conflict(
-        `Chỉ cập nhật được khi lịch đã xác nhận và đến ngày khám, hoặc trong ${EDIT_DAYS} ngày sau khi hoàn tất.`,
+        `Chỉ cập nhật được khi lịch đã xác nhận, đã tới giờ hẹn, hoặc trong ${EDIT_DAYS} ngày sau khi hoàn tất.`,
         undefined,
         'record_locked'
       );
@@ -109,7 +109,7 @@ function createClinicalService({ models, config, clock = () => new Date(), stora
       clinical.listPrescription(booking.id), clinical.listLabResults(booking.id), clinical.listAttachments(booking.id),
       clinical.listRevisions(booking.id)
     ]);
-    return { bookingId: booking.id, canEdit: canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto), history };
+    return { bookingId: booking.id, canEdit: await canEdit(user, booking), booking, prescription, labResults, attachments: files.map(fileDto), history };
   }
 
   /** Giữ lại bản cũ trước khi ghi đè (chỉ khi bản cũ có nội dung và thật sự đổi). */

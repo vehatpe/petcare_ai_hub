@@ -13,6 +13,8 @@ const { createSafeNotifier } = require('../utils/safe-notifier');
 const { requireCheckin } = require('../utils/visit-guards');
 
 const HOUR = 60;
+/** Lịch bỏ quá hạn mà đang giữ tiền: chờ admin tới mốc này, sau đó hoàn đủ để tiền không bị kẹt. */
+const OVERDUE_DECIDE_LIMIT = 240 * HOUR;
 const DAY_MS = 24 * 3600000;
 const REASONS = {
   unattended: 'Quá 72 giờ không được cơ sở xử lý',
@@ -116,6 +118,53 @@ function createCareService({ models, config, clock = () => new Date(), notificat
     return care().state(id);
   }
 
+  /** Số tiền khách đã trả (hoặc đang báo đã chuyển) cho lịch này. */
+  async function moneyAtStake(bookingId, tx) {
+    if (!models.payments) return 0;
+    const payments = await models.payments.list(bookingId, tx);
+    const claimed = payments.filter((p) => p.kind !== 'refund' && p.status === 'pending').reduce((n, p) => n + p.amountVnd, 0);
+    return Math.max(0, heldAmount(payments)) + claimed;
+  }
+
+  const isAbandoned = (b) => Boolean(b) && b.status === 'confirmed' && b.checkinRequired && !b.checkedInAt && -until(b.date, b.time) >= 72 * HOUR;
+
+  async function listOverdue(user) {
+    if (user.role !== 'admin') throw forbidden();
+    const items = [];
+    if (requireCheckin(config)) {
+      for (const b of await care().listUnattended(today())) {
+        const heldVnd = isAbandoned(b) ? await moneyAtStake(b.id) : 0;
+        if (heldVnd > 0) items.push({ bookingId: b.id, code: b.code, serviceName: b.serviceName, petName: b.petName, date: b.date, time: b.time, heldVnd });
+      }
+    }
+    return { items };
+  }
+
+  /** Admin quyết định tiền của lịch bị bỏ: khách vắng mặt (mất cọc) hoặc cơ sở không phục vụ (hoàn đủ). */
+  async function decideOverdue(user, id, input = {}) {
+    if (user.role !== 'admin') throw forbidden();
+    const { decision } = input;
+    if (decision !== 'no_show' && decision !== 'refund') throw validation('Lựa chọn không hợp lệ.', { decision: 'Chọn vắng mặt hoặc hoàn đủ.' });
+    const note = text(input.note, 3, 300, 'note');
+    const b = await locked(async (tx) => {
+      const cur = isUuid(id) ? await care().state(id, tx) : null;
+      if (!cur) throw notFound('Không tìm thấy lịch hẹn này.');
+      if (!requireCheckin(config) || !isAbandoned(cur)) throw conflict('Lịch này không còn chờ quyết định.', undefined, 'invalid_transition');
+      if (decision === 'no_show' && await models.health.hasClinicalRecord(id, tx)) throw conflict('Lịch đã có bệnh án, không thể ghi vắng mặt.', undefined, 'already_recorded');
+      const to = decision === 'no_show' ? 'no_show' : 'cancelled';
+      const fields = to === 'no_show' ? { noShowAt: now() } : { cancelledAt: now(), cancelledBy: 'system', cancelReason: REASONS.unattended };
+      const row = await models.bookings.transition(tx, cur.id, { from: 'confirmed', to, fields });
+      if (!row) throw conflict('Lịch hẹn đã thay đổi, vui lòng tải lại.', undefined, 'invalid_transition');
+      await audit(user.id, 'overdue_decision', cur.id, { decision, note }, tx);
+      return cur;
+    });
+    await paymentService.settleQuietly(b.id);
+    const type = decision === 'no_show' ? NT.VISIT_MARKED_NO_SHOW : NT.VISIT_CANCELLED_OVERDUE;
+    await tell('customer', type, b, `overdue-decision:${decision}`, user.id);
+    await tell('provider', type, b, `overdue-decision-provider:${decision}`, user.id);
+    return { ok: true };
+  }
+
   /* ---------- Tác vụ nền ---------- */
   async function runOverdue() {
     const result = { reminded: 0, cancelled: 0, expired: 0, escalated: 0 };
@@ -133,6 +182,11 @@ function createCareService({ models, config, clock = () => new Date(), notificat
         const late = -until(b.date, b.time);
         if (late < 2 * HOUR) continue;
         if (late >= 72 * HOUR) {
+          // Không tự quyết tiền cọc: khách có thể đã không đến mà cơ sở quên bấm "Vắng mặt".
+          if (late < OVERDUE_DECIDE_LIMIT && await moneyAtStake(b.id)) {
+            await tell('admin', NT.VISIT_OVERDUE_ADMIN, b, `overdue-decide:${b.date}:${b.time}`);
+            continue;
+          }
           if (await systemCancel(b, REASONS.unattended)) {
             await tell('customer', NT.VISIT_CANCELLED_OVERDUE, b, 'unattended');
             await tell('provider', NT.VISIT_CANCELLED_OVERDUE, b, 'unattended-provider');
@@ -437,7 +491,7 @@ function createCareService({ models, config, clock = () => new Date(), notificat
   }
 
   return {
-    checkIn, undoCheckIn, runOverdue, propose, answerProposal, swapVet,
+    checkIn, undoCheckIn, runOverdue, listOverdue, decideOverdue, propose, answerProposal, swapVet,
     createComplaint, actComplaint, listComplaints, listReviews, replyReview, hideReview,
     lookup, createCustomer, counterBooking, sourceReport
   };

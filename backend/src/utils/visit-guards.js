@@ -1,5 +1,6 @@
 'use strict';
 const { conflict } = require('./errors');
+const { minutesUntil } = require('./booking-state');
 
 const requireCheckin = (config) => config?.booking?.requireCheckin !== false;
 
@@ -19,4 +20,13 @@ async function assertNotCheckedIn(models, bookingId, message, tx) {
   if (s?.checkedInAt) throw conflict(message, undefined, 'checked_in');
 }
 
-module.exports = { requireCheckin, assertCheckedIn, assertNotCheckedIn };
+/** Vì sao lịch đã xác nhận chưa ghi được hồ sơ: 'not_started' | 'checkin' | null (ghi được). */
+async function recordGate(models, config, clock, booking) {
+  if (booking.status !== 'confirmed') return null;
+  if (minutesUntil(booking.date, booking.etaTime || booking.time, clock, config.timezone) > 0) return 'not_started';
+  if (!requireCheckin(config) || !models.care) return null;
+  const s = await models.care.state(booking.id);
+  return s && s.checkinRequired && !s.checkedInAt ? 'checkin' : null;
+}
+
+module.exports = { requireCheckin, assertCheckedIn, assertNotCheckedIn, recordGate };

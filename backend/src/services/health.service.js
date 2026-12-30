@@ -1,5 +1,5 @@
 'use strict';
-const { assertCheckedIn } = require('../utils/visit-guards');
+const { assertCheckedIn, recordGate } = require('../utils/visit-guards');
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
 const { validateWeight, validateVitals, validateVaccination, validateMedicalRecord, checkNextVisitRange, isUuid } = require('../utils/validators');
@@ -178,7 +178,8 @@ function createHealthService({ models, config, clock = () => new Date(), notific
       if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
       const bookingWithFlag = {
         ...b,
-        awaitingClose: isAwaitingClose({ status: b.status, date: b.date, time: b.time }, clock, config.timezone)
+        awaitingClose: isAwaitingClose({ status: b.status, date: b.date, time: b.time }, clock, config.timezone),
+        recordGate: await recordGate(models, config, clock, b)
       };
       const pet = b.petId ? await models.pets.getById(b.petId) : null;
       await models.audit.log({

@@ -2,6 +2,8 @@
 const { wrap, ok } = require('../utils/http');
 
 module.exports = (s) => ({
+  listOverdue: wrap(async (req, res) => ok(res, await s.listOverdue(req.user))),
+  decideOverdue: wrap(async (req, res) => ok(res, await s.decideOverdue(req.user, req.params.id, req.body), 'Đã ghi nhận quyết định.')),
   checkIn: wrap(async (req, res) => ok(res, await s.checkIn(req.user, req.params.id, req.body), 'Đã tiếp nhận.')),
   undoCheckIn: wrap(async (req, res) => ok(res, await s.undoCheckIn(req.user, req.params.id), 'Đã hoàn tác.')),
   propose: wrap(async (req, res) => ok(res, await s.propose(req.user, req.params.id, req.body), 'Đã gửi đề xuất cho khách.')),
