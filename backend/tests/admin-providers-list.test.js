@@ -26,9 +26,7 @@ function setup() {
   const tok = (u) => makeToken(u, config);
   const get = (qs = '', u = ADMIN) => request(ctx.app, 'GET', `/api/v1/admin/providers${qs}`, null, u ? tok(u) : undefined);
   const patch = (id, parentProviderId) => request(ctx.app, 'PATCH', `/api/v1/admin/providers/${id}/parent`, { parentProviderId }, tok(ADMIN));
-  // Liên kết được tạo qua luồng chi nhánh xin / cha duyệt; ở đây dựng thẳng dữ liệu.
-  const link = (id, parentProviderId) => { state.providers.find((p) => p.id === id).parentProviderId = parentProviderId; };
-  return { ...ctx, get, patch, link, ids: (r) => r.body.data.items.map((i) => i.providerId) };
+  return { ...ctx, get, patch, ids: (r) => r.body.data.items.map((i) => i.providerId) };
 }
 
 describe('B3b: GET /admin/providers', () => {
@@ -48,8 +46,8 @@ describe('B3b: GET /admin/providers', () => {
   });
 
   it('chain=root|branch|standalone|parent đúng tập; giá trị khác -> 422 errors.chain', async () => {
-    const { get, ids, link } = setup();
-    link('p-b', 'p-a');
+    const { get, patch, ids } = setup();
+    assert.equal((await patch('p-b', 'p-a')).status, 200);
     assert.deepEqual(ids(await get('?chain=branch')), ['p-b']);
     assert.deepEqual(ids(await get('?chain=parent')), ['p-a']);
     assert.deepEqual(ids(await get('?chain=root')).sort(), ['p-a', 'p-c', 'p-d', 'p-s']);
@@ -61,10 +59,9 @@ describe('B3b: GET /admin/providers', () => {
   });
 
   it('branchCount / parentName đúng sau PATCH gán và gỡ', async () => {
-    const { get, patch, link } = setup();
-    assert.equal((await patch('p-b', 'p-a')).status, 403, 'admin không còn tự gán');
-    link('p-b', 'p-a');
-    link('p-d', 'p-a');
+    const { get, patch } = setup();
+    await patch('p-b', 'p-a');
+    await patch('p-d', 'p-a');
     let items = (await get()).body.data.items;
     const a = items.find((i) => i.providerId === 'p-a');
     const b = items.find((i) => i.providerId === 'p-b');
