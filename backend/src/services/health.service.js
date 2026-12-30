@@ -1,5 +1,5 @@
 'use strict';
-const { assertCheckedIn, recordGate } = require('../utils/visit-guards');
+const { assertCheckedIn, isBeforeVisit, recordGate } = require('../utils/visit-guards');
 const crypto = require('node:crypto');
 const { validation, notFound, conflict } = require('../utils/errors');
 const { validateWeight, validateVitals, validateVaccination, validateMedicalRecord, checkNextVisitRange, isUuid } = require('../utils/validators');
@@ -179,7 +179,8 @@ function createHealthService({ models, config, clock = () => new Date(), notific
       const bookingWithFlag = {
         ...b,
         awaitingClose: isAwaitingClose({ status: b.status, date: b.date, time: b.time }, clock, config.timezone),
-        recordGate: await recordGate(models, config, clock, b)
+        recordGate: await recordGate(models, config, clock, b),
+        canComplete: b.status === 'confirmed' && !(await isBeforeVisit(models, config, clock, b))
       };
       const pet = b.petId ? await models.pets.getById(b.petId) : null;
       await models.audit.log({
@@ -255,7 +256,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
         if (b.status !== 'confirmed' && b.status !== 'completed') {
           throw conflict('Chỉ ghi bệnh án khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
         }
-        if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) {
+        if (await isBeforeVisit(models, config, clock, b, tx)) {
           throw conflict('Chưa đến giờ hẹn, chưa thể ghi bệnh án.', {}, 'too_early');
         }
         const pet = b.petId ? await models.pets.getById(b.petId, tx) : null;
@@ -324,7 +325,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
         if (!['confirmed', 'completed'].includes(b.status)) {
           throw conflict('Chỉ ghi chỉ số sức khỏe khi lịch đã xác nhận hoặc hoàn tất.', {}, 'invalid_transition');
         }
-        if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) {
+        if (await isBeforeVisit(models, config, clock, b, tx)) {
           throw conflict('Chưa đến giờ dự kiến, chưa thể ghi chỉ số sức khỏe.', {}, 'too_early');
         }
         assertStillOpen(b);
@@ -375,7 +376,7 @@ function createHealthService({ models, config, clock = () => new Date(), notific
         if (b) await assertCheckedIn(models, config, bookingId, tx);
         if (!b) throw notFound('Không tìm thấy lịch hẹn này.');
         if (!['confirmed','completed'].includes(b.status)) throw conflict('Chỉ ghi tiêm chủng khi lịch đã xác nhận hoặc hoàn tất.',{},'invalid_transition');
-        if (minutesUntil(b.date,b.etaTime||b.time,clock,config.timezone)>0) throw conflict('Chưa đến giờ dự kiến, chưa thể ghi tiêm chủng.',{},'too_early');
+        if (await isBeforeVisit(models, config, clock, b, tx)) throw conflict('Chưa đến giờ dự kiến, chưa thể ghi tiêm chủng.',{},'too_early');
         assertStillOpen(b);
         const pet = b.petId ? await models.pets.getById(b.petId,tx) : null;
         if (!pet) throw conflict('Hồ sơ thú cưng đã bị xóa, không thể ghi tiêm chủng.',{},'pet_deleted');

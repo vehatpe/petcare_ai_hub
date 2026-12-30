@@ -10,7 +10,7 @@ const { evaluateVaccinations } = require('../utils/health');
 const { addDays, nowInTz, isValidYmd } = require('../utils/time');
 const { isWithinReviewWindow } = require('../utils/reviews');
 const { isSlotOpen, toScheduleCheck } = require('../utils/schedule');
-const { assertCheckedIn, assertNotCheckedIn } = require('../utils/visit-guards');
+const { assertCheckedIn, assertNotCheckedIn, isBeforeVisit } = require('../utils/visit-guards');
 const { isVetSlotOpen, isNonVetCategory } = require('../utils/vet-availability');
 const { isExpiredAt } = require('../utils/vet-license');
 const { parsePagination, buildMeta } = require('../utils/pagination');
@@ -1026,9 +1026,9 @@ function createBookingService({ paymentService = null, models, config, clock = (
         id,
         to: 'completed',
         action: 'booking_complete',
-        checkTiming: (b) => {
+        checkTiming: async (b, tx) => {
           if (b.checkoutDate && this._today() < b.checkoutDate) throw conflict('Chưa đến ngày trả thú cưng.', undefined, 'too_early');
-          if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) {
+          if (await isBeforeVisit(models, config, clock, b, tx)) {
             throw conflict('Chưa đến giờ hẹn, chưa thể hoàn tất.', undefined, 'too_early');
           }
           // Lưu trú theo giờ: chỉ hoàn tất khi đã tới giờ trả thú cưng.
@@ -1153,7 +1153,7 @@ function createBookingService({ paymentService = null, models, config, clock = (
         await assertCheckedIn(models, config, id, tx);
         if (b.status === 'pending') throw conflict('Lịch chưa được cơ sở xác nhận.', undefined, 'invalid_transition');
         assertTransition(b.status, 'completed');
-        if (minutesUntil(b.date, b.etaTime || b.time, clock, config.timezone) > 0) throw conflict('Chưa đến giờ dự kiến, chưa thể hoàn tất.', undefined, 'too_early');
+        if (await isBeforeVisit(models, config, clock, b, tx)) throw conflict('Chưa đến giờ dự kiến, chưa thể hoàn tất.', undefined, 'too_early');
         const recorded = b.serviceCategory === 'medical'
           ? await models.health.getMedicalRecordByBooking(id, tx)
           : await models.health.hasClinicalRecord(id, tx);
