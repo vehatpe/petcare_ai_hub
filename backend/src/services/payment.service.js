@@ -1,6 +1,6 @@
 'use strict';
 const { notFound, conflict, validation, forbidden } = require('../utils/errors');
-const { netPaid, totalDue, refundDue, refundParts } = require('../utils/payments');
+const { netPaid, totalDue, refundDue, refundParts, isDisputed, ADMIN_REJECT_PREFIX } = require('../utils/payments');
 const { formatWhen, NOTIFICATION_TYPES: NT } = require('../utils/notification-types');
 const { createSafeNotifier } = require('../utils/safe-notifier');
 const { todayInTz } = require('../utils/time');
@@ -208,10 +208,11 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
     async tasks(user) {
       if (user.role !== 'provider' && user.role !== 'admin') throw forbidden();
       const rows = await model().listPending(user.role === 'provider' ? user.providerId : null);
+      // Admin xử lý: khoản khách đang khiếu nại, và mọi khoản của cơ sở đã bị khóa.
       if (user.role === 'provider') return { items: rows.map(({ providerId: _p, ...r }) => r) };
       const active = new Map();
       for (const id of new Set(rows.map((r) => r.providerId))) active.set(id, await models.bookings.isFacilityActive(id));
-      return { items: rows.filter((r) => !active.get(r.providerId)).map(({ providerId: _p, ...r }) => r) };
+      return { items: rows.filter((r) => r.disputed || !active.get(r.providerId)).map(({ providerId: _p, ...r }) => r) };
     },
 
     /** Khách báo đã chuyển khoản (QR mẫu). Chưa tính là đã trả cho tới khi cơ sở đối chiếu. */
@@ -245,14 +246,58 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
       await locked(user, bookingId, async (tx, b, m) => {
         const p = findPayment(m.payments, paymentId);
         if (user.role === 'provider') assertCollector(user, p, b);
-        else if (await models.bookings.isFacilityActive(collectorOf(p, b), tx)) {
+        else if (!isDisputed(p) && await models.bookings.isFacilityActive(collectorOf(p, b), tx)) {
           throw conflict('Cơ sở còn hoạt động nên tự đối chiếu khoản này.', undefined, 'facility_active');
         }
         if (p.status !== 'pending' || p.kind === 'refund') throw conflict('Giao dịch này đã được xử lý.', undefined, 'already_decided');
-        await model().setStatus({ id: p.id, status: decision === 'confirm' ? 'confirmed' : 'rejected', reason, actorUserId: user.id, at: now() }, tx);
+        if (decision === 'reject') {
+          if (user.role === 'provider' && isDisputed(p)) throw conflict('Khách đang khiếu nại khoản này: bạn chỉ có thể xác nhận đã nhận, hoặc chờ quản trị viên quyết định.', undefined, 'disputed');
+          if (user.role === 'provider' && reason.startsWith(ADMIN_REJECT_PREFIX.trim())) throw validation('Lý do không hợp lệ.', { reason: 'Vui lòng nhập lý do khác.' });
+        }
+        const storedReason = reason && user.role === 'admin' ? `${ADMIN_REJECT_PREFIX}${reason}`.slice(0, 300) : reason;
+        await model().setStatus({ id: p.id, status: decision === 'confirm' ? 'confirmed' : 'rejected', reason: storedReason, actorUserId: user.id, at: now() }, tx);
         await audit(user.id, decision === 'confirm' ? 'payment_confirm' : 'payment_reject', bookingId, { amountVnd: p.amountVnd }, tx);
       });
-      if (decision === 'reject') await notifyCustomer(NT.BOOKING_PAYMENT_DUE, bookingId, user.id, `claim:${paymentId}`);
+      // Không dùng câu "còn khoản chưa thanh toán": khách đã chuyển rồi sẽ bị xui chuyển lần hai.
+      if (decision === 'reject') await notifyCustomer(NT.BOOKING_PAYMENT_CLAIM_REJECTED, bookingId, user.id, `claim:${paymentId}:${now()}`);
+      return this.summary(user, bookingId);
+    },
+
+    /**
+     * Khách khẳng định đã chuyển khoản dù cơ sở báo chưa nhận. Dùng được cả khi lịch đã hủy,
+     * để tiền không bị mắc kẹt: xác nhận xong thì `settle` tự lập phiếu hoàn.
+     */
+    async disputeClaim(user, bookingId, paymentId, input = {}) {
+      if (user.role !== 'customer') throw forbidden();
+      let label = '';
+      let isRefund = false;
+      await locked(user, bookingId, async (tx, b, m) => {
+        const p = findPayment(m.payments, paymentId);
+        label = `${b.serviceName} · mã ${b.code}`;
+        isRefund = p.kind === 'refund';
+        // Chiều ngược lại: cơ sở ghi "đã hoàn" nhưng khách không nhận được -> mở lại phiếu hoàn.
+        if (isRefund) {
+          const note = text(input.note, 300, 'note', { min: 3 });
+          if (p.status !== 'confirmed') throw conflict('Giao dịch này không khiếu nại được.', undefined, 'not_disputable');
+          if ((p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX)) throw conflict('Quản trị viên đã quyết định khoản này.', undefined, 'dispute_closed');
+          await model().setStatus({ id: p.id, status: 'pending', reason: note, actorUserId: user.id, at: now() }, tx);
+          await audit(user.id, 'refund_dispute', bookingId, { amountVnd: p.amountVnd }, tx);
+          return;
+        }
+        const reference = text(input.reference, 100, 'reference', { min: 4 });
+        if (p.status !== 'rejected') throw conflict('Giao dịch này không khiếu nại được.', undefined, 'not_disputable');
+        if ((p.statusReason || '').startsWith(ADMIN_REJECT_PREFIX)) throw conflict('Quản trị viên đã quyết định khoản này.', undefined, 'dispute_closed');
+        if (m.payments.some((x) => x.status === 'pending' && x.kind !== 'refund')) {
+          throw conflict('Đang có một khoản khác chờ đối chiếu.', undefined, 'claim_pending');
+        }
+        await model().setStatus({ id: p.id, status: 'pending', reason: p.statusReason, reference, actorUserId: user.id, at: now() }, tx);
+        await audit(user.id, 'payment_dispute', bookingId, { amountVnd: p.amountVnd }, tx);
+      });
+      await notifier.guard(async () => {
+        await notifier.send(await models.notifications.listUserIdsByRole('admin'),
+          { type: NT.PAYMENT_DISPUTED, params: { label }, dedupeKey: `payment:${paymentId}:disputed:${now()}` }, { actorUserId: user.id });
+      });
+      if (!isRefund) await notifyProvider(NT.BOOKING_PAYMENT_CLAIMED, bookingId, user.id, `disputed:${paymentId}`);
       return this.summary(user, bookingId);
     },
 
@@ -307,10 +352,16 @@ function createPaymentService({ models, config, clock = () => new Date(), logger
         refundedBy = p.branchName;
         if (user.role === 'provider') assertCollector(user, p, b);
         if (p.kind !== 'refund' || p.status !== 'pending') throw conflict('Giao dịch này đã được xử lý.', undefined, 'already_decided');
-        await model().setStatus({ id: p.id, status: 'confirmed', method, reference, actorUserId: user.id, at: now() }, tx);
+        // Phiếu khách đã báo chưa nhận: cơ sở phải có mã giao dịch; admin chốt thì không khiếu nại lại được.
+        const disputed = Boolean(p.statusReason);
+        if (disputed && user.role === 'provider' && (reference || '').length < 4) {
+          throw validation('Khách báo chưa nhận được: nhập mã giao dịch hoặc số phiếu chi.', { reference: 'Nhập từ 4 đến 100 ký tự.' });
+        }
+        const reason = disputed && user.role === 'admin' ? `${ADMIN_REJECT_PREFIX}đã xác nhận cơ sở hoàn tiền` : null;
+        await model().setStatus({ id: p.id, status: 'confirmed', reason, method, reference, actorUserId: user.id, at: now() }, tx);
         await audit(user.id, 'payment_refund', bookingId, { amountVnd: p.amountVnd, method }, tx);
       });
-      await notifyCustomer(NT.BOOKING_REFUND_DONE, bookingId, user.id, `refunded:${paymentId}`, refundedBy);
+      await notifyCustomer(NT.BOOKING_REFUND_DONE, bookingId, user.id, `refunded:${paymentId}:${now()}`, refundedBy);
       return this.summary(user, bookingId);
     },
 

@@ -12,6 +12,7 @@ module.exports = ({ paymentService }) => ({
   transferQuote: wrap(async (req, res) => ok(res, await paymentService.settlement.transferQuote(req.user, req.params.id, req.query))),
   tasks: wrap(async (req, res) => ok(res, await paymentService.tasks(req.user))),
   decideClaim: wrap(async (req, res) => ok(res, await paymentService.decideClaim(req.user, req.params.id, req.params.paymentId, req.body), 'Đã đối chiếu.')),
+  disputeClaim: wrap(async (req, res) => ok(res, await paymentService.disputeClaim(req.user, req.params.id, req.params.paymentId, req.body), 'Đã gửi khiếu nại, quản trị viên sẽ kiểm tra.')),
   voidPayment: wrap(async (req, res) => ok(res, await paymentService.voidPayment(req.user, req.params.id, req.params.paymentId, req.body), 'Đã hủy phiếu thu.')),
   markRefunded: wrap(async (req, res) => ok(res, await paymentService.markRefunded(req.user, req.params.id, req.params.paymentId, req.body), 'Đã ghi nhận hoàn tiền.')),
   addCharge: wrap(async (req, res) => ok(res, await paymentService.addCharge(req.user, req.params.id, req.body), 'Đã thêm phí.')),
